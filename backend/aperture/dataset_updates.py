@@ -299,6 +299,17 @@ def update(store, identifier, progress, provider=None):
                 raise ResearchError(
                     f"Updated prices were saved as {saved['name']} ({saved['id']}), but SEC refresh failed. Add SEC fundamentals to that new price snapshot to retry. {error}"
                 ) from None
+        from .annual_signal_data import PROVIDER as FILING_SIGNALS
+
+        if requested.get("metadata", {}).get(FILING_SIGNALS):
+            from .annual_signal_data import attach as attach_annual_signals
+
+            saved = attach_annual_signals(
+                store,
+                saved["id"],
+                lambda n, text: progress(98 + n // 100, text),
+                provider=api,
+            )
         return saved
     finally:
         if provider is None:

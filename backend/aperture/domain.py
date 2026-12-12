@@ -133,6 +133,9 @@ class Dataset:
     insider_research: dict | None = field(default=None, repr=False)
     filed_share_history: dict | None = field(default=None, repr=False)
     sec_cashflow_facts: dict | None = field(default=None, repr=False)
+    annual_signal_history: dict[str, list[dict]] | None = field(
+        default=None, repr=False
+    )
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,63 @@ PRICE_VOLUME_REPLAY_INPUTS = {
     "cost_profile": "higher",
     "coverage_mode": "strict",
     "dividend_model": "ex_date",
+}
+
+
+REFERENCE_SIGNAL_RECIPES = (
+    (
+        "undigested_earnings_improvement",
+        "r9_06",
+        "Undigested Earnings Improvement",
+        "Favor improvement in annual earnings with a weak early filing response.",
+        "Multiply the within-sector rank of the same-filing change in annual net income divided by beginning assets by one minus the rank of the clipped stock-minus-SPY filing response. Use at most five subsequent sessions.",
+        "The historical lead exceeded two percentage points and the relative drawdown exceeded 8%.",
+    ),
+    (
+        "two_year_quality_fragility",
+        "r9_25",
+        "Two-Year Quality With Fragility Penalty",
+        "Favor consistently profitable issuers with lower downside movement per dollar traded.",
+        "Multiply the rank of the lower of two original annual net-income-to-beginning-assets ratios by the rank of negative 63-session downside fragility.",
+        "Both years require original filings by the same issuer. Historical relative drawdown rose above 8% after removing the top two contributors.",
+    ),
+    (
+        "first_session_after_holiday_quality",
+        "r10_71",
+        "First Session After Holiday Quality",
+        "Combine original annual profitability with relative strength after long exchange closures.",
+        "Multiply the annual net-income-to-beginning-assets rank by the rank of average clipped stock-minus-SPY log returns on sessions following a gap of at least four calendar days in the last 126 sessions.",
+        "The portfolio trades on its usual weekly schedule. Historical relative drawdown rose above 8% after removing the top two contributors.",
+    ),
+    (
+        "fresh_earnings_uncrowded_response",
+        "r11_41",
+        "Fresh Earnings and Uncrowded Early Response",
+        "Favor improving annual earnings with relatively quiet dollar volume shortly after a filing.",
+        "Multiply the rank of comparable annual earnings change by exp(−filing age / 120 days) and the rank of pre-filing log dollar volume minus observed log dollar volume over the first 15 subsequent sessions.",
+        "This uses filing dates, which can lag earnings announcements. It missed the historical return and relative-drawdown gates.",
+    ),
+    (
+        "earnings_recovery_uncrowded_flow",
+        "r11_39",
+        "Earnings Recovery Without Crowded Dollar Flow",
+        "Favor moves from nonpositive to positive net income among stocks with less concentrated dollar volume.",
+        "Multiply the same-filing earnings recovery flag by the rank of the negative share of dollar volume on the five heaviest of the last 126 trading sessions. Nonrecovering issuers with valid inputs contribute a zero.",
+        "Earnings recovery signals are sparse. The historical lead fell short of the return hurdle.",
+    ),
+    (
+        "yield_stability_left_tail_repair",
+        "r12_45",
+        "Yield Stability After Left-Tail Repair",
+        "Favor consistent observed cash distributions and stronger next-session recovery from large relative losses.",
+        "Multiply the ranks of cash-payout stability over four 63-session blocks and average next-session clipped relative return after the lowest decile of relative returns in the prior 125 observations.",
+        "The historical lead did not survive the top-two exclusion. The parameter sensitivity check also missed its threshold.",
+    ),
+)
+REFERENCE_SIGNAL_IDS = frozenset(item[0] for item in REFERENCE_SIGNAL_RECIPES)
+REFERENCE_SIGNAL_KEYS = {item[0]: item[1] for item in REFERENCE_SIGNAL_RECIPES}
+REFERENCE_FILING_SIGNAL_IDS = REFERENCE_SIGNAL_IDS - {
+    "yield_stability_left_tail_repair"
 }
 
 
@@ -762,6 +822,36 @@ STRATEGIES = [
             "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
         }
         for identifier, name, description, definition, risk in PRICE_VOLUME_RECIPES
+    ],
+    *[
+        {
+            "id": identifier,
+            "version": "1.0.0",
+            "name": name,
+            "category": "Technical + fundamental"
+            if identifier in REFERENCE_FILING_SIGNAL_IDS
+            else "Technical",
+            "description": description,
+            "definition": definition
+            + " Rerank the composite within sector and blend it with the liquidity and tracking anchor plus the prior-target bonus. Target 20 issuers at weekly decisions and simulate next-open fills.",
+            "risk": risk,
+            "inputs": "Historical S&P 500 membership, dated sector and issuer labels, and 253 or more as-traded stock and SPY bars with splits, cash distributions and volume."
+            + (
+                " Prepare original annual SEC filing signals in Data."
+                if identifier in REFERENCE_FILING_SIGNAL_IDS
+                else ""
+            ),
+            "implemented": True,
+            "research_only": True,
+            "requires_dated_sectors": True,
+            "requires_filing_signals": identifier in REFERENCE_FILING_SIGNAL_IDS,
+            "frequency": "weekly",
+            "calendar_year_comparison": True,
+            "fixed_construction": True,
+            "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+            "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        }
+        for identifier, _, name, description, definition, risk in REFERENCE_SIGNAL_RECIPES
     ],
 ]
 

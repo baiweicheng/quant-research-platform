@@ -21,6 +21,7 @@ from .domain import (
     HIDDEN_STRATEGIES,
     MAX_PORTFOLIO_POSITIONS,
     PRICE_VOLUME_STRATEGY_IDS,
+    REFERENCE_SIGNAL_IDS,
     STRATEGIES,
     ResearchError,
     allocation_limits,
@@ -295,6 +296,21 @@ def create_app(
         ):
             raise ResearchError("Choose an available S&P 500 Research snapshot.")
         return store.enqueue("dated_sector_update", {"dataset_id": identifier})
+
+    @app.post("/api/datasets/{identifier}/annual-filing-signals", status_code=202)
+    def add_annual_filing_signals(identifier: str):
+        from .dated_sectors import historical_market
+
+        body = next((d for d in store.datasets() if d["id"] == identifier), None)
+        if (
+            body is None
+            or body["kind"] != "imported"
+            or not historical_market(body.get("metadata", {}))
+        ):
+            raise ResearchError(
+                "Choose an available historical S&P 500 Research snapshot."
+            )
+        return store.enqueue("annual_signal_update", {"dataset_id": identifier})
 
     @app.post("/api/datasets/{identifier}/insider-research", status_code=202)
     def add_insider_research(identifier: str):
@@ -651,14 +667,11 @@ def create_app(
             raise ResearchError(
                 "Choose actual market data, not fictional practice symbols."
             )
-        return store.enqueue(
-            "fundamentals",
-            {
-                "dataset_id": dataset.get("metadata", {}).get(
-                    "price_dataset_id", dataset["id"]
-                )
-            },
-        )
+        metadata = dataset.get("metadata", {})
+        payload = {"dataset_id": metadata.get("price_dataset_id", dataset["id"])}
+        if metadata.get("annual_signal_history"):
+            payload["refresh_annual_signal_history"] = True
+        return store.enqueue("fundamentals", payload)
 
     @app.post("/api/datasets/{dataset_id}/update", status_code=202)
     def update_dataset(dataset_id: str):
@@ -752,6 +765,7 @@ def create_app(
                 fundamental_momentum_quality,
                 insider_data,
                 price_volume_strategies,
+                reference_signals,
                 sector_balanced_index_sampling,
             )
 
@@ -761,6 +775,14 @@ def create_app(
                 if sessions:
                     end = sessions[-1]
             source = dated_sectors
+            if payload.strategy_id in REFERENCE_SIGNAL_IDS:
+                reference_signals.require_coverage(
+                    summary["kind"],
+                    summary.get("metadata", {}),
+                    end,
+                    payload.strategy_id,
+                )
+                return payload.model_dump(mode="json")
             if payload.strategy_id in PRICE_VOLUME_STRATEGY_IDS:
                 source = price_volume_strategies
             elif recipe.get("requires_insider_research"):

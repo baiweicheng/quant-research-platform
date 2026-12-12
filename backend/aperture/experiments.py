@@ -13,6 +13,7 @@ from .domain import (
     ARCHIVED_STRATEGIES,
     HIDDEN_STRATEGIES,
     PRICE_VOLUME_STRATEGY_IDS,
+    REFERENCE_SIGNAL_IDS,
     ResearchError,
     backtest_policy,
     decimal,
@@ -141,6 +142,10 @@ def create(store: Store, data: dict) -> dict:
         from .fundamental_momentum_quality import require_inputs
 
         require_inputs(ds, days[-1])
+    elif recipe["id"] in REFERENCE_SIGNAL_IDS:
+        from .reference_signals import require_inputs
+
+        require_inputs(ds, days[-1], recipe["id"])
     elif recipe["id"] in PRICE_VOLUME_STRATEGY_IDS:
         from .price_volume_strategies import require_inputs
 

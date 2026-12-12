@@ -19,6 +19,7 @@ export type Strategy = {
   backtest_inputs?: FixedResearchInputs;
   fixed_construction?: boolean;
   requires_annual_income?: boolean;
+  requires_filing_signals?: boolean;
   requires_periodic_income?: boolean;
   requires_dated_sectors?: boolean;
   requires_filed_shares?: boolean;
@@ -197,6 +198,23 @@ export type Dataset = {
   metadata?: {
     sector_classification?: SectorAudit;
     dated_sector_history?: { through: string; revision_count: number };
+    annual_signal_history?: {
+      through: string;
+      record_count: number;
+      coverage: Record<
+        string,
+        {
+          decisions: number;
+          below_95: number;
+          worst: {
+            date: string;
+            covered: number;
+            eligible: number;
+            fraction: number;
+          } | null;
+        }
+      >;
+    };
     insider_research?: {
       through: string;
       form4_count: number;

@@ -16,6 +16,9 @@ export default function DatasetUpdates({
   preparing?: boolean;
   strategies?: Strategy[];
 }) {
+  const needsFilingSignals = strategies.some(
+    (s) => s.implemented && s.requires_filing_signals,
+  );
   const needsDatedSectors = strategies.some(
     (s) =>
       s.implemented && s.requires_dated_sectors && !s.requires_insider_research,
@@ -50,6 +53,13 @@ export default function DatasetUpdates({
   });
   const datedSectors = useMutation({
     mutationFn: () => api(`/datasets/${id}/dated-sectors`, {}),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["state"] });
+      navigate("/activity");
+    },
+  });
+  const annualSignals = useMutation({
+    mutationFn: () => api(`/datasets/${id}/annual-filing-signals`, {}),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["state"] });
       navigate("/activity");
@@ -99,6 +109,7 @@ export default function DatasetUpdates({
                   task.reset();
                   sectors.reset();
                   datedSectors.reset();
+                  annualSignals.reset();
                   insider.reset();
                 }}
               >
@@ -193,6 +204,34 @@ export default function DatasetUpdates({
                     </p>
                     {datedSectors.error && (
                       <Notice error>{datedSectors.error.message}</Notice>
+                    )}
+                  </>
+                )}
+                {needsFilingSignals && (
+                  <>
+                    <div className="form-action">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        disabled={
+                          preparing ||
+                          annualSignals.isPending ||
+                          datedSectors.isPending
+                        }
+                        onClick={() => annualSignals.mutate()}
+                      >
+                        {annualSignals.isPending
+                          ? "Queueing filing signals…"
+                          : "Prepare annual filing signals"}
+                      </button>
+                    </div>
+                    <p className="field-hint">
+                      {chosen.metadata?.annual_signal_history?.through
+                        ? `Annual filing signals prepared through ${chosen.metadata.annual_signal_history.through}. See Snapshot details for coverage.`
+                        : "Prepare original SEC filing signals and dated sectors in one Research snapshot. The preparation reports signal coverage without running a backtest."}
+                    </p>
+                    {annualSignals.error && (
+                      <Notice error>{annualSignals.error.message}</Notice>
                     )}
                   </>
                 )}

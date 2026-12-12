@@ -206,6 +206,17 @@ export default function Validation({ state }: { state: State }) {
                   ))}
                 </select>
               </label>
+              {strategy?.requires_filing_signals &&
+                ds &&
+                ds.end > "2023-12-29" &&
+                (ds.metadata?.annual_signal_history?.through ?? "") <
+                  ds.end && (
+                  <Notice>
+                    Prepare annual filing signals in Data, then select the
+                    resulting Research snapshot for the dates you plan to
+                    validate.
+                  </Notice>
+                )}
               {fixedInputs ? (
                 <div>
                   {Object.entries(fixedInputs).map(([name, value]) => (

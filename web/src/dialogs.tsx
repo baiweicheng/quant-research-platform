@@ -124,6 +124,14 @@ export function TaskDialog({
     dataset ? afterWarmup(dataset.start, dataset.end) : "",
   );
   const [end, setEnd] = useState(dataset?.end ?? "");
+  const filingSignalsNeeded = datedStrategies.some(
+    (s) => s.requires_filing_signals,
+  );
+  const selectedEnd = kind === "backtest" ? end : (dataset?.end ?? "");
+  const missingFilingSignals =
+    filingSignalsNeeded &&
+    selectedEnd > "2023-12-29" &&
+    (dataset?.metadata?.annual_signal_history?.through ?? "") < selectedEnd;
   const [capital, setCapital] = useState("100000");
   const client = useQueryClient();
   const task = useMutation({
@@ -364,8 +372,16 @@ export function TaskDialog({
             Profitable Liquidity Leaders rebalances at month end.
           </p>
         )}
+        {missingFilingSignals && (
+          <Notice>
+            Open Data → More refresh options → Prepare annual filing signals.
+            Select the resulting Research snapshot for this date range.
+          </Notice>
+        )}
         {dataset?.kind === "imported" &&
-          datedStrategies.some((s) => !s.requires_insider_research) && (
+          datedStrategies.some(
+            (s) => !s.requires_insider_research && !s.requires_filing_signals,
+          ) && (
             <Notice>
               For tests in 2024 or later, add dated sectors in Data and select
               the resulting Research snapshot.

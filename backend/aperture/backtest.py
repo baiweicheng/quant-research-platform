@@ -12,6 +12,7 @@ from . import (
     fundamental_momentum_quality,
     insider_data,
     price_volume_strategies,
+    reference_signals,
     sector_balanced_index_sampling,
 )
 from .balance_sheet_stable_liquidity import (
@@ -23,6 +24,7 @@ from .cash_backed_sector_leaders import CashBackedSectorLeaders
 from .domain import (
     ONE,
     PRICE_VOLUME_STRATEGY_IDS,
+    REFERENCE_SIGNAL_IDS,
     TECHNICAL_BASELINE_WARMUPS,
     ZERO,
     Dataset,
@@ -81,6 +83,8 @@ from .technical_baselines import TechnicalBaseline
 
 
 def weekly_model(dataset, recipe):
+    if recipe["id"] in REFERENCE_SIGNAL_IDS:
+        return reference_signals.FilingSignalStrategy(dataset, recipe["id"])
     if recipe["id"] in PRICE_VOLUME_STRATEGY_IDS:
         return price_volume_strategies.PriceVolumeStrategy(dataset, recipe["id"])
     if recipe["id"] == fundamental_momentum_quality.STRATEGY_ID:
@@ -176,14 +180,17 @@ def run(
     days = calendar.sessions(start, end)
     if len(days) < 2:
         raise ResearchError("Choose a period containing at least two trading sessions.")
-    if identifier in PRICE_VOLUME_STRATEGY_IDS:
+    if identifier in PRICE_VOLUME_STRATEGY_IDS | REFERENCE_SIGNAL_IDS:
         if coverage_mode != "strict" or dividend_model != "ex_date":
             raise ResearchError(
                 "Use Strict coverage and ex-date total-return accounting for this strategy."
             )
         if frequency != "weekly":
             raise ResearchError("This strategy uses weekly decisions.")
-        price_volume_strategies.require_inputs(dataset, days[-1])
+        if identifier in REFERENCE_SIGNAL_IDS:
+            reference_signals.require_inputs(dataset, days[-1], identifier)
+        else:
+            price_volume_strategies.require_inputs(dataset, days[-1])
     elif recipe.get("requires_insider_research"):
         insider_data.require_inputs(dataset, days[-1])
     elif recipe.get("requires_filed_shares"):
@@ -251,6 +258,7 @@ def run(
     )
     if not benchmark_ready and identifier in (
         *PRICE_VOLUME_STRATEGY_IDS,
+        *REFERENCE_SIGNAL_IDS,
         SECTOR_PEER_CATCHUP,
         RECENT_INSIDER_INVESTMENT,
         SECTOR_BALANCED_INDEX_SAMPLING,

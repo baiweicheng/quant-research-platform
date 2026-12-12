@@ -344,10 +344,6 @@ class PriceVolumeStrategy:
             )
 
         anchor, initial = sector_reference(adv, ret, spy, groups)
-        slots = slot_counts(
-            tuple(groups), initial, [len(rows) for rows in groups.values()]
-        )
-        budgets = box_projection(initial, 0.025, np.minimum(0.25, 0.06 * slots), 0.97)
         raw, count, leaders, signal_audit = self.signal(
             end,
             symbols,
@@ -365,26 +361,7 @@ class PriceVolumeStrategy:
         incumbent = np.array([s in previous_targets for s in symbols])
         scores = 0.48 * anchor + 0.52 * ranks + 0.22 * incumbent
 
-        targets = {}
-        for sector, slots_i, budget in zip(groups, slots, budgets, strict=True):
-            chosen = sorted(groups[sector], key=lambda i: (-scores[i], symbols[i]))[
-                :slots_i
-            ]
-            scale = adv[chosen] ** 0.35
-            weights = box_projection(
-                budget * (0.5 / len(chosen) + 0.5 * scale / scale.sum()),
-                0,
-                0.06,
-                budget,
-            )
-            targets.update(
-                {
-                    symbols[i]: Decimal(str(w)).quantize(
-                        WEIGHT_PRECISION, rounding=ROUND_DOWN
-                    )
-                    for i, w in zip(chosen, weights, strict=True)
-                }
-            )
+        targets = sampler_targets(symbols, adv, groups, initial, scores)
 
         ranked = [
             RankedStock(
@@ -463,3 +440,33 @@ def sector_reference(adv, returns, spy, groups):
             "The sector return fit is singular for this decision."
         ) from exc
     return anchor, box_projection(0.97 * u, 0.025, 0.25, 0.97)
+
+
+def sampler_targets(symbols, adv, allowed, initial, scores):
+    """Size the frozen 20-issuer sector sampler from an already-ranked cohort."""
+    slots = slot_counts(
+        tuple(allowed), initial, [len(rows) for rows in allowed.values()]
+    )
+    budgets = box_projection(initial, 0.025, np.minimum(0.25, 0.06 * slots), 0.97)
+    targets = {}
+    for sector, slots_i, budget in zip(allowed, slots, budgets, strict=True):
+        chosen = sorted(allowed[sector], key=lambda i: (-scores[i], symbols[i]))[
+            :slots_i
+        ]
+        scale = adv[chosen] ** 0.35
+        weights = box_projection(
+            budget * (0.5 / len(chosen) + 0.5 * scale / scale.sum()),
+            0,
+            0.06,
+            budget,
+        )
+        targets.update(
+            {
+                symbols[i]: Decimal(str(w)).quantize(
+                    WEIGHT_PRECISION, rounding=ROUND_DOWN
+                )
+                for i, w in zip(chosen, weights, strict=True)
+            }
+        )
+
+    return targets

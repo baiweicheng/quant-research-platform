@@ -425,6 +425,18 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
         dataset = replace(
             dataset, insider_research=load_extension(store, dataset.metadata)
         )
+    if recipe.get("requires_filing_signals"):
+        from . import annual_signal_data, calendar
+
+        last = max(rows[-1].session for rows in dataset.bars.values() if rows)
+        resolved = min(end or last, last)
+        sessions = calendar.sessions(resolved - timedelta(days=10), resolved)
+        return replace(
+            dataset,
+            annual_signal_history=annual_signal_data.load(
+                store, dataset.metadata, sessions[-1] if sessions else resolved
+            ),
+        )
     if recipe.get("requires_periodic_income"):
         return replace(dataset, periodic_income=load_reports(store, dataset))
     return dataset

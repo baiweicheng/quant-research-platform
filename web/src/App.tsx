@@ -387,6 +387,7 @@ function DataPage({ state }: { state: State }) {
         "dataset_update",
         "sector_update",
         "dated_sector_update",
+        "annual_signal_update",
         "insider_research_update",
       ].includes(job.kind) &&
       (job.state === "queued" || job.state === "running"),
@@ -488,6 +489,37 @@ function DataPage({ state }: { state: State }) {
                       <p className="data-source">
                         <strong>Source</strong> {dataset.source}
                       </p>
+                      {dataset.metadata?.annual_signal_history && (
+                        <div>
+                          <h3>Annual filing signal coverage</h3>
+                          <p>
+                            Prepared through{" "}
+                            {dataset.metadata.annual_signal_history.through}.
+                            Coverage uses eligible issuers at each weekly
+                            decision since January 2024.
+                          </p>
+                          <ul>
+                            {Object.entries(
+                              dataset.metadata.annual_signal_history.coverage,
+                            ).map(
+                              ([id, entry]) =>
+                                entry.worst && (
+                                  <li key={id}>
+                                    {state.strategies.find((s) => s.id === id)
+                                      ?.name ?? id}
+                                    {" · "}
+                                    {entry.worst.covered}/{entry.worst.eligible}{" "}
+                                    ({(100 * entry.worst.fraction).toFixed(1)}%)
+                                    on {entry.worst.date}
+                                    {" · "}
+                                    {entry.below_95}/{entry.decisions} decisions
+                                    below 95%
+                                  </li>
+                                ),
+                            )}
+                          </ul>
+                        </div>
+                      )}
                       {unavailable > 0 && (
                         <Notice>
                           {unavailable} securities have dated input limitations,
@@ -943,6 +975,7 @@ function ActivityPage({
                     fundamentals: "Complete SEC download",
                     sector_update: "Refresh sector classifications",
                     dated_sector_update: "Add dated sectors",
+                    annual_signal_update: "Prepare annual filing signals",
                     insider_research_update: "Add insider research inputs",
                     backtest: "Run backtest",
                     review: "Prepare allocation review",

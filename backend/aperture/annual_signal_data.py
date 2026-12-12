@@ -1,0 +1,583 @@
+"""Immutable original annual filing inputs for the weekly filing signals."""
+
+import gzip
+import json
+import re
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+from hashlib import sha256
+from importlib.resources import files
+from xml.etree.ElementTree import ParseError
+
+from lxml import etree
+
+from . import annual_income, dated_sectors
+from .annual_refresh import companyfacts
+from .domain import ResearchError
+from .filing_classes import instance_url, xml
+from .profitability_filings import parse_report, statement_reports
+from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissing
+
+PROVIDER = "annual_signal_history"
+VERSION = "original-annual-signal-facts-v1"
+SEED_SHA256 = "6b62a389dd9df656df07d8e798fa2f4df786b22a77a071b9f097200f5f0cb3e7"
+MISSING = "In Data, open More refresh options and prepare annual filing signals for this Research snapshot. Select the prepared snapshot for this period."
+NOTE = "Original annual USD filing inputs retain accession, issuer, period and the next-session publication cutoff. Missing and conflicting facts remain unavailable."
+TAGS = (*annual_income.NET_INCOME_TAGS, *annual_income.ANCHORS)
+FACE = "ConsolidatedNetIncomeFaceStatement"
+XBRL = "{http://www.xbrl.org/2003/instance}"
+DEI = re.compile(r"https?://xbrl\.sec\.gov/dei/")
+GAAP = re.compile(r"https?://fasb\.org/us-gaap/")
+SUBMISSION = "https://data.sec.gov/submissions/"
+ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+
+
+@lru_cache(maxsize=1)
+def repair_map():
+    return json.loads(
+        files("aperture").joinpath("annual_signal_issuer_repairs.json").read_text()
+    )
+
+
+def issuer_at(symbol, raw_cik, day):
+    cik = str(raw_cik or "").strip().lstrip("0")
+    if symbol in {"GOOG", "GOOGL"} and cik == "1652004":
+        return "1652044"
+    old, new, since, _ = repair_map().get(symbol, (None, None, "", None))
+    return new if cik == old and str(day) >= since else cik
+
+
+@lru_cache(maxsize=1)
+def seed():
+    raw = gzip.decompress(
+        files("aperture").joinpath("annual_signals_through_2023.json.gz").read_bytes()
+    )
+    if sha256(raw).hexdigest() != SEED_SHA256:
+        raise ResearchError(
+            "The bundled original annual filing archive failed its integrity check."
+        )
+    return json.loads(raw)
+
+
+def require_coverage(metadata, end):
+    if end <= dated_sectors.SEED_END:
+        return
+    info = metadata.get(PROVIDER, {})
+    if info.get("version") != VERSION or info.get("through", "") < str(end):
+        raise ResearchError(MISSING)
+
+
+def load(store, metadata, end):
+    require_coverage(metadata, end)
+    if end <= dated_sectors.SEED_END:
+        return seed()
+    info = metadata[PROVIDER]
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT digest FROM observations WHERE id=? AND provider=?",
+            (info.get("observation_id"), PROVIDER),
+        ).fetchone()
+        if row is None or row["digest"] != info.get("sha256"):
+            raise ResearchError(
+                "Saved annual filing signals failed their integrity check. Prepare them again in Data."
+            )
+        raw = store._read_blob(db, row["digest"])
+    if sha256(raw).hexdigest() != info["sha256"]:
+        raise ResearchError("Saved annual filing signals failed their integrity check.")
+    return combine(json.loads(raw))
+
+
+def combine(extension):
+    history = dict(seed())
+    for cik, rows in extension.items():
+        known = {row["accession"]: row for row in history.get(cik, ())}
+        for row in rows:
+            known.setdefault(row["accession"], row)
+        history[cik] = list(known.values())
+    return history
+
+
+def duration(start, end):
+    return (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+
+
+def collect_reports(data, start, end):
+    """Keep original accession identity from SEC submissions and historical shards."""
+    recent = data.get("filings", {}).get("recent", data)
+    for i, (accession, form, filed, period) in enumerate(
+        zip(
+            *(
+                recent.get(k, ())
+                for k in ("accessionNumber", "form", "filingDate", "reportDate")
+            )
+        )
+    ):
+        if form != "10-K" or not (start <= filed <= end and period <= filed):
+            continue
+        if not period or not annual_income.ACCESSION.fullmatch(accession):
+            continue
+        if not 0 <= duration(period, filed) - 1 <= 550:
+            continue
+        acceptance, primary = (
+            recent.get(k, ()) for k in ("acceptanceDateTime", "primaryDocument")
+        )
+        yield (
+            accession,
+            (
+                filed,
+                period,
+                acceptance[i] if len(acceptance) > i else "",
+                primary[i] if len(primary) > i else "",
+            ),
+        )
+
+
+def group_companyfacts(company, start, end):
+    """Company Facts API data is whole-issuer, non-custom and unit matched."""
+    grouped = defaultdict(lambda: defaultdict(set))
+    facts = company.get("facts", {}).get("us-gaap", {})
+    for tag in TAGS:
+        unit = "USD/shares" if tag == "EarningsPerShareDiluted" else "USD"
+        for row in facts.get(tag, {}).get("units", {}).get(unit, ()):
+            accession, filed, asof = (row.get(k, "") for k in ("accn", "filed", "end"))
+            if (
+                row.get("form") != "10-K"
+                or not (start <= filed <= end and asof <= filed)
+                or not annual_income.ACCESSION.fullmatch(accession)
+                or asof == ""
+            ):
+                continue
+            begin = row.get("start", "")
+            try:
+                value = Decimal(str(row["val"]))
+                date.fromisoformat(filed)
+                date.fromisoformat(asof)
+                if begin and date.fromisoformat(begin) > date.fromisoformat(asof):
+                    continue
+            except (KeyError, ValueError, InvalidOperation):
+                continue
+            if value.is_finite():
+                grouped[accession][(tag, begin, asof)].add((filed, value))
+    return grouped
+
+
+def amounts(facts, filed):
+    return {
+        key: {value for filed_on, value in rows if filed_on == filed}
+        for key, rows in facts.items()
+        if any(filed_on == filed for filed_on, _ in rows)
+    }
+
+
+def normalize_filing(cik, accession, report, facts):
+    from .fundamentals import filing_available
+
+    filed, fiscal_end, acceptance, primary = report
+    end = date.fromisoformat(fiscal_end)
+    folder = f"{ARCHIVES}/{cik}/{accession.replace('-', '')}/"
+    base = {
+        "cik": cik,
+        "accession": accession,
+        "filed": filed,
+        "end": fiscal_end,
+        "available_at": filing_available(date.fromisoformat(filed)).isoformat(),
+        "source_acceptance": acceptance,
+        "unit": "USD",
+        "source": folder + primary,
+    }
+    income_tags = (*annual_income.NET_INCOME_TAGS, FACE)
+    periods = [
+        (tag, begin, finish)
+        for tag, begin, finish in facts
+        if begin and finish == fiscal_end
+    ]
+    starts = {
+        begin
+        for tag, begin, finish in periods
+        if tag in income_tags and 340 <= duration(begin, finish) <= 390
+    }
+    if not starts:
+        starts = {
+            begin
+            for tag, begin, finish in periods
+            if tag in TAGS and 340 <= duration(begin, finish) <= 390
+        }
+    if len(starts) != 1:
+        reason = (
+            "ambiguous_current_duration" if starts else "unverified_current_duration"
+        )
+        if not starts and any(tag in income_tags for tag, _, _ in periods):
+            reason = "invalid_current_duration"
+        return base | {"fact_reason": reason}
+    start = starts.pop()
+    base["start"] = start
+    opening = str(date.fromisoformat(start) - timedelta(days=1))
+    assets = facts.get(("Assets", "", opening), ())
+    if len(assets) == 1:
+        base["beginning_assets"] = str(next(iter(assets)))
+    elif assets:
+        base["asset_conflict"] = True
+    for tag in income_tags:
+        current = facts.get((tag, start, fiscal_end), ())
+        if len(current) > 1:
+            base["income_conflict"] = True
+            break
+        if not current:
+            continue
+        base.update(net_income=str(next(iter(current))), net_income_tag=tag)
+        comparisons = [
+            (a, z, values)
+            for (concept, a, z), values in facts.items()
+            if concept == tag
+            and a
+            and 340 <= duration(a, z) <= 390
+            and 340 <= (end - date.fromisoformat(z)).days <= 390
+        ]
+        if len(comparisons) == 1 and len(comparisons[0][2]) == 1:
+            a, z, values = comparisons[0]
+            base.update(
+                previous_start=a,
+                previous_end=z,
+                previous_net_income=str(next(iter(values))),
+            )
+        elif comparisons:
+            base["comparative_conflict"] = True
+        break
+    return base
+
+
+def instance_facts(raw, cik, end):
+    """Admit only the filing issuer's dimensional-free USD contexts."""
+    root = etree.fromstring(
+        raw, parser=etree.XMLParser(resolve_entities=False, no_network=True)
+    )
+    contexts = {}
+    for ctx in root.findall(XBRL + "context"):
+        entity, period = (ctx.find(XBRL + k) for k in ("entity", "period"))
+        if entity is None or period is None or ctx.find(XBRL + "scenario") is not None:
+            continue
+        identification = entity.find(XBRL + "identifier")
+        if (
+            identification is None
+            or (identification.text or "").strip().lstrip("0") != cik
+            or identification.get("scheme", "").rstrip("/")
+            not in {"https://www.sec.gov/CIK", "http://www.sec.gov/CIK"}
+            or entity.find(XBRL + "segment") is not None
+        ):
+            continue
+        start = period.findtext(XBRL + "startDate", "")
+        finish = period.findtext(XBRL + "endDate") or period.findtext(XBRL + "instant")
+        if finish:
+            try:
+                date.fromisoformat(finish)
+                if start and date.fromisoformat(start) > date.fromisoformat(finish):
+                    continue
+            except ValueError:
+                continue
+            contexts[ctx.get("id")] = (start, finish)
+    usd = set()
+    for unit in root.findall(XBRL + "unit"):
+        measure = unit.find(XBRL + "measure")
+        if len(unit) == 1 and measure is not None:
+            prefix, _, name = (measure.text or "").partition(":")
+            if (
+                name == "USD"
+                and measure.nsmap.get(prefix) == "http://www.xbrl.org/2003/iso4217"
+            ):
+                usd.add(unit.get("id"))
+    facts = defaultdict(set)
+    found_periods, found_forms = set(), set()
+    for node in root:
+        if not isinstance(node.tag, str):
+            continue
+        uri, local = (
+            node.tag[1:].split("}", 1) if node.tag.startswith("{") else ("", node.tag)
+        )
+        period = contexts.get(node.get("contextRef"))
+        if not period or not node.text:
+            continue
+        if DEI.match(uri):
+            if local == "DocumentPeriodEndDate":
+                found_periods.add(node.text.strip())
+            if local == "DocumentType":
+                found_forms.add(node.text.strip())
+        if not GAAP.match(uri) or node.get("unitRef") not in usd:
+            continue
+        if local not in (*TAGS, "NetIncomeLossAvailableToCommonStockholdersBasic"):
+            continue
+        try:
+            value = Decimal(node.text.strip())
+        except InvalidOperation:
+            continue
+        if value.is_finite():
+            facts[(local, *period)].add(value)
+    if found_periods != {end} or found_forms != {"10-K"}:
+        return {}
+    return facts
+
+
+def face_income(api, folder, facts):
+    """Accept an alternate tag only when it is the face statement's net income."""
+    manifest = xml(api.document(folder + "FilingSummary.xml"))
+    primary = [
+        filename
+        for priority, _, filename in sorted(statement_reports(manifest))
+        if priority == 0
+    ]
+    if not primary:
+        return {}, ""
+    url = folder + primary[0]
+    raw = api.document(url)
+    reports = parse_report(raw)
+    income = {}
+    for end, rows in reports.items():
+        matches = [
+            row
+            for row in rows
+            if row["scope"] is None
+            and row["concept"]
+            == "us-gaap_NetIncomeLossAvailableToCommonStockholdersBasic"
+            and row["label"].strip().lower()
+            in {
+                "net income",
+                "net earnings",
+                "net loss",
+                "net income (loss)",
+                "net earnings (loss)",
+            }
+        ]
+        if len(matches) != 1:
+            continue
+        item = matches[0]
+        candidate = [
+            (begin, values)
+            for (tag, begin, finish), values in facts.items()
+            if tag == "NetIncomeLossAvailableToCommonStockholdersBasic"
+            and finish == end
+            and begin
+            and 340 <= duration(begin, end) <= 390
+        ]
+        if len(candidate) != 1 or len(candidate[0][1]) != 1:
+            continue
+        begin, values = candidate[0]
+        value = next(iter(values))
+        if (
+            abs(value - Decimal(item["value"]))
+            <= abs(Decimal(item["display_unit"])) / 2
+        ):
+            income[(FACE, begin, end)] = values
+    return income, {"url": url, "sha256": sha256(raw).hexdigest()}
+
+
+def recover(api, cik, accession, report, base_facts):
+    folder = f"{ARCHIVES}/{cik}/{accession.replace('-', '')}/"
+    try:
+        url = instance_url(api, folder, accession)
+        if not url:
+            return base_facts, []
+        raw = api.document(url)
+        extracted = instance_facts(raw, cik, report[1])
+        if not extracted:
+            return base_facts, []
+        merged = {key: set(values) for key, values in base_facts.items()}
+        for key, values in extracted.items():
+            merged.setdefault(key, set()).update(values)
+        paths = [{"url": url, "sha256": sha256(raw).hexdigest()}]
+        usable = normalize_filing(cik, accession, report, merged)
+        if "net_income" not in usable and not usable.get("income_conflict"):
+            try:
+                fallback, face_source = face_income(api, folder, merged)
+            except (
+                EvidenceLimit,
+                ResourceMissing,
+                FilingUnavailable,
+                ValueError,
+                ParseError,
+                etree.LxmlError,
+            ):
+                fallback, face_source = {}, {}
+            if fallback:
+                merged.update(fallback)
+                paths.append(face_source)
+        return merged, paths
+    except (
+        EvidenceLimit,
+        ResourceMissing,
+        FilingUnavailable,
+        ValueError,
+        ParseError,
+        etree.LxmlError,
+    ):
+        return base_facts, []
+
+
+def original_shards(api, cik, submissions, start, end):
+    reports = dict(collect_reports(submissions, start, end))
+    for item in submissions.get("filings", {}).get("files", ()):
+        name = item.get("name", "")
+        if (
+            not re.fullmatch(rf"CIK{cik}-submissions-\d+\.json", name)
+            or item.get("filingTo", "") < start
+            or item.get("filingFrom", "9999-12-31") > end
+        ):
+            continue
+        try:
+            shard = api.get("sec", SUBMISSION + name, ttl=365 * 86400)
+        except ResourceMissing:
+            # A missing archived shard does not invalidate SEC's recent list.
+            continue
+        for accession, report in collect_reports(shard, start, end):
+            prior = reports.setdefault(accession, report)
+            if prior[:2] != report[:2]:
+                raise ResearchError("Conflicting original SEC accession dates.")
+    return reports
+
+
+def read_issuer(api, cik, start, end):
+    padded = cik.zfill(10)
+    try:
+        submissions = api.get("sec", f"{SUBMISSION}CIK{padded}.json", ttl=4 * 3600)
+    except ResourceMissing:
+        return []
+    if str(submissions.get("cik", "")).zfill(10) != padded:
+        raise ResearchError("SEC submissions disagree with the dated issuer identity.")
+    if submissions.get("entityType") not in (None, "", "operating"):
+        return []
+    reports = original_shards(api, padded, submissions, start, end)
+    try:
+        company = companyfacts(api, padded, submissions)
+    except ResourceMissing:
+        company = {}
+    grouped = group_companyfacts(company, start, end)
+    for accession, facts in grouped.items():
+        dates = {filed for rows in facts.values() for filed, _ in rows}
+        if accession not in reports and len(dates) == 1:
+            filed = dates.pop()
+            fiscal_end = max(key[2] for key in facts)
+            if 0 <= duration(fiscal_end, filed) - 1 <= 550:
+                reports[accession] = (filed, fiscal_end, "", "")
+    history = []
+    for accession, report in sorted(reports.items()):
+        facts = amounts(grouped.get(accession, {}), report[0])
+        row = normalize_filing(cik, accession, report, facts)
+        if not all(
+            field in row
+            for field in ("net_income", "beginning_assets", "previous_net_income")
+        ):
+            facts, source = recover(api, cik, accession, report, facts)
+            if source:
+                row = normalize_filing(cik, accession, report, facts)
+                row["recovered_from"] = source
+        history.append(row)
+    return history
+
+
+def attach(store, identifier, progress, *, provider=None, sector_client=None):
+    """Prepare dated sectors, frozen filings and an eligibility-only coverage census."""
+    saved = dated_sectors.attach(
+        store, identifier, lambda n, text: progress(n // 4, text), client=sector_client
+    )
+    end = date.fromisoformat(saved["end"])
+    if end <= dated_sectors.SEED_END:
+        return saved
+    dataset = store.dataset(saved["id"])
+    dated = dated_sectors.load_extension(store, dataset.metadata)
+    coverage_start = date(2021, 1, 1)
+    old = seed()
+    securities = dataset.bars.keys()
+    issuers = {
+        issuer_at(symbol, raw_cik, date.fromisoformat(row["timestamp"][:10]))
+        for row in (*dated_sectors.development_archive(), *dated)
+        for symbol, (_, raw_cik) in row["rows"].items()
+        if symbol in securities and row["timestamp"][:10] <= saved["end"]
+    }
+    issuers |= {
+        new
+        for symbol, (_, new, since, _) in repair_map().items()
+        if symbol in securities and since <= saved["end"]
+    }
+    issuers = sorted(cik for cik in issuers if cik.isdecimal() and int(cik))
+    if not issuers:
+        raise ResearchError(
+            "No dated issuers are available for annual filing preparation."
+        )
+    api = provider or Provider(store)
+    try:
+
+        def capture(cik):
+            reader = api.fork() if hasattr(api, "fork") else api
+            start = (
+                (dated_sectors.SEED_END + timedelta(days=1))
+                if cik in old
+                else coverage_start
+            )
+            rows = read_issuer(reader, cik, str(start), str(end))
+            return cik, rows
+
+        extension = {}
+        try:
+            with ThreadPoolExecutor(
+                max_workers=6 if hasattr(api, "fork") else 1
+            ) as pool:
+                for i, (cik, rows) in enumerate(pool.map(capture, issuers), 1):
+                    if rows:
+                        extension[cik] = rows
+                    progress(
+                        25 + i * 62 // len(issuers),
+                        f"Preparing original annual filings for {i}/{len(issuers)} issuers",
+                    )
+        except ResearchError as exc:
+            raise ResearchError(
+                f"Annual filing preparation stopped. Existing snapshots are preserved. {exc}"
+            ) from None
+    finally:
+        if provider is None:
+            api.close()
+
+    from .reference_signals import filing_coverage
+
+    coverage = filing_coverage(
+        replace(
+            dataset,
+            dated_sector_history=dated,
+            annual_signal_history=combine(extension),
+        )
+    )
+    raw = json.dumps(extension, sort_keys=True, separators=(",", ":")).encode()
+    digest = sha256(raw).hexdigest()
+    record_count = sum(map(len, extension.values()))
+    identity = json.dumps(
+        {
+            "parent": saved["digest"],
+            "records": digest,
+            "version": VERSION,
+            "through": str(end),
+            "seed": SEED_SHA256,
+        },
+        sort_keys=True,
+    ).encode()
+    progress(96, "Saving annual filing signals and coverage")
+    metadata = {
+        **dataset.metadata,
+        PROVIDER: {
+            "version": VERSION,
+            "sha256": digest,
+            "through": str(end),
+            "observation_id": store.observe(PROVIDER, f"snapshot:{digest}", raw),
+            "seed_sha256": SEED_SHA256,
+            "record_count": record_count,
+            "coverage": coverage,
+        },
+    }
+    return store.save_metadata_snapshot(
+        dataset.id,
+        sha256(identity).hexdigest(),
+        dataset.sectors,
+        metadata,
+        identity,
+        NOTE,
+    )

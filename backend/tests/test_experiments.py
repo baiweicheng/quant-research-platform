@@ -96,6 +96,12 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             "narrow_leadership_catchup",
             "illiquidity_quiet_tape",
             "open_close_range_efficiency",
+            "undigested_earnings_improvement",
+            "two_year_quality_fragility",
+            "first_session_after_holiday_quality",
+            "fresh_earnings_uncrowded_response",
+            "earnings_recovery_uncrowded_flow",
+            "yield_stability_left_tail_repair",
         ]
         registry = client.get("/api/research/protocols").json()
         if identifier in HIDDEN_STRATEGIES:

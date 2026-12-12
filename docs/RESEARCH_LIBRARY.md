@@ -60,3 +60,7 @@ In **Research → New backtest**, select one or more strategies, choose the shar
 Historical research records remain available in the documentation for [Balance Sheet and Stable Liquidity](BALANCE_SHEET_STABLE_LIQUIDITY.md), [Cash-Backed Sector Leaders](CASH_BACKED_SECTOR_LEADERS.md), [Liquidity and Payout Balance](LIQUIDITY_PAYOUT_BALANCE.md), [Liquidity and Volatility Rotation](LIQUIDITY_VOLATILITY_ROTATION.md), and [Sector Peer Catch-up](SECTOR_PEER_CATCHUP.md).
 
 Activity names each strategy and shows its progress separately. Each run produces its own ordinary saved result for the existing comparison view. The local worker processes the queue in order to bound memory use. Repeated submissions reuse identical queued/running tasks. All selected inputs are checked together before anything is queued; final-test date reservations and other existing research safeguards still apply. Allocation reviews continue to use one strategy.
+
+## Prepare the weekly filing strategies
+
+Use Data’s **Prepare annual filing signals** action to add original SEC inputs and dated sectors to the same Research snapshot. The snapshot shows usable weekly signal coverage and can be updated as new reports arrive. [Weekly filing and payout strategies](ANNUAL_FILING_STRATEGIES.md)

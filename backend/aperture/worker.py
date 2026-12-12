@@ -151,6 +151,29 @@ def execute(store: Store, job: dict):
             },
         )
         return
+    if job["kind"] == "annual_signal_update":
+        from .annual_signal_data import PROVIDER, attach
+
+        saved = attach(store, payload["dataset_id"], update)
+        info = saved["metadata"].get(PROVIDER, {})
+        q2 = info.get("coverage", {}).get("two_year_quality_fragility", {})
+        worst = q2.get("worst")
+        coverage = (
+            f" Two-year quality coverage reached a minimum of {worst['fraction']:.1%} "
+            f"across {q2['decisions']} audited decisions since January 2024."
+            if worst
+            else " See Data for coverage."
+        )
+        store.finish(
+            job,
+            {
+                "dataset_id": saved["id"],
+                "dataset_name": saved["name"],
+                "completion_message": f"Prepared annual filing signals through {saved['end']}."
+                + coverage,
+            },
+        )
+        return
     if job["kind"] == "insider_research_update":
         from .insider_data import PROVIDER, SEED_END, attach
 
@@ -186,6 +209,10 @@ def execute(store: Store, job: dict):
             refresh=True,
             force_facts=True,
         )
+        if payload.get("refresh_annual_signal_history"):
+            from .annual_signal_data import attach as attach_annual_signals
+
+            saved = attach_annual_signals(store, saved["id"], update)
         store.finish(
             job,
             {
