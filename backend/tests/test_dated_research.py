@@ -519,7 +519,10 @@ def test_initial_combined_download_worker_finishes_with_price_coverage_list(
     assert result["dataset_id"] == complete["id"]
 
 
-def test_unfinished_sec_stage_cannot_be_used_as_normal_research(vendor, monkeypatch):
+def test_unfinished_sec_stage_cannot_be_used_as_normal_research(
+    vendor, monkeypatch, expose_archived
+):
+    expose_archived("momentum")
     from dataclasses import replace
     from aperture.api import create_app
     from fastapi.testclient import TestClient

@@ -263,8 +263,11 @@ class FixtureProvider:
 
 
 def test_enrichment_is_immutable_idempotent_and_worker_results_serialize(
-    dataset, tmp_path
+    dataset,
+    tmp_path,
+    expose_archived,
 ):
+    expose_archived("value_momentum")
     store = Store(tmp_path / "db.sqlite")
     base = replace(dataset, fundamentals={})
     store.save_dataset(base, b"prices", [])

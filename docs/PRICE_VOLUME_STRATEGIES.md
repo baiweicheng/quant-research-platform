@@ -1,6 +1,6 @@
 # Weekly price and volume strategies
 
-These five v1.0.0 technical strategies are available separately in Research, with standard backtests, allocation reviews and Validation. Each run tracks the previous targets for its own strategy and starts a new target history when the backtest resets.
+Open-Close Range Efficiency v1.0.0 is available in Research, with standard backtests, allocation reviews and Validation. The other four v1.0.0 technical strategies documented here are archived. Each recipe tracks its own previous targets and starts a new target history when a backtest resets.
 
 | Strategy | Weekly selection signal |
 | --- | --- |

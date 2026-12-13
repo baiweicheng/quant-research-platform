@@ -419,6 +419,13 @@ function DataPage({ state }: { state: State }) {
               const unavailable = Object.keys(
                 dataset.metadata?.unavailable_symbols ?? {},
               ).length;
+              const filingHistory = dataset.metadata?.annual_signal_history;
+              const filingCoverage = state.strategies.flatMap((strategy) => {
+                const entry = filingHistory?.coverage[strategy.id];
+                return entry?.worst
+                  ? [{ strategy, entry, worst: entry.worst }]
+                  : [];
+              });
               return (
                 <article className="card dataset-card" key={dataset.id}>
                   <div className="card-header">
@@ -489,33 +496,28 @@ function DataPage({ state }: { state: State }) {
                       <p className="data-source">
                         <strong>Source</strong> {dataset.source}
                       </p>
-                      {dataset.metadata?.annual_signal_history && (
+                      {filingHistory && filingCoverage.length > 0 && (
                         <div>
                           <h3>Annual filing signal coverage</h3>
                           <p>
-                            Prepared through{" "}
-                            {dataset.metadata.annual_signal_history.through}.
-                            Coverage uses eligible issuers at each weekly
-                            decision since January 2024.
+                            Prepared through {filingHistory.through}. Coverage
+                            uses eligible issuers at each weekly decision since
+                            January 2024.
                           </p>
                           <ul>
-                            {Object.entries(
-                              dataset.metadata.annual_signal_history.coverage,
-                            ).map(
-                              ([id, entry]) =>
-                                entry.worst && (
-                                  <li key={id}>
-                                    {state.strategies.find((s) => s.id === id)
-                                      ?.name ?? id}
-                                    {" · "}
-                                    {entry.worst.covered}/{entry.worst.eligible}{" "}
-                                    ({(100 * entry.worst.fraction).toFixed(1)}%)
-                                    on {entry.worst.date}
-                                    {" · "}
-                                    {entry.below_95}/{entry.decisions} decisions
-                                    below 95%
-                                  </li>
-                                ),
+                            {filingCoverage.map(
+                              ({ strategy, entry, worst }) => (
+                                <li key={strategy.id}>
+                                  {strategy.name}
+                                  {" · "}
+                                  {worst.covered}/{worst.eligible} (
+                                  {(100 * worst.fraction).toFixed(1)}%) on{" "}
+                                  {worst.date}
+                                  {" · "}
+                                  {entry.below_95}/{entry.decisions} decisions
+                                  below 95%
+                                </li>
+                              ),
                             )}
                           </ul>
                         </div>

@@ -880,6 +880,8 @@ STRATEGIES.extend(
 
 HIDDEN_STRATEGIES = frozenset(
     {
+        "quality",
+        "quality_value",
         "low_volatility",
         "liquidity_weighted_momentum",
         "profitable_liquidity_leaders_weekly",
@@ -901,9 +903,24 @@ HIDDEN_STRATEGIES = frozenset(
         "liquidity_volatility_rotation",
         "sector_peer_catchup",
         "fundamental_momentum_quality",
+        "sma_crossover",
+        "rsi_reversal",
+        "macd_crossover",
+        "momentum",
+        "value_momentum",
+        "stress_specific_liquidity",
+        "failed_gap_exhaustion",
+        "narrow_leadership_catchup",
+        "illiquidity_quiet_tape",
+        "undigested_earnings_improvement",
+        "two_year_quality_fragility",
+        "first_session_after_holiday_quality",
+        "fresh_earnings_uncrowded_response",
+        "earnings_recovery_uncrowded_flow",
+        "yield_stability_left_tail_repair",
     }
 )
-ARCHIVED_STRATEGIES = frozenset({"quality", "quality_value"}) | HIDDEN_STRATEGIES
+ARCHIVED_STRATEGIES = HIDDEN_STRATEGIES
 
 
 def strategy(identifier: str) -> dict:

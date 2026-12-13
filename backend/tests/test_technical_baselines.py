@@ -107,7 +107,10 @@ def test_split_consistency_and_no_signals_from_a_late_close():
     )
 
 
-def test_baselines_have_standard_spy_metrics_and_next_open_fills(tmp_path, monkeypatch):
+def test_baselines_have_standard_spy_metrics_and_next_open_fills(
+    tmp_path, monkeypatch, expose_archived
+):
+    expose_archived("momentum", *TECHNICAL_BASELINE_WARMUPS)
     app = create_app(tmp_path / "baselines.sqlite", None)
     dataset, days = _fixture()
     store = app.state.store

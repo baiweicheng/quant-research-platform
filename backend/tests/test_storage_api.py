@@ -66,7 +66,10 @@ def test_ambiguous_or_late_availability_not_assumed_known():
         parse_csv(text, "Timing", "fixture")
 
 
-def test_review_staleness_fails_in_worker_without_publishing_plan(tmp_path):
+def test_review_staleness_fails_in_worker_without_publishing_plan(
+    tmp_path, expose_archived
+):
+    expose_archived("momentum")
     store = Store(tmp_path / "test.sqlite")
     dataset, raw, warnings = parse_csv(CSV, "Old prices", "fixture")
     store.save_dataset(dataset, raw, warnings)
@@ -99,7 +102,8 @@ def test_jobs_duplicate_safe_failure_recovery_and_result_persistence(tmp_path):
     assert next(j for j in store.jobs() if j["id"] == two["id"])["state"] == "failed"
 
 
-def test_api_boundaries_and_real_background_backtest(tmp_path):
+def test_api_boundaries_and_real_background_backtest(tmp_path, expose_archived):
+    expose_archived("momentum", "value_momentum")
     app = create_app(tmp_path / "app.sqlite", None)
     with TestClient(app) as client:
         assert client.get("/api/state").json()["runs"] == []
@@ -374,7 +378,10 @@ def dividend_fixture():
 
 
 @pytest.mark.parametrize("model", ["ex_date", "pay_date"])
-def test_backtest_attributes_dividends_by_ex_date_in_saved_windows(tmp_path, model):
+def test_backtest_attributes_dividends_by_ex_date_in_saved_windows(
+    tmp_path, model, expose_archived
+):
+    expose_archived("momentum")
     client = TestClient(create_app(tmp_path / "test.sqlite"))
     store = client.app.state.store
     dataset, raw, warnings = dividend_fixture()

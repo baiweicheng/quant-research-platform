@@ -163,7 +163,7 @@ def test_archived_broker_market_plan_cannot_stage_orders(staged, monkeypatch):
         p = prepared((store, broker, cfg))
         allow(store)
         schedule(store, p["id"])
-    with pytest.raises(ResearchError, match="Quality Value is archived"):
+    with pytest.raises(ResearchError, match="This strategy is archived"):
         execute(store, p, broker, broker.at)
     tick(store, broker.at, broker)
     assert plan(store, p["id"])["state"] == "blocked"

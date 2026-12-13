@@ -219,8 +219,12 @@ def test_combined_resolves_both_sources_without_extending_history(tmp_path):
 
 
 def test_combined_ranking_backtests_and_current_reviews_respect_the_gap(
-    timeline, tmp_path, monkeypatch
+    timeline,
+    tmp_path,
+    monkeypatch,
+    expose_archived,
 ):
+    expose_archived("momentum")
     history = {**timeline.metadata["membership"], "coverage_end": "2025-01-07"}
     audit = {
         "kind": "combined",

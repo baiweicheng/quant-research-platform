@@ -15,7 +15,8 @@ from test_storage_api import CSV, HEADER
 
 
 @pytest.fixture
-def batch(tmp_path):
+def batch(tmp_path, expose_archived):
+    expose_archived("momentum", "value_momentum")
     app = create_app(tmp_path / "batch.sqlite3", None)
     dataset, raw, warnings = parse_csv(CSV, "Captured inputs", "Independent fixture")
     filing = AnnualStatement(

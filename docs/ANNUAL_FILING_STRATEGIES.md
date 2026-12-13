@@ -1,6 +1,6 @@
 # Weekly filing and payout strategies
 
-The six recipes appear in Research and Validation. Each keeps its own weekly targets and prior-target history. The five filing strategies use technical and fundamental inputs. Yield Stability After Left-Tail Repair uses daily prices, return paths and observed payouts. All six are Research only.
+These six Research recipes are archived. Each keeps its own weekly targets and prior-target history. The five filing strategies use technical and fundamental inputs. Yield Stability After Left-Tail Repair uses daily prices, return paths and observed payouts.
 
 | Recipe | Signal |
 | --- | --- |
@@ -15,12 +15,12 @@ Each recipe uses the dated S&P 500 cohort and one liquid listing per issuer, wit
 
 ## Prepare the data
 
-Choose a historical S&P 500 Research snapshot in **Data → More refresh options → Prepare annual filing signals**. This adds the dated sector archive and filing evidence to a new snapshot. Open **Snapshot details → Annual filing signal coverage** to see each strategy’s weakest weekly decision and count of decisions below 95%. Preparation checks coverage without running a backtest. Yield Stability can also use a Research snapshot with dated sectors alone. Pre-2024 filing evidence is bundled for repeatable development replay.
+When a filing recipe is available in Research, **Data → More refresh options → Prepare annual filing signals** adds the dated sector archive and filing evidence to a new historical S&P 500 snapshot. **Snapshot details → Annual filing signal coverage** shows the weakest weekly decision and the count of decisions below 95% for available strategies. Yield Stability can also use a Research snapshot with dated sectors alone. Pre-2024 filing evidence is bundled for repeatable development replay.
 
-Choose the prepared snapshot for new Research or Validation runs. **Update dataset** carries this preparation forward when started from a prepared snapshot. You can rerun preparation after a source interruption. Earlier snapshots and results remain available.
+The prepared snapshots are retained. **Update dataset** carries the filing preparation forward when started from a prepared snapshot.
 
 ## Filing provenance
 
 Financial inputs retain the issuer CIK, original 10-K accession, fiscal dates and normalized availability. The cutoff for date-only SEC reports is close plus 15 minutes on the first exchange session after the filing date. The source acceptance time is retained separately. Standardized SEC Company Facts supply consolidated USD observations. When inputs are missing, Aperture can check the exact accession’s filed XBRL instance and verify eligible net income directly against the consolidated statement. Beginning assets must match the exact opening balance-sheet date. A comparison in a later filing does not supply the prior original for Two-Year Quality. Dated identity corrections resolve verified issuer mismatches without combining filings across distinct issuers.
 
-The coverage check keeps the full eligible denominator. A missing or conflicting value stays unavailable and receives a neutral rank in a backtest. Strict market coverage and signal coverage measure different inputs. Newly listed issuers, missing disclosures and changing sources can affect future coverage. Check the selected snapshot before freezing a Validation protocol. [SEC EDGAR APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+The coverage check keeps the full eligible denominator. A missing or conflicting value stays unavailable and receives a neutral rank in a backtest. Strict market coverage and signal coverage measure different inputs. Newly listed issuers, missing disclosures and changing sources can affect future coverage. [SEC EDGAR APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)

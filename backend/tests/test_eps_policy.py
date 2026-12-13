@@ -216,7 +216,9 @@ def test_current_research_review_discloses_assumption_without_paper_activation(
     tmp_path,
     monkeypatch,
     dataset,  # noqa: F811
+    expose_archived,
 ):
+    expose_archived("value_momentum")
     from aperture.worker import process_one
 
     store = Store(tmp_path / "review.sqlite3")

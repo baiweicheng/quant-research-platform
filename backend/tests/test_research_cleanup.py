@@ -18,7 +18,8 @@ CSV = "symbol,date,open,high,low,close,volume\nABC,2025-01-06,100,100,100,100,10
 
 
 @pytest.fixture
-def experiment(tmp_path):
+def experiment(tmp_path, expose_archived):
+    expose_archived("momentum")
     return base_experiment.__wrapped__(tmp_path)
 
 
@@ -231,7 +232,10 @@ def test_locked_protocol_preview_explains_retirement(experiment):
     assert not store.results("validation")
 
 
-def test_api_requires_local_header_and_preview_and_supports_bulk(saved):
+def test_api_requires_local_header_and_preview_and_supports_bulk(
+    saved, expose_archived
+):
+    expose_archived("momentum")
     store, ds = saved
     rid, _ = result(store, ds, "review")
     with TestClient(create_app(store.path, None)) as client:

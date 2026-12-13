@@ -62,14 +62,22 @@ def experiment(tmp_path):
     return store, ds, payload
 
 
-@pytest.mark.parametrize(
-    "identifier", ["quality", "quality_value", *sorted(HIDDEN_STRATEGIES)]
-)
+@pytest.fixture
+def momentum_experiment(experiment, expose_archived):
+    expose_archived("momentum")
+    return experiment
+
+
+@pytest.mark.parametrize("identifier", sorted(HIDDEN_STRATEGIES))
 def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
-    experiment, identifier
+    experiment, identifier, monkeypatch
 ):
     store, _, data = experiment
-    p = create(store, data)
+    with monkeypatch.context() as past:
+        past.setattr(
+            "aperture.domain.ARCHIVED_STRATEGIES", HIDDEN_STRATEGIES - {"momentum"}
+        )
+        p = create(store, data)
     archived = {**p, "strategy_id": identifier, "strategy": strategy(identifier)}
     with store.connect() as db:
         db.execute(
@@ -83,38 +91,20 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
     with TestClient(create_app(store.path, None), headers=HEADER) as client:
         state = client.get("/api/state").json()
         assert [s["id"] for s in state["strategies"]] == [
-            "sma_crossover",
-            "rsi_reversal",
-            "macd_crossover",
-            "momentum",
-            "value_momentum",
             "diversified_earnings_size",
             "recent_insider_investment",
             "sector_balanced_index_sampling",
-            "stress_specific_liquidity",
-            "failed_gap_exhaustion",
-            "narrow_leadership_catchup",
-            "illiquidity_quiet_tape",
             "open_close_range_efficiency",
-            "undigested_earnings_improvement",
-            "two_year_quality_fragility",
-            "first_session_after_holiday_quality",
-            "fresh_earnings_uncrowded_response",
-            "earnings_recovery_uncrowded_flow",
-            "yield_stability_left_tail_repair",
         ]
         registry = client.get("/api/research/protocols").json()
-        if identifier in HIDDEN_STRATEGIES:
-            assert not registry["protocols"]
-            assert registry["hidden_holdouts"][0]["id"] == p["id"]
-        else:
-            assert registry["protocols"][0]["strategy"]["id"] == identifier
+        assert not registry["protocols"]
+        assert registry["hidden_holdouts"][0]["id"] == p["id"]
         for path, body in (
             ("/api/tasks/backtest", task),
             ("/api/tasks/review", task),
             (
                 "/api/tasks/backtests",
-                {**task, "strategy_ids": ["momentum", identifier]},
+                {**task, "strategy_ids": [identifier, "diversified_earnings_size"]},
             ),
             ("/api/research/protocols", {**data, "strategy_id": identifier}),
             (f"/api/research/protocols/{p['id']}/evaluate", {"phase": "development"}),
@@ -210,9 +200,9 @@ def test_revised_strategy_rejects_old_protocol_before_releasing_holdout(
     "hidden_id", ["liquidity_weighted_momentum", "fundamental_momentum_quality"]
 )
 def test_hidden_research_history_stays_saved_and_holds_reserved_dates(
-    experiment, hidden_id
+    momentum_experiment, hidden_id
 ):
-    store, _, data = experiment
+    store, _, data = momentum_experiment
     p = create(store, data)
     with store.connect() as db:
         db.execute(
@@ -276,8 +266,10 @@ def test_hidden_research_history_stays_saved_and_holds_reserved_dates(
     assert history(store, p["id"])[0]["id"] == "saved-trial"
 
 
-def test_research_metadata_changes_preserve_frozen_recipe(experiment, monkeypatch):
-    store, _, data = experiment
+def test_research_metadata_changes_preserve_frozen_recipe(
+    momentum_experiment, monkeypatch
+):
+    store, _, data = momentum_experiment
     saved = create(store, data)
     recipe = strategy(saved["strategy_id"])
     monkeypatch.setitem(recipe, "category", "Technical + fundamental")
@@ -286,8 +278,8 @@ def test_research_metadata_changes_preserve_frozen_recipe(experiment, monkeypatc
     assert protocol(store, saved["id"])["fingerprint"] == saved["fingerprint"]
 
 
-def test_protocol_dates_frozen_disjoint_folds_and_fingerprint(experiment):
-    store, ds, data = experiment
+def test_protocol_dates_frozen_disjoint_folds_and_fingerprint(momentum_experiment):
+    store, ds, data = momentum_experiment
     p = create(store, data)
     assert p["source_digest"] == ds.digest
     assert p["strategy"]["version"] == "1.2.0"
@@ -302,8 +294,8 @@ def test_protocol_dates_frozen_disjoint_folds_and_fingerprint(experiment):
     assert protocol(Store(store.path), p["id"]) == p
 
 
-def test_standard_protocol_scores_five_years_before_the_final_test(experiment):
-    store, ds, data = experiment
+def test_standard_protocol_scores_five_years_before_the_final_test(momentum_experiment):
+    store, ds, data = momentum_experiment
     first_bar = ds.bars["ABC"][0]
     warmup = calendar.sessions(date(2016, 1, 4), date(2021, 12, 31))
     bars = (
@@ -363,8 +355,8 @@ def test_backtest_rejects_an_oversized_recipe_output(experiment, monkeypatch):
         )
 
 
-def test_holdout_guards_other_snapshots_and_all_api_backtests(experiment):
-    store, _, data = experiment
+def test_holdout_guards_other_snapshots_and_all_api_backtests(momentum_experiment):
+    store, _, data = momentum_experiment
     p = create(store, data)
     with pytest.raises(ResearchError, match="locked holdout"):
         store.enqueue(
@@ -399,8 +391,8 @@ def test_holdout_guards_other_snapshots_and_all_api_backtests(experiment):
     assert protocol(store, p["id"])["holdout_state"] == "locked"
 
 
-def test_existing_failed_and_pending_attempts_disclose_exposure(experiment):
-    store, _, data = experiment
+def test_existing_failed_and_pending_attempts_disclose_exposure(momentum_experiment):
+    store, _, data = momentum_experiment
     old = store.enqueue(
         "backtest",
         {
@@ -415,8 +407,8 @@ def test_existing_failed_and_pending_attempts_disclose_exposure(experiment):
     assert p["holdout_label"] == "Previously explored period"
 
 
-def test_insufficient_periods_or_fundamentals_rejected(experiment):
-    store, _, data = experiment
+def test_insufficient_periods_or_fundamentals_rejected(momentum_experiment):
+    store, _, data = momentum_experiment
     for changes in (
         {"holdout_start": "2025-01-01"},
         {"start": "2024-05-01"},
@@ -428,8 +420,8 @@ def test_insufficient_periods_or_fundamentals_rejected(experiment):
             create(store, {**data, **changes})
 
 
-def test_validation_results_trials_once_only_and_restart(experiment):
-    store, _, data = experiment
+def test_validation_results_trials_once_only_and_restart(momentum_experiment):
+    store, _, data = momentum_experiment
     p = create(store, data)
     with pytest.raises(ResearchError, match="Complete development"):
         enqueue(store, p["id"], "holdout", True)
@@ -461,8 +453,10 @@ def test_validation_results_trials_once_only_and_restart(experiment):
         enqueue(store, p["id"], "development")
 
 
-def test_failed_trial_and_interruption_remain_in_registry(experiment, monkeypatch):
-    store, _, data = experiment
+def test_failed_trial_and_interruption_remain_in_registry(
+    momentum_experiment, monkeypatch
+):
+    store, _, data = momentum_experiment
     p = create(store, data)
 
     def fail(*args, **kwargs):
@@ -481,8 +475,8 @@ def test_failed_trial_and_interruption_remain_in_registry(experiment, monkeypatc
     assert history(store)[0]["state"] == "interrupted"
 
 
-def test_future_final_data_cannot_change_development(experiment):
-    store, ds, data = experiment
+def test_future_final_data_cannot_change_development(momentum_experiment):
+    store, ds, data = momentum_experiment
     p = create(store, data)
     enqueue(store, p["id"], "development")
     process_one(store)
@@ -527,10 +521,10 @@ def test_future_final_data_cannot_change_development(experiment):
     assert [r["decisions"] for r in first] == [r["decisions"] for r in again]
 
 
-def test_retire_unlocks_dates_without_deleting_evidence(experiment):
+def test_retire_unlocks_dates_without_deleting_evidence(momentum_experiment):
     from aperture.experiments import retire
 
-    store, _, data = experiment
+    store, _, data = momentum_experiment
     p = create(store, data)
     assert retire(store, p["id"])["holdout_state"] == "retired"
     store.enqueue("backtest", {"start": "2024-09-01", "end": "2024-10-01"})
@@ -539,8 +533,10 @@ def test_retire_unlocks_dates_without_deleting_evidence(experiment):
         enqueue(store, p["id"], "development")
 
 
-def test_backtest_api_rejects_current_membership_dataset_before_queuing(experiment):
-    store, ds, data = experiment
+def test_backtest_api_rejects_current_membership_dataset_before_queuing(
+    momentum_experiment,
+):
+    store, ds, data = momentum_experiment
     current_ds = replace(
         ds,
         id="paper-u",

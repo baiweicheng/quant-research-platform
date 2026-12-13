@@ -8,14 +8,13 @@ from decimal import Decimal as D
 
 import httpx
 import pytest
-from aperture import calendar
+from aperture import calendar, domain
+from aperture import paper as paper_module
 from aperture.api import create_app
 from aperture.backtest import weekly_model
 from aperture.broker import Broker, ReconciliationPending
 from aperture.config import PAPER_URL, Settings
 from aperture.domain import (
-    ARCHIVED_STRATEGIES,
-    HIDDEN_STRATEGIES,
     Bar,
     Dataset,
     Policy,
@@ -56,14 +55,16 @@ AT = datetime(2026, 11, 3, 15, tzinfo=UTC)
 
 def enable_legacy_recipes(monkeypatch, *identifiers):
     # Preserve execution coverage for recipes that production keeps archived.
-    for module in ("domain", "paper"):
+    for module in (domain, paper_module):
         monkeypatch.setattr(
-            f"aperture.{module}.ARCHIVED_STRATEGIES",
-            ARCHIVED_STRATEGIES.difference(identifiers),
+            module,
+            "ARCHIVED_STRATEGIES",
+            module.ARCHIVED_STRATEGIES.difference(identifiers),
         )
         monkeypatch.setattr(
-            f"aperture.{module}.HIDDEN_STRATEGIES",
-            HIDDEN_STRATEGIES.difference(identifiers),
+            module,
+            "HIDDEN_STRATEGIES",
+            module.HIDDEN_STRATEGIES.difference(identifiers),
         )
 
 
@@ -258,6 +259,7 @@ def paper(tmp_path, monkeypatch):
     )
     # The generic paper-engine fixtures exercise the old routing with a
     # deterministic technical strategy. Production retirement is tested below.
+    enable_legacy_recipes(monkeypatch, "momentum")
     monkeypatch.setitem(strategy("momentum"), "research_only", False)
     cfg = save_configuration(
         store,
@@ -1283,9 +1285,8 @@ def test_archived_paper_config_blocks_new_work_and_reconciles_accepted_order(
     ) as client:
         state = client.get("/api/paper").json()
         assert state["approval"] == recorded_approval
-        if strategy_id != "quality":
-            assert state["archived_strategy"] == "The previously selected strategy"
-            assert state["plans"][0]["hidden_strategy"] is True
+        assert state["archived_strategy"] == "The previously selected strategy"
+        assert state["plans"][0]["hidden_strategy"] is True
         for path, body in (
             ("/api/paper/config", data),
             ("/api/paper/actions/prepare", {}),

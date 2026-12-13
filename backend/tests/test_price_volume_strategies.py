@@ -175,7 +175,12 @@ def test_market_inputs_do_not_use_late_releases_before_the_cutoff(tmp_path):
     assert prices[-1, -2, 0] == float(bar.close)
 
 
-def test_research_registration_batch_and_locked_inputs(tmp_path, monkeypatch):
+def test_research_registration_batch_and_locked_inputs(
+    tmp_path, monkeypatch, expose_archived
+):
+    expose_archived(
+        "momentum", "value_momentum", *(row[0] for row in PRICE_VOLUME_RECIPES)
+    )
     store = Store(tmp_path / "research.sqlite3")
     saved = save_price_volume_fixture(store)
     recipes = [identifier for identifier, *_ in PRICE_VOLUME_RECIPES]

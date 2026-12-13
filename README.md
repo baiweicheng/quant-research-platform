@@ -26,7 +26,7 @@ For frontend development, run `npm --prefix web run dev` alongside the Python se
 1. Configure the sources below and open **Data → Download research data → Download & validate**.
 2. Open **Research**, inspect a strategy’s explanation, and run a backtest. Default dates leave room for signal warm-up.
 3. Follow progress in **Activity**, then open the completed result. Try every chart period, inspect simulated fills, and export the full result.
-4. Run the other price strategy with identical inputs. Select both experiments to compare.
+4. Run another available strategy with compatible inputs. Select both experiments to compare.
 5. Use **Portfolio → Research allocations → Prepare weekly review** to inspect read-only targets. Saved data must cover the latest completed session. Research reviews never submit orders.
 6. Use **Research → Validation** for a frozen hypothesis, chronological windows, sensitivity trials and a one-time final-test reservation.
 7. For actual paper operation, follow the account/approval sequence below.
@@ -37,8 +37,8 @@ A fresh workspace opens without a dataset. Account metrics appear once paper-acc
 
 - Authenticated Alpaca SIP history, split/dividend normalization, per-stock coverage and captured source responses through the Data interface.
 - A persisted background queue, visible progress, atomic saved results, duplicate task protection, and interrupted-task recovery.
-- Weekly 12–1 Momentum and Liquidity and Breadth strategies with shared stock, sector and cash allocation limits.
-- Filing-versioned SEC annual fundamentals, stock-level coverage/exclusions, profitability, quality value and technical/fundamental Value + Momentum strategies. Historical decision audits link back to original filings.
+- Weekly Research strategies with shared stock, sector and cash allocation limits.
+- Filing-versioned SEC annual fundamentals and stock-level coverage and exclusions. Historical decision audits link back to original filings.
 - Calendar-aware after-close decisions and following-session opening-price simulation, fractional quantities, explicit costs, split/dividend accounting and no borrowing.
 - Saved backtests, comparison, SPY benchmark, common chart periods, and read-only current allocation reviews.
 - Searchable research management with previewed individual/bulk deletion of backtests, allocation reviews, validation outputs, task history and datasets; linked inputs and paper audit records are protected. See [research cleanup](docs/RESEARCH_LIBRARY.md).
@@ -56,21 +56,7 @@ Downloads and updates include the required source checks automatically. There is
 
 **Research → New backtest** lets you select several strategies, including Select all, with one shared dataset, date range and policy. One submission queues separate named tasks and results. The worker runs them in sequence to keep memory bounded; Open **Saved backtests** in **Backtest results** to select or compare saved results.
 
-**Session Strength and Liquidity** and **Earnings and Market Regime Rotation** are available in the Research catalog. Both use complete SPY and stock history plus comparable annual SEC net income. Their results show calendar-year returns against SPY, with the valuation dates for partial years. See the [strategy definitions and historical limitations](docs/RESEARCH_CONTRACT.md#signals-and-allocation).
-
-**Weekly Earnings Reaction Tracker** uses quarterly or annual filed net income, price reactions to those filings and portfolio tracking risk. Open its Research card to backtest it or prepare a research allocation. [Strategy rules and historical results](docs/WEEKLY_EARNINGS_TRACKER.md)
-
-**Earnings and Market Capture** combines filed earnings with relative returns on weak and strong SPY days. It rebalances weekly and is available in Research. [Strategy rules and annual results](docs/EARNINGS_MARKET_CAPTURE.md)
-
-**Liquidity and Breadth** is a weekly technical strategy that uses sustained trading liquidity, relative volatility, sector participation and SPY beta. [Strategy rules and annual results](docs/LIQUIDITY_BREADTH.md)
-
-**Earnings and Pullback Rotation** is a weekly hybrid that combines filed earnings and beta-adjusted relative strength, with a pullback rule after broad market declines. [Strategy rules and full-period Standard-cost comparison](docs/EARNINGS_PULLBACK_ROTATION.md)
-
-**Operating Efficiency and Volatility Budgeting** is available in Research and Paper Settings. Version 1.3.0 ranks asset turnover, cash reserves and comparable revenue growth across the 70 most liquid eligible issuers and combines the ranks with price signals. Individual stock volatility affects position weights, and a 25-basis-point band limits small weight changes. [Strategy rules and replay results](docs/OPERATING_EFFICIENCY_VOLATILITY.md)
-
-**Payout Stability** and **Payout Stability and Post-Distribution Price Strength** are available for research. Both rank the consistency of cash dividends, and the combined version also ranks stock returns after a payout. Payout Stability was the finalist for that study. [Rules and development results](docs/PAYOUT_STABILITY.md)
-
-**Earnings-Weighted Diversification** is available in Research and Paper Settings. It combines filed earnings, liquidity rotation and payout stability in one weekly portfolio. [Rules and validation settings](docs/EARNINGS_WEIGHTED_DIVERSIFICATION.md)
+The Research catalog offers four strategies. Earnings-Weighted Diversification is also selectable in Paper Settings. [Current Research catalog](docs/RESEARCH_LIBRARY.md#run-several-strategies-together)
 
 To start fresh, open **Data → Workspace maintenance → Reset workspace**. Review the preview, type **RESET WORKSPACE**, then choose **Reset permanently**. The reset clears saved research and downloads and preserves paper trading history and configuration. See the [workspace reset details](docs/RESEARCH_LIBRARY.md#reset-the-research-workspace).
 

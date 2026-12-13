@@ -38,22 +38,14 @@ New downloads and ordinary updates verify EPS share units against the source fil
 
 ## Run several strategies together
 
-The first three strategies in the Research library are fixed technical baselines. They use daily closing prices to generate signals and trade at the next session’s open when the target allocation changes.
+The Research library offers four strategies. The strategy category identifies technical, fundamental, or combined inputs.
 
-- **SMA Crossover (50/200)** enters when the 50-day simple moving average crosses above the 200-day average and exits when it crosses below. [Fidelity](https://www.fidelity.com/learning-center/trading-investing/technical-analysis/what-is-technical-analysis)
-- **RSI Reversal (14, 30/70)** enters when Wilder’s 14-day RSI recovers above 30 and exits when it falls back below 70. [Charles Schwab](https://www.schwab.com/learn/story/identifying-trend-reversals-with-rsi)
-- **MACD Crossover (12/26/9)** enters when the 12-day minus 26-day exponential moving average crosses above its 9-day signal line and exits when it crosses below. [StockCharts ChartSchool](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/macd-moving-average-convergence-divergence-oscillator)
+- [Earnings-Weighted Diversification](EARNINGS_WEIGHTED_DIVERSIFICATION.md)
+- [Recent Insider Investment](RECENT_INSIDER_INVESTMENT.md)
+- [Sector-Balanced Index Sampling](SECTOR_BALANCED_INDEX_SAMPLING.md)
+- [Open-Close Range Efficiency](PRICE_VOLUME_STRATEGIES.md)
 
-Each stock’s signal uses split-adjusted prices. The first valid SMA or MACD relationship sets the starting stance. RSI starts in cash until an entry signal appears, and signal history before the backtest start can establish a long stance. Missing or unverified closing prices restart the indicator warm-up. Qualifying stocks share equal target weights within the platform’s position, stock, sector and cash limits, with ties resolved by ticker. Each baseline uses the same backtest metrics, costs and SPY buy-and-hold comparison as other Research strategies. Include SPY in an imported dataset to see the comparison. The baselines are Research only.
-
-The library also offers 12–1 Momentum, Value + Momentum, Earnings-Weighted Diversification, Recent Insider Investment, Sector-Balanced Index Sampling, and five [weekly price and volume strategies](PRICE_VOLUME_STRATEGIES.md). The strategy category identifies technical, fundamental, or combined inputs. See the [paper execution contract](PAPER_TRADING.md) for Paper Settings availability.
-
-Hidden strategies are excluded from the catalog and block new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
-
-Profitability / Quality and Quality Value are archived because historical
-profitability coverage remains limited. Saved backtests, allocation reviews,
-validation trials and paper records remain available. Archived strategies
-cannot start new research evaluations or paper orders.
+Earnings-Weighted Diversification is also selectable in [Paper Settings](PAPER_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
 
 In **Research → New backtest**, select one or more strategies, choose the shared dataset, dates, starting capital and accounting options, then choose **Run N backtests**. **Select all** includes every available strategy; larger catalogs also have search. Selection is preserved when search hides an item.
 
@@ -61,6 +53,14 @@ Historical research records remain available in the documentation for [Balance S
 
 Activity names each strategy and shows its progress separately. Each run produces its own ordinary saved result for the existing comparison view. The local worker processes the queue in order to bound memory use. Repeated submissions reuse identical queued/running tasks. All selected inputs are checked together before anything is queued; final-test date reservations and other existing research safeguards still apply. Allocation reviews continue to use one strategy.
 
-## Prepare the weekly filing strategies
+See the [archived weekly filing and payout strategies](ANNUAL_FILING_STRATEGIES.md) for their definitions and input preparation.
 
-Use Data’s **Prepare annual filing signals** action to add original SEC inputs and dated sectors to the same Research snapshot. The snapshot shows usable weekly signal coverage and can be updated as new reports arrive. [Weekly filing and payout strategies](ANNUAL_FILING_STRATEGIES.md)
+## Archived technical baselines
+
+The three archived technical baselines use fixed indicator settings. They use daily closing prices to generate signals and trade at the next session’s open when the target allocation changes.
+
+- **SMA Crossover (50/200)** enters when the 50-day simple moving average crosses above the 200-day average and exits when it crosses below. [Fidelity](https://www.fidelity.com/learning-center/trading-investing/technical-analysis/what-is-technical-analysis)
+- **RSI Reversal (14, 30/70)** enters when Wilder’s 14-day RSI recovers above 30 and exits when it falls back below 70. [Charles Schwab](https://www.schwab.com/learn/story/identifying-trend-reversals-with-rsi)
+- **MACD Crossover (12/26/9)** enters when the 12-day minus 26-day exponential moving average crosses above its 9-day signal line and exits when it crosses below. [StockCharts ChartSchool](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/macd-moving-average-convergence-divergence-oscillator)
+
+Each stock’s signal uses split-adjusted prices. The first valid SMA or MACD relationship sets the starting stance. RSI starts in cash until an entry signal appears, and signal history before the backtest start can establish a long stance. Missing or unverified closing prices restart the indicator warm-up. Qualifying stocks share equal target weights within the platform’s position, stock, sector and cash limits, with ties resolved by ticker. Each baseline uses the same backtest metrics, costs and SPY buy-and-hold comparison as other Research strategies. Include SPY in an imported dataset to see the comparison.

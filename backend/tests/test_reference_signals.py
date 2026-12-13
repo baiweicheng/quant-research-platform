@@ -220,7 +220,10 @@ def test_early_close_and_partial_event_timing():
     )
 
 
-def test_filing_action_and_research_entry_points(tmp_path, monkeypatch):
+def test_filing_action_and_research_entry_points(
+    tmp_path, monkeypatch, expose_archived
+):
+    expose_archived(*IDS)
     store = Store(tmp_path / "filing-signals.sqlite3")
     base = save_price_volume_fixture(store)
     monkeypatch.setattr(data, "Provider", lambda _: FictionalProvider())
