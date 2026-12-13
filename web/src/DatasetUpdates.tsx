@@ -1,11 +1,36 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { api } from "./api";
-import { savedSnapshotGroups, snapshotLabel } from "./snapshots";
+import {
+  savedSnapshotGroups,
+  snapshotFamily,
+  snapshotLabel,
+} from "./snapshots";
 import { Notice } from "./components";
 import type { Dataset, Strategy } from "./types";
+
+type RefreshOption = {
+  action: string;
+  label: string;
+  hint: string;
+};
+
+function inputOption(
+  action: string,
+  name: string,
+  through: string | undefined,
+  hint: string,
+): RefreshOption {
+  return {
+    action,
+    label: `${through ? "Refresh" : "Add"} ${name}`,
+    hint: through
+      ? `${name[0].toUpperCase()}${name.slice(1)} through ${through}.`
+      : hint,
+  };
+}
 
 export default function DatasetUpdates({
   datasets,
@@ -16,78 +41,113 @@ export default function DatasetUpdates({
   preparing?: boolean;
   strategies?: Strategy[];
 }) {
-  const needsFilingSignals = strategies.some(
-    (s) => s.implemented && s.requires_filing_signals,
-  );
-  const needsDatedSectors = strategies.some(
-    (s) =>
-      s.implemented && s.requires_dated_sectors && !s.requires_insider_research,
-  );
-  const needsInsiderResearch =
-    !strategies.length ||
-    strategies.some((s) => s.implemented && s.requires_insider_research);
   const { research, paper } = savedSnapshotGroups(datasets);
   const available = [research, paper].filter(
     (d): d is Dataset => d?.metadata?.provider === "alpaca",
   );
   const [selected, setSelected] = useState("");
-  const id = available.some((dataset) => dataset.id === selected)
-    ? selected
-    : available[0]?.id || "";
-  const chosen = available.find((d) => d.id === id);
+  const chosen =
+    available.find((dataset) => dataset.id === selected) ?? available[0];
+  const metadata = chosen?.metadata;
+  const hintId = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const task = useMutation({
-    mutationFn: () => api(`/datasets/${id}/update`, {}),
+  const request = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: string }) => {
+      const path =
+        action === "fundamentals"
+          ? `/fundamentals/${id}`
+          : `/datasets/${id}/${action}`;
+      return api(path, {});
+    },
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["state"] });
       navigate("/activity");
     },
   });
-  const sectors = useMutation({
-    mutationFn: () => api(`/datasets/${id}/sectors`, {}),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["state"] });
-      navigate("/activity");
+  if (!chosen) return null;
+
+  const membership = metadata?.membership as
+    { kind?: string; historical?: unknown } | undefined;
+  const supportsResearchInputs =
+    chosen.id === research?.id &&
+    (membership?.kind === "historical" ||
+      (membership?.kind === "combined" && Boolean(membership.historical)));
+  const recipes = strategies.filter((strategy) => strategy.implemented);
+  const savedFamily = snapshotFamily(chosen);
+  const hadInput = (key: string) =>
+    datasets.some(
+      (d) => d.metadata?.[key] && snapshotFamily(d) === savedFamily,
+    );
+  const options: RefreshOption[] = [
+    {
+      action: "sectors",
+      label: "Refresh sectors",
+      hint: "Sector labels are included in every download and update. This checks current and last-known labels using saved prices and filings.",
     },
+  ];
+  if (supportsResearchInputs && chosen.end > "2023-12-29") {
+    if (
+      hadInput("dated_sector_history") ||
+      recipes.some(
+        (s) => s.requires_dated_sectors && !s.requires_insider_research,
+      )
+    ) {
+      options.push(
+        inputOption(
+          "dated-sectors",
+          "dated sectors",
+          metadata?.dated_sector_history?.through,
+          "Add historical sector and issuer labels after 2023.",
+        ),
+      );
+    }
+    if (
+      hadInput("annual_signal_history") ||
+      recipes.some((s) => s.requires_filing_signals)
+    ) {
+      options.push(
+        inputOption(
+          "annual-filing-signals",
+          "annual filing signals",
+          metadata?.annual_signal_history?.through,
+          "Add signals from original SEC filings. See Snapshot details for coverage after preparation.",
+        ),
+      );
+    }
+    if (
+      hadInput("insider_research") ||
+      recipes.some((s) => s.requires_insider_research)
+    ) {
+      options.push(
+        inputOption(
+          "insider-research",
+          "insider research inputs",
+          metadata?.insider_research?.through,
+          "Add Form 4 disclosures and annual share counts for Recent Insider Investment.",
+        ),
+      );
+    }
+  }
+  options.push({
+    action: "fundamentals",
+    label: metadata?.fundamentals
+      ? "Refresh SEC financial data"
+      : "Add SEC financial data",
+    hint: metadata?.fundamentals
+      ? "Force a fresh SEC capture using saved prices. Routine updates check for new filings and reuse unchanged histories."
+      : "Download SEC annual financial data using the saved prices.",
   });
-  const datedSectors = useMutation({
-    mutationFn: () => api(`/datasets/${id}/dated-sectors`, {}),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["state"] });
-      navigate("/activity");
-    },
-  });
-  const annualSignals = useMutation({
-    mutationFn: () => api(`/datasets/${id}/annual-filing-signals`, {}),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["state"] });
-      navigate("/activity");
-    },
-  });
-  const insider = useMutation({
-    mutationFn: () => api(`/datasets/${id}/insider-research`, {}),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["state"] });
-      navigate("/activity");
-    },
-  });
-  const filings = useMutation({
-    mutationFn: () => api(`/fundamentals/${id}`, {}),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["state"] });
-      navigate("/activity");
-    },
-  });
-  if (!available.length) return null;
+
+  const busy = preparing || request.isPending;
   return (
     <section className="card market-data">
       <div className="card-header">
         <div>
           <h2>Update a saved dataset</h2>
           <p>
-            Refresh prices, corporate actions, membership, sectors and SEC
-            filings.
+            Refresh market data, SEC filings and the strategy inputs this
+            dataset supports.
           </p>
         </div>
       </div>
@@ -96,21 +156,18 @@ export default function DatasetUpdates({
           className="form"
           onSubmit={(event) => {
             event.preventDefault();
-            task.mutate();
+            if (!busy) request.mutate({ id: chosen.id, action: "update" });
           }}
         >
           <div className="snapshot-update-controls">
             <label>
               Dataset to update
               <select
-                value={id}
+                value={chosen.id}
+                disabled={request.isPending}
                 onChange={(event) => {
                   setSelected(event.target.value);
-                  task.reset();
-                  sectors.reset();
-                  datedSectors.reset();
-                  annualSignals.reset();
-                  insider.reset();
+                  request.reset();
                 }}
               >
                 {available.map((dataset) => (
@@ -121,169 +178,57 @@ export default function DatasetUpdates({
               </select>
             </label>
             <div className="form-action">
-              <button
-                className="button"
-                disabled={preparing || !id || task.isPending}
-              >
+              <button className="button" disabled={busy}>
                 <RefreshCw size={16} />
                 {preparing
                   ? "Preparing data…"
-                  : task.isPending
+                  : request.isPending && request.variables?.action === "update"
                     ? "Queueing update…"
                     : "Update dataset"}
               </button>
             </div>
           </div>
         </form>
-        {chosen && (
-          <p className="field-hint">
-            Currently through {chosen.end} ·{" "}
-            {preparing
-              ? "Checks are in progress and complete automatically"
-              : chosen.metadata?.fundamentals
-                ? "Market data + SEC filings"
-                : "Legacy snapshot · SEC filings will be added"}
-          </p>
+        <p className="field-hint">
+          Currently through {chosen.end} ·{" "}
+          {metadata?.fundamentals
+            ? "Market data + SEC filings"
+            : "Legacy snapshot · SEC filings will be added"}
+        </p>
+        {request.variables?.action === "update" && request.error && (
+          <Notice error>{request.error.message}</Notice>
         )}
-        {task.error && <Notice error>{task.error.message}</Notice>}
-        <details className="details">
+        <details className="details dataset-refresh-options">
           <summary>More refresh options</summary>
-          <p>
-            Normal updates backfill new members and check share-class data. A
-            new snapshot reuses unchanged inputs and records reviewed
-            corrections. A full download revalidates older prices.
+          <p className="dataset-refresh-intro">
+            Update dataset checks all applicable inputs and downloads missing
+            inputs for newly available strategies. It reuses unchanged inputs,
+            backfills new members and records reviewed corrections. Use the
+            options below to retry or refresh one input.
           </p>
-          <p>
-            Use these only to retry a stage or refresh one input separately.
-          </p>
-          <div className="form-action">
-            <button
-              type="button"
-              className="button secondary"
-              disabled={preparing || !id || sectors.isPending || task.isPending}
-              onClick={() => sectors.mutate()}
-            >
-              {sectors.isPending ? "Queueing sectors…" : "Refresh sectors"}
-            </button>
-          </div>
-          <p className="field-hint">
-            Sector information is included in every download and update. Refresh
-            sectors alone reuses saved prices and filings in a new snapshot.
-            Current or last-known labels are used where complete historical
-            classifications are unavailable.
-          </p>
-          {sectors.error && <Notice error>{sectors.error.message}</Notice>}
-          {chosen &&
-            chosen.id === research?.id &&
-            chosen.end > "2023-12-29" && (
-              <>
-                {needsDatedSectors && (
-                  <>
-                    <div className="form-action">
-                      <button
-                        type="button"
-                        className="button secondary"
-                        disabled={
-                          preparing ||
-                          datedSectors.isPending ||
-                          insider.isPending ||
-                          (chosen.metadata?.dated_sector_history?.through ??
-                            "") >= chosen.end
-                        }
-                        onClick={() => datedSectors.mutate()}
-                      >
-                        {datedSectors.isPending
-                          ? "Queueing dated sectors…"
-                          : "Add dated sectors"}
-                      </button>
-                    </div>
-                    <p className="field-hint">
-                      {chosen.metadata?.dated_sector_history?.through
-                        ? `Dated sectors through ${chosen.metadata.dated_sector_history.through}.`
-                        : "Use dated sectors for strategies that need historical sector and issuer labels after 2023."}
-                    </p>
-                    {datedSectors.error && (
-                      <Notice error>{datedSectors.error.message}</Notice>
-                    )}
-                  </>
+          <ul className="dataset-refresh-list">
+            {options.map(({ action, label, hint }) => (
+              <li key={action}>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy}
+                  aria-describedby={`${hintId}-${action}`}
+                  onClick={() => request.mutate({ id: chosen.id, action })}
+                >
+                  {request.isPending && request.variables?.action === action
+                    ? "Queueing…"
+                    : label}
+                </button>
+                <p className="field-hint" id={`${hintId}-${action}`}>
+                  {hint}
+                </p>
+                {request.variables?.action === action && request.error && (
+                  <Notice error>{request.error.message}</Notice>
                 )}
-                {needsFilingSignals && (
-                  <>
-                    <div className="form-action">
-                      <button
-                        type="button"
-                        className="button secondary"
-                        disabled={
-                          preparing ||
-                          annualSignals.isPending ||
-                          datedSectors.isPending
-                        }
-                        onClick={() => annualSignals.mutate()}
-                      >
-                        {annualSignals.isPending
-                          ? "Queueing filing signals…"
-                          : "Prepare annual filing signals"}
-                      </button>
-                    </div>
-                    <p className="field-hint">
-                      {chosen.metadata?.annual_signal_history?.through
-                        ? `Annual filing signals prepared through ${chosen.metadata.annual_signal_history.through}. See Snapshot details for coverage.`
-                        : "Prepare original SEC filing signals and dated sectors in one Research snapshot. The preparation reports signal coverage without running a backtest."}
-                    </p>
-                    {annualSignals.error && (
-                      <Notice error>{annualSignals.error.message}</Notice>
-                    )}
-                  </>
-                )}
-                {needsInsiderResearch && (
-                  <>
-                    <div className="form-action">
-                      <button
-                        type="button"
-                        className="button secondary"
-                        disabled={
-                          preparing ||
-                          insider.isPending ||
-                          datedSectors.isPending ||
-                          (chosen.metadata?.insider_research?.through ?? "") >=
-                            chosen.end
-                        }
-                        onClick={() => insider.mutate()}
-                      >
-                        {insider.isPending
-                          ? "Queueing insider inputs…"
-                          : "Add insider research inputs"}
-                      </button>
-                    </div>
-                    <p className="field-hint">
-                      {chosen.metadata?.insider_research?.through
-                        ? `Insider research inputs through ${chosen.metadata.insider_research.through}.`
-                        : "Prepare Form 4 disclosures, annual shares and dated sectors for Recent Insider Investment. This creates a new Research snapshot."}
-                    </p>
-                    {insider.error && (
-                      <Notice error>{insider.error.message}</Notice>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          <div className="form-action">
-            <button
-              className="button secondary"
-              disabled={preparing || filings.isPending || !id}
-              onClick={() => filings.mutate()}
-            >
-              Refresh SEC financial data
-            </button>
-          </div>
-          <p className="field-hint">
-            Force a fresh capture of SEC annual financial data using saved
-            prices. Normal updates check for new annual filings and reuse
-            unchanged histories. Lightweight EPS checks run automatically;
-            complete historical reports are not required. Earlier snapshots and
-            results stay available.
-          </p>
-          {filings.error && <Notice error>{filings.error.message}</Notice>}
+              </li>
+            ))}
+          </ul>
         </details>
       </div>
     </section>

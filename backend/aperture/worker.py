@@ -141,7 +141,7 @@ def execute(store: Store, job: dict):
     if job["kind"] == "dated_sector_update":
         from .dated_sectors import attach
 
-        saved = attach(store, payload["dataset_id"], update)
+        saved = attach(store, payload["dataset_id"], update, refresh=True)
         store.finish(
             job,
             {
@@ -177,7 +177,7 @@ def execute(store: Store, job: dict):
     if job["kind"] == "insider_research_update":
         from .insider_data import PROVIDER, SEED_END, attach
 
-        saved = attach(store, payload["dataset_id"], update)
+        saved = attach(store, payload["dataset_id"], update, refresh=True)
         through = (
             saved.get("metadata", {}).get(PROVIDER, {}).get("through", str(SEED_END))
         )
@@ -250,15 +250,21 @@ def execute(store: Store, job: dict):
         )
         return
     if job["kind"] == "dataset_update":
+        from .dataset_updates import research_coverage
         from .dataset_updates import update as update_dataset
 
-        saved = update_dataset(store, payload["dataset_id"], update)
+        saved = update_dataset(store, payload["dataset_id"], update, complete=True)
+        coverage = research_coverage(saved)
         store.finish(
             job,
             {
                 "dataset_id": saved["id"],
                 "dataset_name": saved["name"],
-                "completion_message": f"Updated {saved['name']} through {saved['end']} in a new snapshot. Select the newest dataset in Research; previous snapshots are preserved and unchanged price blocks share storage. Inspect Data for unresolved inputs before backtesting.",
+                "completion_message": (
+                    f"Updated {saved['name']} through {saved['end']} in a new snapshot. "
+                    + (f"{coverage} " if coverage else "")
+                    + "See Data for coverage and any remaining gaps."
+                ),
             },
         )
         return

@@ -19,14 +19,14 @@ const price = {
   digest: "digest",
   warnings: [],
   created_at: "2026-11-04T10:00:00Z",
-  metadata: { provider: "alpaca" },
+  metadata: { provider: "alpaca", membership: { kind: "historical" } },
 } as Dataset;
 const sec = {
   ...price,
   id: "sec",
   name: "S&P 500 + SEC",
   metadata: {
-    provider: "alpaca",
+    ...price.metadata,
     price_dataset_id: "prices",
     fundamentals: {
       record_count: 1,
@@ -232,15 +232,55 @@ it("adds dated sectors to the selected Research snapshot when a visible strategy
     },
   ]);
   await userEvent.click(screen.getByText("More refresh options"));
-  expect(
-    screen.getByText(/need historical sector and issuer labels after 2023/),
-  ).toBeVisible();
+  expect(screen.getByText(/historical sector and issuer labels/)).toBeVisible();
   await userEvent.click(
     screen.getByRole("button", { name: "Add dated sectors" }),
   );
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(
       "/api/datasets/sec/dated-sectors",
+      expect.anything(),
+    ),
+  );
+});
+
+it("offers refresh for installed inputs and describes each action with its coverage", async () => {
+  const fetcher = setup([
+    {
+      ...sec,
+      metadata: {
+        ...sec.metadata,
+        dated_sector_history: { through: sec.end, revision_count: 1 },
+        annual_signal_history: {
+          through: sec.end,
+          record_count: 1,
+          coverage: {},
+        },
+        insider_research: {
+          through: "2026-11-02",
+          form4_count: 1,
+          share_count: 1,
+        },
+      },
+    },
+  ]);
+  await userEvent.click(screen.getByText("More refresh options"));
+  expect(
+    screen.getByRole("button", { name: "Refresh dated sectors" }),
+  ).toHaveAccessibleDescription(`Dated sectors through ${sec.end}.`);
+  expect(
+    screen.getByRole("button", { name: "Refresh annual filing signals" }),
+  ).toBeEnabled();
+  const insider = screen.getByRole("button", {
+    name: "Refresh insider research inputs",
+  });
+  expect(insider).toHaveAccessibleDescription(
+    "Insider research inputs through 2026-11-02.",
+  );
+  await userEvent.click(insider);
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/datasets/sec/insider-research",
       expect.anything(),
     ),
   );

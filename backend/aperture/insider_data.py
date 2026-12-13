@@ -32,7 +32,7 @@ EXTENSION_START = date(2024, 1, 1)
 MIRROR = "https://huggingface.co/datasets/austin-starks/sec-ownership-disclosures"
 TABLES = ("insider_filings", "insider_transactions")
 PURCHASE_SEED = "1cd150a0d9188a6d494aad3558d7143080ec1031a543d611109c4fdfebdeeb3a"
-NEEDS_INPUTS = "In Data, choose your S&P 500 Research snapshot and select Add insider research inputs."
+NEEDS_INPUTS = "In Data, choose your S&P 500 Research snapshot and select Update dataset, or Add insider research inputs under More refresh options."
 NOTE = (
     "Recent Insider Investment uses archived Form 4 purchase disclosures and estimated market values "
     "from original SEC annual filings. Missing disclosures stay neutral and older trading-plan flags "
@@ -218,11 +218,11 @@ def mirror_purchases(client, issuers, end, progress):
         duckdb.Error,
     ) as exc:
         raise ResearchError(
-            "The public Form 4 archive could not be verified. Retry Add insider research inputs in Data."
+            "The public Form 4 archive could not be verified. Retry the insider research inputs in Data."
         ) from exc
 
 
-def attach(store, identifier, progress, *, client=None):
+def attach(store, identifier, progress, *, refresh=False, client=None):
     summary = next((r for r in store.datasets() if r["id"] == identifier), None)
     if (
         not summary
@@ -232,7 +232,9 @@ def attach(store, identifier, progress, *, client=None):
         raise ResearchError("Choose an available historical S&P 500 Research snapshot.")
     end = date.fromisoformat(summary["end"])
     metadata = summary.get("metadata", {})
-    if end <= SEED_END or metadata.get(PROVIDER, {}).get("through", "") >= str(end):
+    if end <= SEED_END or (
+        not refresh and metadata.get(PROVIDER, {}).get("through", "") >= str(end)
+    ):
         return summary
 
     # Use the same dated archive as the older research workflows. This derives

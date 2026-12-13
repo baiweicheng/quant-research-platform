@@ -15,9 +15,7 @@ Each recipe uses the dated S&P 500 cohort and one liquid listing per issuer, wit
 
 ## Prepare the data
 
-When a filing recipe is available in Research, **Data → More refresh options → Prepare annual filing signals** adds the dated sector archive and filing evidence to a new historical S&P 500 snapshot. **Snapshot details → Annual filing signal coverage** shows the weakest weekly decision and the count of decisions below 95% for available strategies. Yield Stability can also use a Research snapshot with dated sectors alone. Pre-2024 filing evidence is bundled for repeatable development replay.
-
-The prepared snapshots are retained. **Update dataset** carries the filing preparation forward when started from a prepared snapshot.
+When a filing recipe is available in Research, **Data → Update dataset** adds or refreshes the dated sector archive and filing evidence for a historical S&P 500 snapshot. It also carries forward filing preparation already used by that snapshot family. **More refresh options** can add or refresh annual filing signals separately. **Snapshot details → Annual filing signal coverage** shows the weakest weekly decision and the count of decisions below 95% for available strategies. Yield Stability can also use a Research snapshot with dated sectors alone. Pre-2024 filing evidence is bundled for repeatable development replay.
 
 ## Filing provenance
 

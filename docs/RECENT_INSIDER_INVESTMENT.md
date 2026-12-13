@@ -5,7 +5,7 @@ Version 1.0.0 is available in the Research strategy library under a one-time exc
 ## Run a backtest
 
 1. Open **Data** and use a historical S&P 500 Research snapshot with SPY and at least 252 trading sessions before your start date.
-2. For January 2024 onward, open **Update a saved dataset → More refresh options → Add insider research inputs**. This saves an immutable snapshot with SEC annual share estimates, Form 4 purchases and dated sector labels. If the job asks for original companyfacts, use **Refresh SEC financial data** and retry. If the Form 4 archive runs through an earlier date than prices, use the coverage date shown in Data.
+2. For January 2024 onward, select **Update dataset** in Data. This prepares SEC annual share estimates, Form 4 purchases and dated sector labels in a new snapshot. Use **More refresh options** to add or refresh the insider inputs separately. If the job asks for original companyfacts, use **Refresh SEC financial data** and retry. If the Form 4 archive runs through an earlier date than prices, use the coverage date shown in Data.
 3. Open **Research → Strategy library → Recent Insider Investment → Backtest** and select the resulting snapshot. To compare with the development setup, use $100,000, Higher costs, Strict coverage and ex-date dividend reinvestment. January 2024 onward is reserved for the user to backtest.
 
 ## Portfolio rule

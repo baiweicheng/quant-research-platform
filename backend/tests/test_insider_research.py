@@ -7,8 +7,9 @@ from decimal import Decimal
 import duckdb
 import httpx
 import pytest
-from aperture import dated_sectors, insider_data
+from aperture import annual_signal_data, dataset_updates, dated_sectors, insider_data
 from aperture.api import create_app
+from aperture.config import Settings
 from aperture.domain import Bar, Dataset, ResearchError, paper_strategy, strategy
 from aperture.periodic_income import research_dataset
 from aperture.store import Store
@@ -233,3 +234,100 @@ def test_archive_rejects_content_not_matching_manifest(tmp_path):
         pytest.raises(ResearchError, match="changed while downloading"),
     ):
         insider_data.mirror_purchases(client, {ISSUER}, END, lambda *_: None)
+
+
+def test_dataset_update_adds_new_strategy_inputs_and_retries_partial_refresh(
+    tmp_path, monkeypatch
+):
+    store = Store(tmp_path / "research.sqlite3")
+    existing = setup_snapshot(store)
+    parent = store.dataset(existing["id"])
+    transport, _ = archive_fixture(tmp_path)
+    mirror_purchases = insider_data.mirror_purchases
+    renewal = {"fail": True}
+    steps = []
+
+    def market(store, requested, base, progress, provider, *, complete):
+        assert complete
+        steps.append("market")
+        progress(98, "Finished SEC stage")
+        raw = f"market refresh {len(steps)}".encode()
+        return store.save_metadata_snapshot(
+            existing["id"],
+            insider_data.digest(raw),
+            parent.sectors,
+            {k: v for k, v in parent.metadata.items() if k != dated_sectors.PROVIDER},
+            raw,
+            "Fictional market refresh",
+        )
+
+    def dated_revision(client, cutoff, on_wait):
+        steps.append("dated")
+        return {
+            "revid": 7,
+            "timestamp": "2024-01-04T18:00:00+00:00",
+            "rows": {"FAKE": ["Industrials", "0001234567"]},
+        }
+
+    def filing_shard(*args):
+        steps.append("annual")
+        if renewal["fail"]:
+            raise ResearchError("Test SEC annual archive outage")
+        return []
+
+    def purchases(_client, *args):
+        steps.append("insider")
+        with httpx.Client(transport=transport) as vendor:
+            data, _, proof = mirror_purchases(vendor, *args)
+        return data, date(2024, 1, 10), proof
+
+    monkeypatch.setattr(dataset_updates, "_update_market", market)
+    monkeypatch.setattr(dated_sectors, "revision", dated_revision)
+    monkeypatch.setattr(insider_data, "mirror_purchases", purchases)
+    monkeypatch.setattr(annual_signal_data, "read_issuer", filing_shard)
+    monkeypatch.setattr("aperture.reference_signals.filing_coverage", lambda _: {})
+    monkeypatch.setattr(
+        "aperture.api.settings", lambda: Settings("test", "test", "qa@example.com")
+    )
+    monkeypatch.setattr(
+        dataset_updates,
+        "STRATEGIES",
+        [
+            strategy(RECIPE),
+            {
+                "id": "new_filing_strategy",
+                "implemented": True,
+                "requires_filing_signals": True,
+            },
+        ],
+    )
+
+    with TestClient(create_app(store.path, web_path=None)) as client:
+        path = f"/api/datasets/{existing['id']}/update"
+        headers = {"x-aperture-client": "1"}
+        assert client.post(path, headers=headers, json={}).status_code == 202
+        assert process_one(store)
+        assert steps == ["market", "dated", "annual", "insider"]
+        failed = store.jobs()[0]
+        assert failed["state"] == "failed"
+        assert "Test SEC annual archive outage" in failed["message"]
+        assert (
+            store.datasets()[0]["metadata"][insider_data.PROVIDER]["through"]
+            == "2024-01-10"
+        )
+        assert store.dataset(existing["id"]) == parent
+
+        renewal["fail"] = False
+        assert client.post(path, headers=headers, json={}).status_code == 202
+        assert process_one(store)
+
+    assert steps[4:] == ["market", "annual", "insider"]  # Dated source reuse.
+    done = store.jobs()[0]
+    assert done["state"] == "complete"
+    assert "Insider research inputs through 2024-01-10" in done["message"]
+    result = store.result(done["result_id"])
+    final = store.dataset(result["dataset_id"])
+    assert final.bars == parent.bars
+    assert final.metadata[annual_signal_data.PROVIDER]["through"] == str(END)
+    assert final.metadata[dated_sectors.PROVIDER]["through"] == str(END)
+    assert store.dataset(existing["id"]) == parent

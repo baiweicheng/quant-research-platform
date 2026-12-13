@@ -31,7 +31,7 @@ RETRY_DELAYS = (5, 10, 20)
 MAX_RETRY_WAIT = 60
 NEEDS_HISTORY = (
     "Dated sector history is required through the last session. "
-    "In Data, open More refresh options and add dated sectors to this Research snapshot."
+    "In Data, select Update dataset for this Research snapshot."
 )
 NOTE = (
     "Dated sector and issuer labels use archived monthly S&P 500 constituent page revisions. "
@@ -256,7 +256,7 @@ def revision(client, cutoff, on_wait=None):
     }
 
 
-def attach(store, identifier, progress, *, client=None):
+def attach(store, identifier, progress, *, refresh=False, client=None):
     """Derive a price-identical Research snapshot with pinned sector evidence."""
     owned = client is None
     client = client or httpx.Client(
@@ -264,13 +264,13 @@ def attach(store, identifier, progress, *, client=None):
         headers={"User-Agent": "Aperture Research dated sector classifications/1.0"},
     )
     try:
-        return _attach(store, identifier, progress, client)
+        return _attach(store, identifier, progress, client, refresh)
     finally:
         if owned:
             client.close()
 
 
-def _attach(store, identifier, progress, client):
+def _attach(store, identifier, progress, client, refresh):
     with store.connect() as db:
         saved = db.execute(
             "SELECT body FROM datasets WHERE id=?", (identifier,)
@@ -283,7 +283,12 @@ def _attach(store, identifier, progress, client):
     if summary["kind"] != "imported" or not historical_market(metadata):
         raise ResearchError("Choose an available S&P 500 Research snapshot.")
     end = date.fromisoformat(summary["end"])
-    if end <= SEED_END or metadata.get(PROVIDER, {}).get("through", "") >= str(end):
+    current = metadata.get(PROVIDER, {})
+    if end <= SEED_END or (
+        not refresh
+        and current.get("version") == VERSION
+        and current.get("through", "") >= str(end)
+    ):
         return summary
     captures = {}
     months = list(checkpoints(end))
@@ -293,7 +298,11 @@ def _attach(store, identifier, progress, client):
         percent = 10 + (80 * index // len(months))
         progress(percent, f"Checking dated sectors through {day}")
         key = f"{VERSION}:{cutoff.isoformat()}"
-        cached = store.cached(PROVIDER, key, 365 * 86400)
+        cached = (
+            None
+            if refresh and index == len(months) - 1
+            else store.cached(PROVIDER, key, 365 * 86400)
+        )
         if cached:
             record, _ = cached
         else:
@@ -314,6 +323,26 @@ def _attach(store, identifier, progress, client):
     )
     raw = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(raw).hexdigest()
+    if (current.get("sha256"), current.get("version"), current.get("through")) == (
+        digest,
+        VERSION,
+        str(end),
+    ):
+        try:
+            load_extension(store, metadata)
+        except ResearchError:
+            pass  # Reattach the verified capture if the old observation is missing.
+        else:
+            return summary
+    if current and current.get("sha256") != digest:
+        # These inputs were prepared against a different dated issuer archive.
+        from . import annual_signal_data, insider_data
+
+        metadata = {
+            key: value
+            for key, value in metadata.items()
+            if key not in {annual_signal_data.PROVIDER, insider_data.PROVIDER}
+        }
     source_identity = json.dumps(
         {
             "parent": summary["digest"],
@@ -357,7 +386,7 @@ def load_extension(store, metadata):
         ).fetchone()
         if row is None or row["digest"] != info["sha256"]:
             raise ResearchError(
-                "The pinned dated sector archive is missing. Add dated sectors again in Data."
+                "The pinned dated sector archive is missing. Refresh dated sectors in Data."
             )
         raw = (
             store._read_blob(db, row["digest"])

@@ -1073,6 +1073,29 @@ input[type="checkbox"] {
   margin-top: 12px;
   font-size: var(--font-small);
 }
+.dataset-refresh-options {
+  max-inline-size: 70ch;
+}
+.dataset-refresh-intro {
+  color: #52665b;
+  line-height: 1.55;
+}
+.dataset-refresh-list {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.dataset-refresh-list > li + li {
+  border-top: 1px solid #e7ede2;
+  padding-top: 14px;
+}
+.dataset-refresh-list .field-hint {
+  margin: 5px 0 0;
+  color: #52665b;
+  line-height: 1.5;
+}
 .digest {
   overflow-wrap: anywhere;
   font-family: ui-monospace, monospace;

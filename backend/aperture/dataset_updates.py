@@ -4,14 +4,21 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import partial
 
-from . import calendar, membership
-from .domain import ResearchError
+from . import annual_signal_data, calendar, dated_sectors, insider_data, membership
+from .domain import ARCHIVED_STRATEGIES, STRATEGIES, ResearchError
 from .providers import Provider, download_market
+from .snapshots import family
 from .store import now
 
 OVERLAP_DAYS = 10
 NOTE = "Incremental update: existing symbols refresh the last 10 calendar days plus new sessions; new symbols receive full backfill. Earlier prices/actions stay frozen. Use a full download to revalidate older history."
+RESEARCH_INPUTS = (
+    ("Dated sectors", "requires_dated_sectors", dated_sectors),
+    ("Annual filing signals", "requires_filing_signals", annual_signal_data),
+    ("Insider research inputs", "requires_insider_research", insider_data),
+)
 
 
 def refresh_roster(store, mode):
@@ -21,13 +28,99 @@ def refresh_roster(store, mode):
         membership.refresh_all(store)
 
 
-def update(store, identifier, progress, provider=None):
-    requested = next((d for d in store.datasets() if d["id"] == identifier), None)
+def update(store, identifier, progress, provider=None, *, complete=False):
+    snapshots = store.datasets()
+    requested = next((d for d in snapshots if d["id"] == identifier), None)
     if requested is None:
         raise ResearchError("That dataset was not found. Choose one from Data.")
     base = store.dataset(
         requested.get("metadata", {}).get("price_dataset_id", identifier)
     )
+    stages = []
+    if dated_sectors.historical_market(base.metadata):
+        series = family(requested)
+        installed = {
+            source.PROVIDER
+            for _, _, source in RESEARCH_INPUTS
+            if any(
+                summary.get("metadata", {}).get(source.PROVIDER)
+                and family(summary) == series
+                for summary in snapshots
+            )
+        }
+        stages = [
+            (label, source)
+            for label, flag, source in RESEARCH_INPUTS
+            if source.PROVIDER in installed
+            or (
+                complete
+                and any(
+                    recipe["implemented"]
+                    and recipe["id"] not in ARCHIVED_STRATEGIES
+                    and recipe.get(flag)
+                    for recipe in STRATEGIES
+                )
+            )
+        ]
+        if stages and stages[0][1] is not dated_sectors:
+            # Annual filing and insider inputs both depend on the dated archive.
+            stages.insert(0, (RESEARCH_INPUTS[0][0], dated_sectors))
+
+    market_share = 65 if stages else 100
+    saved = _update_market(
+        store,
+        requested,
+        base,
+        lambda n, message: progress(n * market_share // 100, message),
+        provider,
+        complete=complete or bool(stages),
+    )
+    if not stages or saved["end"] <= str(dated_sectors.SEED_END):
+        return saved
+
+    failures = []
+    for index, (label, source) in enumerate(stages):
+        start = market_share + (99 - market_share) * index // len(stages)
+        stop = market_share + (99 - market_share) * (index + 1) // len(stages)
+        progress(start, f"Checking {label.lower()}")
+        attach = source.attach
+        if source is annual_signal_data:
+            attach = partial(attach, provider=provider)
+        try:
+            saved = attach(
+                store,
+                saved["id"],
+                lambda n, message, start=start, stop=stop: progress(
+                    start + n * (stop - start) // 100, message
+                ),
+            )
+        except ResearchError as error:
+            failures.append(f"{label}: {error}")
+            if source is dated_sectors:
+                break
+    if failures:
+        raise ResearchError(
+            f"Updated prices and SEC financial data were saved through {saved['end']}. "
+            "Some Research inputs could not be refreshed. Retry Update dataset or use More refresh options. "
+            + " ".join(failures)
+        )
+    return saved
+
+
+def research_coverage(saved):
+    metadata = saved.get("metadata", {})
+    dates = [
+        (label, through)
+        for label, _, source in RESEARCH_INPUTS
+        if (through := metadata.get(source.PROVIDER, {}).get("through"))
+    ]
+    coverage = [f"{label} through {through}." for label, through in dates]
+    if any(through < saved["end"] for _, through in dates):
+        coverage.append("Some Research inputs are behind the latest market date.")
+    return " ".join(coverage)
+
+
+def _update_market(store, requested, base, progress, provider, *, complete):
     from .research_data import VERSION as RESEARCH_VERSION
 
     audit = base.metadata.get("membership")
@@ -185,7 +278,11 @@ def update(store, identifier, progress, provider=None):
         raw = json.dumps(lineage, sort_keys=True).encode()
         digest = hashlib.sha256(raw).hexdigest()
         metadata = {
-            **base.metadata,
+            **{
+                key: value
+                for key, value in base.metadata.items()
+                if key not in {source.PROVIDER for _, _, source in RESEARCH_INPUTS}
+            },
             "membership": new_audit,
             "securities": list(securities.values()),
             "unavailable_symbols": unavailable,
@@ -283,7 +380,7 @@ def update(store, identifier, progress, provider=None):
             lambda n, t: progress(78 + round(n * 0.02), t),
             refresh=True,
         )
-        if requested.get("metadata", {}).get("fundamentals"):
+        if complete or requested.get("metadata", {}).get("fundamentals"):
             from .fundamentals import attach
 
             progress(80, "Refreshing filing-versioned SEC data")
@@ -294,22 +391,12 @@ def update(store, identifier, progress, provider=None):
                     lambda n, t: progress(80 + round(n * 0.18), t),
                     api,
                     refresh=True,
+                    allow_empty=complete,
                 )
             except ResearchError as error:
                 raise ResearchError(
                     f"Updated prices were saved as {saved['name']} ({saved['id']}), but SEC refresh failed. Add SEC fundamentals to that new price snapshot to retry. {error}"
                 ) from None
-        from .annual_signal_data import PROVIDER as FILING_SIGNALS
-
-        if requested.get("metadata", {}).get(FILING_SIGNALS):
-            from .annual_signal_data import attach as attach_annual_signals
-
-            saved = attach_annual_signals(
-                store,
-                saved["id"],
-                lambda n, text: progress(98 + n // 100, text),
-                provider=api,
-            )
         return saved
     finally:
         if provider is None:
