@@ -2,7 +2,11 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { allocationPolicySummary, api, download, percent, points } from "./api";
 import { Badge, Notice } from "./components";
-import { backtestSnapshotGroups, SnapshotOptions } from "./snapshots";
+import {
+  needsAnnualRefresh,
+  backtestSnapshotGroups,
+  SnapshotOptions,
+} from "./snapshots";
 import { afterWarmup, ResearchCoverageChoice } from "./dialogs";
 import { RunDetail } from "./Research";
 import type { Metrics, Period, Run, State } from "./types";
@@ -208,13 +212,11 @@ export default function Validation({ state }: { state: State }) {
               </label>
               {strategy?.requires_filing_signals &&
                 ds &&
-                ds.end > "2023-12-29" &&
-                (ds.metadata?.annual_signal_history?.through ?? "") <
-                  ds.end && (
+                needsAnnualRefresh(ds, ds.end) && (
                   <Notice>
-                    Prepare annual filing signals in Data, then select the
-                    resulting Research snapshot for the dates you plan to
-                    validate.
+                    Use Update dataset in Data to refresh annual filing signals,
+                    then select the resulting Research snapshot for the dates
+                    you plan to validate.
                   </Notice>
                 )}
               {fixedInputs ? (

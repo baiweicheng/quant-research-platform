@@ -199,6 +199,7 @@ export type Dataset = {
     sector_classification?: SectorAudit;
     dated_sector_history?: { through: string; revision_count: number };
     annual_signal_history?: {
+      version?: string;
       through: string;
       record_count: number;
       coverage: Record<

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { api } from "./api";
 import {
+  needsAnnualRefresh,
   savedSnapshotGroups,
   snapshotFamily,
   snapshotLabel,
@@ -106,14 +107,20 @@ export default function DatasetUpdates({
       hadInput("annual_signal_history") ||
       recipes.some((s) => s.requires_filing_signals)
     ) {
-      options.push(
-        inputOption(
-          "annual-filing-signals",
-          "annual filing signals",
-          metadata?.annual_signal_history?.through,
-          "Add signals from original SEC filings. See Snapshot details for coverage after preparation.",
-        ),
+      const annual = inputOption(
+        "annual-filing-signals",
+        "annual filing signals",
+        metadata?.annual_signal_history?.through,
+        "Add earnings, diluted EPS and assets from original SEC filings.",
       );
+      if (
+        metadata?.annual_signal_history &&
+        needsAnnualRefresh(chosen, chosen.end)
+      ) {
+        annual.hint =
+          "Refresh annual filings for the selected dates with diluted EPS and year-end assets.";
+      }
+      options.push(annual);
     }
     if (
       hadInput("insider_research") ||

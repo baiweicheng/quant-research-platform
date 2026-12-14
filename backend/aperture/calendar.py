@@ -3,9 +3,9 @@
 The calendar is loaded lazily: displaying saved results never constructs it.
 """
 
-from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
 from bisect import bisect_left, bisect_right
+from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 
 
 @lru_cache(maxsize=1)
@@ -45,7 +45,7 @@ def available_time(session: date) -> datetime:
 
 
 def latest_complete(now: datetime | None = None) -> date:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("A timezone-aware clock is required.")
     recent = sessions(now.date() - timedelta(days=14), now.date())
@@ -133,3 +133,9 @@ def settlement_session(traded: date) -> date:
     while day in federal_bank_holidays(day.year):
         day = next_session(day)
     return day
+
+
+def is_week_end(day: date) -> bool:
+    return rebalance_period(day, "weekly") != rebalance_period(
+        next_session(day), "weekly"
+    )

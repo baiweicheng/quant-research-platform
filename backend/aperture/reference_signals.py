@@ -10,6 +10,7 @@ import numpy as np
 from . import annual_signal_data, calendar, dated_sectors, membership
 from .annual_signal_data import issuer_at
 from .domain import (
+    ANCHOR_FILING_IDS,
     REFERENCE_FILING_SIGNAL_IDS,
     REFERENCE_SIGNAL_KEYS,
     RankedStock,
@@ -30,14 +31,17 @@ from .sectors import normalize
 
 def require_coverage(kind, metadata, end, identifier):
     require_market_coverage(kind, metadata, end)
-    if identifier in REFERENCE_FILING_SIGNAL_IDS:
+    if identifier in REFERENCE_FILING_SIGNAL_IDS | ANCHOR_FILING_IDS:
         annual_signal_data.require_coverage(metadata, end)
 
 
 def require_inputs(dataset, end, identifier):
     require_coverage(dataset.kind, dataset.metadata, end, identifier)
     dated_sectors.require_inputs(dataset, end)
-    if identifier in REFERENCE_FILING_SIGNAL_IDS and not dataset.annual_signal_history:
+    if (
+        identifier in REFERENCE_FILING_SIGNAL_IDS | ANCHOR_FILING_IDS
+        and not dataset.annual_signal_history
+    ):
         raise ResearchError(annual_signal_data.MISSING)
     if not dataset.bars.get("SPY"):
         raise ResearchError(
@@ -81,6 +85,8 @@ def records_by_period(rows, cutoff):
             "net_income_tag",
             "net_income",
             "beginning_assets",
+            "assets",
+            "eps",
             "previous_start",
             "previous_end",
             "previous_net_income",
@@ -258,12 +264,12 @@ def ranks(values, sectors):
     return result
 
 
-class FilingSignalStrategy:
-    def __init__(self, dataset, identifier):
+class WeeklyMarket:
+    """Dated, split-aware market arrays shared by weekly research models."""
+
+    def __init__(self, dataset):
         self.dataset = prepared(dataset)
         self.filings = dataset.annual_signal_history or {}
-        self.key = REFERENCE_SIGNAL_KEYS[identifier]
-        self.identifier = identifier
         first = min(rows[0].session for rows in dataset.bars.values() if rows)
         self.first = first
         self.days = calendar.sessions(
@@ -273,9 +279,6 @@ class FilingSignalStrategy:
         self.columns = {symbol: i for i, symbol in enumerate(sorted(dataset.bars))}
         self.cutoffs = [calendar.available_time(day) for day in self.days]
         self.cutoff_text = [value.isoformat() for value in self.cutoffs]
-        self.filing_session = cache(filing_session)
-        self.cohort = lru_cache(maxsize=2)(self.cohort)
-        self.accounting = lru_cache(maxsize=2)(self.accounting)
         self.timeline = dated_sectors.SectorTimeline(
             (
                 *dated_sectors.development_archive(),
@@ -315,6 +318,16 @@ class FilingSignalStrategy:
                 (np.full(shape[1], np.nan), numerator[1:] / self.close[:-1] - 1)
             )
             self.log = np.where(self.returns > -1, np.log1p(self.returns), np.nan)
+
+
+class FilingSignalStrategy(WeeklyMarket):
+    def __init__(self, dataset, identifier):
+        super().__init__(dataset)
+        self.key = REFERENCE_SIGNAL_KEYS[identifier]
+        self.identifier = identifier
+        self.filing_session = cache(filing_session)
+        self.cohort = lru_cache(maxsize=2)(self.cohort)
+        self.accounting = lru_cache(maxsize=2)(self.accounting)
 
     def cohort(self, day):
         t = self.index[day]
@@ -559,6 +572,7 @@ def _finite(value):
 
 def filing_coverage(dataset):
     """Census usable signals after 2023 without constructing targets or scoring returns."""
+    from .anchor_strategies import Universe
     from .domain import REFERENCE_SIGNAL_RECIPES
 
     model = FilingSignalStrategy(dataset, REFERENCE_SIGNAL_RECIPES[0][0])
@@ -569,22 +583,38 @@ def filing_coverage(dataset):
     reviews = calendar.decision_sessions(days, "weekly") | {days[-1]}
     coverage = {
         identifier: {"decisions": 0, "below_95": 0, "worst": None}
-        for identifier, _, *_ in REFERENCE_SIGNAL_RECIPES
+        for identifier in [
+            *(row[0] for row in REFERENCE_SIGNAL_RECIPES),
+            *sorted(ANCHOR_FILING_IDS),
+        ]
     }
     for day in sorted(reviews):
+        if calendar.is_week_end(day):
+            inputs = Universe(model, day)
+            inputs.scores(day, False)
+            for identifier in ANCHOR_FILING_IDS:
+                record(
+                    coverage[identifier],
+                    day,
+                    inputs.audit["complete_filings"],
+                    len(inputs.eligible),
+                )
         eligible = len(model.cohort(day)[0])
         for identifier, key, *_ in REFERENCE_SIGNAL_RECIPES:
             model.key = key
             covered = int(np.isfinite(model.feature(day)[4]).sum()) if eligible else 0
-            current = covered / eligible if eligible else 0.0
-            entry = coverage[identifier]
-            entry["decisions"] += 1
-            entry["below_95"] += int(current < 0.95)
-            if entry["worst"] is None or current < entry["worst"]["fraction"]:
-                entry["worst"] = {
-                    "date": str(day),
-                    "covered": covered,
-                    "eligible": eligible,
-                    "fraction": current,
-                }
+            record(coverage[identifier], day, covered, eligible)
     return coverage
+
+
+def record(entry, day, covered, eligible):
+    current = covered / eligible if eligible else 0.0
+    entry["decisions"] += 1
+    entry["below_95"] += int(current < 0.95)
+    if entry["worst"] is None or current < entry["worst"]["fraction"]:
+        entry["worst"] = {
+            "date": str(day),
+            "covered": covered,
+            "eligible": eligible,
+            "fraction": current,
+        }

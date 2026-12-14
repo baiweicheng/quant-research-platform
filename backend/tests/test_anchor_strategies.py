@@ -1,0 +1,147 @@
+"""Research-only anchor and tracker acceptance with invented markets."""
+
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from aperture import annual_signal_data as data
+from aperture import backtest, calendar, dated_sectors
+from aperture.anchor_strategies import AnchorStrategy, dated_labels, eliminate, sleeve
+from aperture.domain import (
+    ANCHOR_RECIPES,
+    OLS_TRACKER,
+    ResearchError,
+    backtest_policy,
+    paper_strategy,
+    runnable_strategy,
+)
+from aperture.periodic_income import research_dataset
+from aperture.store import Store
+from test_price_volume_strategies import END, save_price_volume_fixture
+from test_reference_signals import FictionalProvider, original_xml
+
+
+@pytest.fixture(scope="module")
+def prepared(tmp_path_factory):
+    store = Store(tmp_path_factory.mktemp("anchors") / "fictional.sqlite3")
+    base = save_price_volume_fixture(store)
+    ready = data.attach(
+        store, base["id"], lambda *_: None, provider=FictionalProvider()
+    )
+    return store, base, ready
+
+
+@pytest.mark.parametrize("identifier", [r[0] for r in ANCHOR_RECIPES])
+def test_weekly_research_only_and_next_open(prepared, identifier):
+    store, base, ready = prepared
+    recipe = runnable_strategy(identifier)
+    with pytest.raises(ResearchError, match="research only"):
+        paper_strategy(identifier)
+    assert (
+        recipe["backtest_inputs"]
+        == recipe["validation_inputs"]
+        == {
+            "cost_profile": "higher",
+            "coverage_mode": "strict",
+            "dividend_model": "ex_date",
+        }
+    )
+    if identifier != OLS_TRACKER:
+        with pytest.raises(ResearchError, match="annual filing"):
+            research_dataset(store, base["id"], recipe, end=END)
+        assert ready["metadata"][data.PROVIDER]["coverage"][identifier]["below_95"] == 0
+    ds = research_dataset(
+        store, (base if identifier == OLS_TRACKER else ready)["id"], recipe, end=END
+    )
+    if identifier == OLS_TRACKER:
+        assert not ds.annual_signal_history
+    policy = backtest_policy("higher")
+    start = date(2024, 3, 25)
+    result = backtest.run(
+        ds,
+        identifier,
+        start,
+        date(2024, 4, 19),
+        Decimal(100000),
+        policy,
+        dividend_model="ex_date",
+    )
+    decisions = result["decisions"]
+    assert decisions[0]["session"] == "2024-03-28"  # Good Friday closure
+    assert decisions[0]["execute_session"] == "2024-04-01"
+    for d in decisions:
+        assert len(d["targets"]) == 20
+        assert max(map(Decimal, d["targets"].values())) <= Decimal(".06")
+        assert sum(map(Decimal, d["targets"].values())) <= Decimal(".97")
+    if identifier == OLS_TRACKER:
+        assert [r["factor_coverage"]["refit"] for r in decisions] == [
+            "2024-03-28",
+            "2024-04-05",
+            "2024-04-05",
+        ]
+        assert decisions[0]["factor_coverage"]["horizon"] == 252
+    else:
+        assert decisions[0]["factor_coverage"]["complete_filings"] == 36
+    day, review = AnchorStrategy(ds, identifier).weekly_review(
+        date(2024, 4, 17), policy
+    )
+    assert day == date(2024, 4, 12)
+    assert len(review[2]) == 20
+
+
+def test_matching_units_and_old_snapshot():
+    with pytest.raises(ResearchError, match="annual filing"):
+        data.require_coverage(
+            {
+                data.PROVIDER: {
+                    "through": str(END),
+                    "version": "original-annual-signal-facts-v1",
+                }
+            },
+            END,
+        )
+    raw = original_xml().replace(
+        b"</xbrl>",
+        b"""
+    <unit id="per"><divide><unitNumerator><measure>usd:USD</measure></unitNumerator>
+    <unitDenominator><measure xmlns:x="http://www.xbrl.org/2003/instance">x:shares</measure></unitDenominator></divide></unit>
+    <g:EarningsPerShareDiluted contextRef="now" unitRef="currency">999</g:EarningsPerShareDiluted>
+    <g:EarningsPerShareDiluted contextRef="now" unitRef="per">2.25</g:EarningsPerShareDiluted>
+    </xbrl>""",
+    )
+    facts = data.instance_facts(raw, "9700000", "2024-12-31")
+    key = ("EarningsPerShareDiluted", "2024-01-01", "2024-12-31")
+    assert facts[key] == {Decimal("2.25")}
+    args = ("9700000", "0009700000-25-000001", ("2025-02-20", "2024-12-31", "", ""))
+    assert data.normalize_filing(*args, facts)["eps"] == "2.25"
+    facts[key].add(Decimal("1.0"))
+    assert "eps" not in data.normalize_filing(*args, facts)
+
+
+def test_issuer_continuity_and_frozen_cutoff():
+    days = [dated_sectors.SEED_END, date(2024, 1, 5)]
+    timeline = SimpleNamespace(
+        at=lambda _: {"EQR": ("Real Estate", "906107"), "PSKY": ("Energy", "1")}
+    )
+    m = SimpleNamespace(
+        days=days, cutoffs=list(map(calendar.available_time, days)), timeline=timeline
+    )
+    assert "VMRK" not in dated_labels(m, 0)
+    assert dated_labels(m, 1)["VMRK"] == ("Real Estate", "906107")
+    assert "SKYD" not in dated_labels(m, 1)
+
+
+def test_buffer_boundaries_sector_cap_and_ridge_solution():
+    order = list("ABCDEFGHI")
+    sectors = dict.fromkeys(order, "Energy") | {"H": "Other", "I": "Other"}
+    assert sleeve(order, {"G", "I"}, 7, 6, sectors) == list("GABCDH")
+    rng = np.random.default_rng(204)
+    x = rng.normal(size=(252, 21))
+    y = x[:, :20].mean(axis=1)
+    idx, w = eliminate(x, y)
+    assert list(idx) == list(range(20))
+    np.testing.assert_allclose(w, 0.97 / 20, rtol=0.001)
+    with pytest.raises(ResearchError):
+        eliminate(np.zeros_like(x), y)

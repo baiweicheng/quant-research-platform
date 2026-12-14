@@ -55,6 +55,7 @@ def fictional_filings(cik):
         )
     }
     tags = {"NetIncomeLoss": [], "Assets": []}
+    eps = []
     for year, (acc, report) in zip(range(2021, 2025), reports.items(), strict=True):
         for col, value in zip(columns.values(), (acc, "10-K", *report), strict=True):
             col.append(value)
@@ -72,6 +73,17 @@ def fictional_filings(cik):
                     "val": fictional_income(cik, fiscal),
                 }
             )
+        eps.append(
+            {
+                **row,
+                "start": f"{year}-01-01",
+                "end": f"{year}-12-31",
+                "val": 1 + int(cik) % 7,
+            }
+        )
+        tags["Assets"].append(
+            {**row, "end": f"{year}-12-31", "val": 710 + int(cik) % 11}
+        )
         tags["Assets"].append(
             {**row, "end": f"{year - 1}-12-31", "val": 700 + int(cik) % 17}
         )
@@ -83,7 +95,10 @@ def fictional_filings(cik):
         },
         {
             "cik": int(cik),
-            "facts": {"us-gaap": {k: {"units": {"USD": v}} for k, v in tags.items()}},
+            "facts": {
+                "us-gaap": {k: {"units": {"USD": v}} for k, v in tags.items()}
+                | {"EarningsPerShareDiluted": {"units": {"USD/shares": eps}}}
+            },
         },
     )
 

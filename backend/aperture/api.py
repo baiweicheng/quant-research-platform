@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__, annual_income, membership
 from .config import settings
 from .domain import (
+    ANCHOR_IDS,
     ARCHIVED_STRATEGIES,
     DEFAULT_CASH_RESERVE,
     DEFAULT_SECTOR_WEIGHT_CAP,
@@ -775,7 +776,7 @@ def create_app(
                 if sessions:
                     end = sessions[-1]
             source = dated_sectors
-            if payload.strategy_id in REFERENCE_SIGNAL_IDS:
+            if payload.strategy_id in REFERENCE_SIGNAL_IDS | ANCHOR_IDS:
                 reference_signals.require_coverage(
                     summary["kind"],
                     summary.get("metadata", {}),

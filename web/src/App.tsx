@@ -501,8 +501,10 @@ function DataPage({ state }: { state: State }) {
                           <h3>Annual filing signal coverage</h3>
                           <p>
                             Prepared through {filingHistory.through}. Coverage
-                            uses eligible issuers at each weekly decision since
-                            January 2024.
+                            counts eligible listings with earnings, diluted EPS,
+                            asset growth and dividend history at each weekly
+                            decision since January 2024. Non-payers count when
+                            their data is complete.
                           </p>
                           <ul>
                             {filingCoverage.map(

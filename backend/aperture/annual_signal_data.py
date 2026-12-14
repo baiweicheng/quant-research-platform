@@ -15,7 +15,7 @@ from xml.etree.ElementTree import ParseError
 
 from lxml import etree
 
-from . import annual_income, dated_sectors
+from . import annual_income, dated_sectors, eps_policy
 from .annual_refresh import companyfacts
 from .domain import ResearchError
 from .filing_classes import instance_url, xml
@@ -23,11 +23,15 @@ from .profitability_filings import parse_report, statement_reports
 from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissing
 
 PROVIDER = "annual_signal_history"
-VERSION = "original-annual-signal-facts-v1"
-SEED_SHA256 = "6b62a389dd9df656df07d8e798fa2f4df786b22a77a071b9f097200f5f0cb3e7"
-MISSING = "In Data, open More refresh options and prepare annual filing signals for this Research snapshot. Select the prepared snapshot for this period."
+VERSION = "original-annual-signal-facts-v2"
+SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
+MISSING = "In Data, use Update dataset to prepare annual filing signals including diluted EPS and assets. Select the updated Research snapshot."
 NOTE = "Original annual USD filing inputs retain accession, issuer, period and the next-session publication cutoff. Missing and conflicting facts remain unavailable."
-TAGS = (*annual_income.NET_INCOME_TAGS, *annual_income.ANCHORS)
+TAGS = tuple(
+    dict.fromkeys(
+        (*annual_income.NET_INCOME_TAGS, *annual_income.ANCHORS, *eps_policy.EPS_TAGS)
+    )
+)
 FACE = "ConsolidatedNetIncomeFaceStatement"
 XBRL = "{http://www.xbrl.org/2003/instance}"
 DEI = re.compile(r"https?://xbrl\.sec\.gov/dei/")
@@ -141,7 +145,7 @@ def group_companyfacts(company, start, end):
     grouped = defaultdict(lambda: defaultdict(set))
     facts = company.get("facts", {}).get("us-gaap", {})
     for tag in TAGS:
-        unit = "USD/shares" if tag == "EarningsPerShareDiluted" else "USD"
+        unit = eps_policy.fact_unit(tag)
         for row in facts.get(tag, {}).get("units", {}).get(unit, ()):
             accession, filed, asof = (row.get(k, "") for k in ("accn", "filed", "end"))
             if (
@@ -221,6 +225,26 @@ def normalize_filing(cik, accession, report, facts):
         base["beginning_assets"] = str(next(iter(assets)))
     elif assets:
         base["asset_conflict"] = True
+    ending = facts.get(("Assets", "", fiscal_end), ())
+    if len(ending) == 1:
+        base["assets"] = str(next(iter(ending)))
+    if cik.zfill(10) not in eps_policy.UNEQUAL_ISSUERS:
+        for tag in eps_policy.EPS_TAGS:
+            amounts = facts.get((tag, start, fiscal_end), ())
+            if not amounts:
+                continue
+            if len(amounts) == 1:
+                value, _, _ = eps_policy.checked_amount(
+                    cik.zfill(10),
+                    accession,
+                    date.fromisoformat(start),
+                    end,
+                    next(iter(amounts)),
+                    {"eps": tag},
+                )
+                if value is not None:
+                    base.update(eps=str(value), eps_tag=tag)
+            break
     for tag in income_tags:
         current = facts.get((tag, start, fiscal_end), ())
         if len(current) > 1:
@@ -248,6 +272,14 @@ def normalize_filing(cik, accession, report, facts):
             base["comparative_conflict"] = True
         break
     return base
+
+
+def single_measure(divide, side, namespace, expected):
+    part = divide.find(XBRL + side)
+    if part is None or len(part) != 1 or part[0].tag != XBRL + "measure":
+        return False
+    prefix, _, name = (part[0].text or "").strip().partition(":")
+    return name == expected and part[0].nsmap.get(prefix) == namespace
 
 
 def instance_facts(raw, cik, end):
@@ -279,8 +311,20 @@ def instance_facts(raw, cik, end):
             except ValueError:
                 continue
             contexts[ctx.get("id")] = (start, finish)
+    per_share = set()
     usd = set()
     for unit in root.findall(XBRL + "unit"):
+        divide = unit.find(XBRL + "divide")
+        if (
+            divide is not None
+            and len(unit) == 1
+            and len(divide) == 2
+            and single_measure(
+                divide, "unitNumerator", "http://www.xbrl.org/2003/iso4217", "USD"
+            )
+            and single_measure(divide, "unitDenominator", XBRL[1:-1], "shares")
+        ):
+            per_share.add(unit.get("id"))
         measure = unit.find(XBRL + "measure")
         if len(unit) == 1 and measure is not None:
             prefix, _, name = (measure.text or "").partition(":")
@@ -305,7 +349,9 @@ def instance_facts(raw, cik, end):
                 found_periods.add(node.text.strip())
             if local == "DocumentType":
                 found_forms.add(node.text.strip())
-        if not GAAP.match(uri) or node.get("unitRef") not in usd:
+        if not GAAP.match(uri) or node.get("unitRef") not in (
+            per_share if local in eps_policy.EPS_TAGS else usd
+        ):
             continue
         if local not in (*TAGS, "NetIncomeLossAvailableToCommonStockholdersBasic"):
             continue
@@ -466,7 +512,13 @@ def read_issuer(api, cik, start, end):
         row = normalize_filing(cik, accession, report, facts)
         if not all(
             field in row
-            for field in ("net_income", "beginning_assets", "previous_net_income")
+            for field in (
+                "net_income",
+                "beginning_assets",
+                "previous_net_income",
+                "assets",
+                "eps",
+            )
         ):
             facts, source = recover(api, cik, accession, report, facts)
             if source:
@@ -488,7 +540,18 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
     dated = dated_sectors.load_extension(store, dataset.metadata)
     coverage_start = date(2021, 1, 1)
     old = seed()
-    securities = dataset.bars.keys()
+    from .anchor_strategies import ALIASES, EXTENSION_ALIASES
+
+    securities = set(dataset.bars)
+    securities.update(
+        alias
+        for name, aliases in ALIASES.items()
+        if name in dataset.bars
+        for alias in aliases
+    )
+    securities.update(
+        alias for name, (alias, _) in EXTENSION_ALIASES.items() if name in dataset.bars
+    )
     issuers = {
         issuer_at(symbol, raw_cik, date.fromisoformat(row["timestamp"][:10]))
         for row in (*dated_sectors.development_archive(), *dated)

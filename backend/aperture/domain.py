@@ -294,6 +294,40 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 }
 
 
+OLS_TRACKER = "backward_elimination_ols"
+ANCHOR_RECIPES = (
+    (
+        "drawdown_state_buffer",
+        "Drawdown-State Buffer Widening",
+        "Keep more incumbent stocks during deep SPY drawdowns to reduce turnover.",
+        "Select 8 anchors and 12 satellites. Retain anchors in the top 14 and satellites in the top 36 of their pool. Widen to 20 and 54 while SPY is more than 10% below its 252-session closing high.",
+        "Wider buffers can retain deteriorating holdings.",
+    ),
+    (
+        "anchor_satellite_buffer",
+        "Anchor 10 + Satellite 10 with Buffer",
+        "Pair ten large liquid stocks with ten high shareholder-yield stocks and buffer both rankings.",
+        "Keep incumbent anchors in the top 16 and satellites in the top 40 of their pool. Fill each sleeve to 10 from the current ranking.",
+        "Persistent holdings may react slowly to changes in company fundamentals.",
+    ),
+    (
+        "coverage_capped_shareholder_yield",
+        "Coverage-Capped Shareholder Yield Satellite",
+        "Reduce the score of companies whose dividends exceed diluted earnings.",
+        "Reselect 8 anchors and 12 satellites each week. Multiply shareholder yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share.",
+        "Reported earnings may be stale. Weekly selection can increase turnover.",
+    ),
+    (
+        OLS_TRACKER,
+        "Backward-Elimination OLS Index Tracker",
+        "Track SPY with 20 liquid stocks selected by regression each quarter.",
+        "On the first weekly decision each quarter, fit SPY total returns to the 150 most liquid members over 504 sessions. Use 252 if fewer than 40 histories are complete. Refit after dropping the smallest volatility-scaled absolute coefficient until 20 remain. Clip, normalize and rebalance the cached weights weekly.",
+        "Tracking error can rise between refits. Quarterly changes may require many trades.",
+    ),
+)
+ANCHOR_IDS = frozenset(r[0] for r in ANCHOR_RECIPES)
+ANCHOR_FILING_IDS = ANCHOR_IDS - {OLS_TRACKER}
+
 REFERENCE_SIGNAL_RECIPES = (
     (
         "undigested_earnings_improvement",
@@ -854,6 +888,43 @@ STRATEGIES = [
         for identifier, _, name, description, definition, risk in REFERENCE_SIGNAL_RECIPES
     ],
 ]
+
+STRATEGIES.extend(
+    {
+        "id": identifier,
+        "name": name,
+        "version": "1.0.0",
+        "category": "Technical"
+        if identifier == OLS_TRACKER
+        else "Technical + fundamental",
+        "description": description,
+        "definition": definition
+        + (
+            " Rank size by the mean percentile of estimated market cap and 63-session median dollar volume. Rank satellites through size rank 150 by dividend yield plus positive asset contraction."
+            if identifier in ANCHOR_FILING_IDS
+            else ""
+        )
+        + " Decide after the last session of each week and trade at the next open.",
+        "risk": risk
+        + " The 6% stock limit applies separately to each share class, so combined issuer exposure can exceed 6%.",
+        "inputs": "Historical S&P 500 membership, dated sectors, SPY and at least 253 sessions of prices, volume and corporate actions."
+        + (
+            " Requires original SEC annual earnings, diluted EPS and assets."
+            if identifier in ANCHOR_FILING_IDS
+            else ""
+        ),
+        "implemented": True,
+        "research_only": True,
+        "requires_dated_sectors": True,
+        "requires_filing_signals": identifier in ANCHOR_FILING_IDS,
+        "frequency": "weekly",
+        "fixed_construction": True,
+        "calendar_year_comparison": True,
+        "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+    }
+    for identifier, name, description, definition, risk in ANCHOR_RECIPES
+)
 
 STRATEGIES.extend(
     {

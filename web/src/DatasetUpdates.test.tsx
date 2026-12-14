@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import DatasetUpdates from "./DatasetUpdates";
+import { needsAnnualRefresh } from "./snapshots";
 import type { Dataset, Strategy } from "./types";
 
 const price = {
@@ -284,4 +285,32 @@ it("offers refresh for installed inputs and describes each action with its cover
       expect.anything(),
     ),
   );
+});
+
+it("recognizes legacy snapshots even when their old filing dates are current", () => {
+  const snapshot = (version: string) => ({
+    ...sec,
+    metadata: {
+      ...sec.metadata,
+      annual_signal_history: {
+        version,
+        through: sec.end,
+        record_count: 1,
+        coverage: {},
+      },
+    },
+  });
+  expect(
+    needsAnnualRefresh(snapshot("original-annual-signal-facts-v1"), sec.end),
+  ).toBe(true);
+  expect(
+    needsAnnualRefresh(snapshot("original-annual-signal-facts-v2"), sec.end),
+  ).toBe(false);
+  expect(
+    needsAnnualRefresh(
+      snapshot("original-annual-signal-facts-v2"),
+      "2026-11-04",
+    ),
+  ).toBe(true);
+  expect(needsAnnualRefresh(undefined, "2023-12-29")).toBe(false);
 });

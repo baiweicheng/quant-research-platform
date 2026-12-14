@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { allocationPolicySummary, api } from "./api";
 import {
+  needsAnnualRefresh,
   backtestSnapshotGroups,
   isMembershipBackfill,
   isPaperSnapshot,
@@ -129,9 +130,7 @@ export function TaskDialog({
   );
   const selectedEnd = kind === "backtest" ? end : (dataset?.end ?? "");
   const missingFilingSignals =
-    filingSignalsNeeded &&
-    selectedEnd > "2023-12-29" &&
-    (dataset?.metadata?.annual_signal_history?.through ?? "") < selectedEnd;
+    filingSignalsNeeded && needsAnnualRefresh(dataset, selectedEnd);
   const [capital, setCapital] = useState("100000");
   const client = useQueryClient();
   const task = useMutation({
@@ -374,8 +373,9 @@ export function TaskDialog({
         )}
         {missingFilingSignals && (
           <Notice>
-            Open Data → More refresh options → Prepare annual filing signals.
-            Select the resulting Research snapshot for this date range.
+            Use Update dataset in Data to add current earnings, diluted EPS and
+            asset history. Select the resulting Research snapshot for this date
+            range.
           </Notice>
         )}
         {dataset?.kind === "imported" &&
