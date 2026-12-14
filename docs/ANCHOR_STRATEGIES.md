@@ -1,6 +1,12 @@
 # Shareholder-yield portfolios and the OLS tracker
 
-These four v1.0.0 strategies are available for Research backtests, weekly allocation reviews and Validation. Paper Settings does not offer them.
+These four v1.0.0 strategies are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening** and **Coverage-Capped Shareholder Yield Satellite**. Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker remain Research only.
+
+## Weekly paper reviews
+
+Choose one strategy under **Portfolio → Paper portfolio → Edit settings**. Both use **S&P 500 only**. Preparation checks the current roster, sectors and issuer identifiers and captures original annual SEC filings through the decision session. It applies the same publication cutoffs and stock rankings as Research. Paper preparation stops if market coverage is below 95% or fewer than 95% of eligible listings have complete annual inputs. The plan retains a reference to the captured filing evidence.
+
+Drawdown-State starts with empty sleeves. Later reviews retain only stocks still held from each sleeve of the latest earlier completed review for the same account and settings. Coverage-Capped selects both sleeves afresh each week. Weekly recovery uses the original frozen targets. Review combined share-class exposure before approving any plan.
 
 ## Getting started
 

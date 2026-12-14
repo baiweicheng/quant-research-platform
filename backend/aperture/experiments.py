@@ -257,7 +257,7 @@ def create(store: Store, data: dict) -> dict:
 
 def _frozen_recipe(p: dict) -> dict:
     recipe = runnable_strategy(p["strategy_id"])
-    display_and_access = {"category", "research_only"}
+    display_and_access = {"category", "research_only", "paper_sp500_only"}
     saved = {
         key: value
         for key, value in p["strategy"].items()

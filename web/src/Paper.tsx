@@ -702,10 +702,20 @@ export default function PaperWorkspace({ state }: { state: State }) {
       }>("/providers"),
   });
   const [editing, setEditing] = useState(false);
-  const [universe, setUniverse] = useState<"sp500" | "sp500_plus" | "custom">(
-    "sp500",
-  );
+  const [draftStrategy, setDraftStrategy] = useState<string>();
+  const strategyId =
+    draftStrategy ??
+    (savedStrategyUnavailable
+      ? ""
+      : (cfg?.strategy_id ?? paperStrategies[0]?.id ?? ""));
+  const draftRecipe = paperStrategies.find((s) => s.id === strategyId);
+  const indexOnly = draftRecipe?.paper_sp500_only;
+  const [chosenUniverse, setUniverse] = useState<
+    "sp500" | "sp500_plus" | "custom"
+  >("sp500");
+  const universe = indexOnly ? "sp500" : chosenUniverse;
   useEffect(() => {
+    setDraftStrategy(undefined);
     setUniverse(
       cfg
         ? cfg.universe === "sp500"
@@ -715,7 +725,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
           : "custom"
         : "sp500",
     );
-  }, [cfg?.hash]);
+  }, [cfg?.hash, editing]);
   const [selected, setSelected] = useState("");
   const [confirmedAdjustment, setConfirmedAdjustment] = useState<string | null>(
     null,
@@ -1127,11 +1137,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 <select
                   name="strategy_id"
                   required
-                  defaultValue={
-                    savedStrategyUnavailable
-                      ? ""
-                      : (cfg?.strategy_id ?? paperStrategies[0]?.id ?? "")
-                  }
+                  value={strategyId}
+                  onChange={(e) => setDraftStrategy(e.target.value)}
                 >
                   <option value="" disabled>
                     Choose a strategy
@@ -1159,6 +1166,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 Stock universe
                 <select
                   value={universe}
+                  disabled={indexOnly}
                   onChange={(e) =>
                     setUniverse(
                       e.target.value as "sp500" | "sp500_plus" | "custom",
@@ -1170,6 +1178,13 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <option value="custom">Custom list only</option>
                 </select>
               </label>
+              {indexOnly && (
+                <Notice>
+                  {draftRecipe.name} uses the S&P 500 and original annual SEC
+                  filings. Two share classes can each receive 6%, for up to 12%
+                  in one company.
+                </Notice>
+              )}
               {universe !== "sp500" && (
                 <label>
                   {universe === "sp500_plus"

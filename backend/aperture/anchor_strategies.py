@@ -134,7 +134,7 @@ def eliminate(x, y):
 
 
 class Universe:
-    def __init__(self, market, day):
+    def __init__(self, market, day, *, paper_labels=None):
         t = market.index[day]
         if t < 252:
             raise ResearchError(
@@ -142,9 +142,15 @@ class Universe:
             )
         self.t = t
         self.market = market
-        labels = dated_labels(market, t)
+        labels = paper_labels if paper_labels is not None else dated_labels(market, t)
         roster = membership.eligible(market.dataset, day) - {"SPY"}
-        self.names = sorted(roster & market.columns.keys() & labels.keys())
+        if paper_labels is not None:
+            # Held departures have prices for sales but are outside the index.
+            roster = roster & {
+                m["symbol"] for m in market.dataset.metadata["membership"]["members"]
+            }
+        allowed = roster - set(market.dataset.metadata.get("research_exclusions", ()))
+        self.names = sorted(allowed & market.columns.keys() & labels.keys())
         self.cols = [market.columns[s] for s in self.names]
         self.sectors = {s: normalize(labels[s][0]) for s in self.names}
         self.ids = {s: issuer_at(s, labels[s][1], day) for s in self.names}
@@ -310,8 +316,8 @@ class AnchorStrategy(WeeklyMarket):
             raise ResearchError("The cached tracker has no eligible positive weights.")
         return order, dict(zip(chosen, np.maximum(0.05, weights / weights.mean())))
 
-    def decision(self, day, policy, previous_targets):
-        universe = Universe(self, day)
+    def decision(self, day, policy, previous_targets, *, paper_labels=None):
+        universe = Universe(self, day, paper_labels=paper_labels)
         audit = universe.audit
         if not audit["eligible"] or audit["covered"] * 100 < 95 * audit["eligible"]:
             raise ResearchError(

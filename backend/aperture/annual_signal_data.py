@@ -528,6 +528,40 @@ def read_issuer(api, cik, start, end):
     return history
 
 
+def capture_annual(store, issuers, end, start_for, progress, *, provider=None):
+    """Read original annual filings with the shared SEC rate limit and recovery rules."""
+    api = provider or Provider(store)
+    try:
+
+        def capture(cik):
+            reader = api.fork() if hasattr(api, "fork") else api
+            start = start_for(cik)
+            rows = read_issuer(reader, cik, str(start), str(end))
+            return cik, rows
+
+        extension = {}
+        try:
+            with ThreadPoolExecutor(
+                max_workers=6 if hasattr(api, "fork") else 1
+            ) as pool:
+                for i, (cik, rows) in enumerate(pool.map(capture, issuers), 1):
+                    if rows:
+                        extension[cik] = rows
+                    progress(
+                        i * 100 // len(issuers),
+                        f"Preparing original annual filings for {i}/{len(issuers)} issuers",
+                    )
+        except ResearchError as exc:
+            raise ResearchError(
+                f"Annual filing preparation stopped. Existing snapshots are preserved. {exc}"
+            ) from None
+    finally:
+        if provider is None:
+            api.close()
+
+    return extension
+
+
 def attach(store, identifier, progress, *, provider=None, sector_client=None):
     """Prepare dated sectors, frozen filings and an eligibility-only coverage census."""
     saved = dated_sectors.attach(
@@ -568,38 +602,16 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         raise ResearchError(
             "No dated issuers are available for annual filing preparation."
         )
-    api = provider or Provider(store)
-    try:
-
-        def capture(cik):
-            reader = api.fork() if hasattr(api, "fork") else api
-            start = (
-                (dated_sectors.SEED_END + timedelta(days=1))
-                if cik in old
-                else coverage_start
-            )
-            rows = read_issuer(reader, cik, str(start), str(end))
-            return cik, rows
-
-        extension = {}
-        try:
-            with ThreadPoolExecutor(
-                max_workers=6 if hasattr(api, "fork") else 1
-            ) as pool:
-                for i, (cik, rows) in enumerate(pool.map(capture, issuers), 1):
-                    if rows:
-                        extension[cik] = rows
-                    progress(
-                        25 + i * 62 // len(issuers),
-                        f"Preparing original annual filings for {i}/{len(issuers)} issuers",
-                    )
-        except ResearchError as exc:
-            raise ResearchError(
-                f"Annual filing preparation stopped. Existing snapshots are preserved. {exc}"
-            ) from None
-    finally:
-        if provider is None:
-            api.close()
+    extension = capture_annual(
+        store,
+        issuers,
+        end,
+        lambda cik: (
+            dated_sectors.SEED_END + timedelta(days=1) if cik in old else coverage_start
+        ),
+        lambda n, text: progress(25 + n * 62 // 100, text),
+        provider=provider,
+    )
 
     from .reference_signals import filing_coverage
 

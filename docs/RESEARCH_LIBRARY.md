@@ -49,7 +49,7 @@ The Research library offers eight strategies. The strategy category identifies t
 - [Coverage-Capped Shareholder Yield Satellite](ANCHOR_STRATEGIES.md)
 - [Backward-Elimination OLS Index Tracker](ANCHOR_STRATEGIES.md)
 
-Earnings-Weighted Diversification is also selectable in [Paper Settings](PAPER_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
+Earnings-Weighted Diversification, Drawdown-State Buffer Widening and Coverage-Capped Shareholder Yield Satellite are selectable in [Paper Settings](PAPER_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
 
 In **Research → New backtest**, select one or more strategies, choose the shared dataset, dates, starting capital and accounting options, then choose **Run N backtests**. **Select all** includes every available strategy; larger catalogs also have search. Selection is preserved when search hides an item.
 

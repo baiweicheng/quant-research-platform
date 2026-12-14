@@ -1,4 +1,4 @@
-"""Research-only anchor and tracker acceptance with invented markets."""
+"""Anchor and tracker acceptance with invented markets."""
 
 from datetime import date
 from decimal import Decimal
@@ -34,11 +34,14 @@ def prepared(tmp_path_factory):
 
 
 @pytest.mark.parametrize("identifier", [r[0] for r in ANCHOR_RECIPES])
-def test_weekly_research_only_and_next_open(prepared, identifier):
+def test_weekly_paper_scope_and_next_open(prepared, identifier):
     store, base, ready = prepared
     recipe = runnable_strategy(identifier)
-    with pytest.raises(ResearchError, match="research only"):
-        paper_strategy(identifier)
+    if identifier in ("drawdown_state_buffer", "coverage_capped_shareholder_yield"):
+        assert paper_strategy(identifier)["paper_sp500_only"]
+    else:
+        with pytest.raises(ResearchError, match="research only"):
+            paper_strategy(identifier)
     assert (
         recipe["backtest_inputs"]
         == recipe["validation_inputs"]

@@ -50,6 +50,7 @@ const snapshot = {
 function mount(
   paper: unknown,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  workspace = state,
 ) {
   const fetch = vi.fn().mockImplementation(async (path: string) => ({
     ok: true,
@@ -63,12 +64,46 @@ function mount(
   vi.stubGlobal("fetch", fetch);
   render(
     <QueryClientProvider client={client}>
-      <PaperWorkspace state={state} />
+      <PaperWorkspace state={workspace} />
     </QueryClientProvider>,
   );
   return fetch;
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it("limits the shareholder-yield strategies to index members and restores the custom universe on switch", async () => {
+  const indexStrategy = {
+    ...state.strategies[0],
+    id: "drawdown_state_buffer",
+    name: "Drawdown-State Buffer Widening",
+    paper_sp500_only: true,
+  };
+  const fetch = mount({ plans: [], orders: [], events: [] }, undefined, {
+    ...state,
+    strategies: [...state.strategies, indexStrategy],
+  });
+  const strategy = await screen.findByLabelText("Paper strategy");
+  const universe = screen.getByLabelText("Stock universe");
+  await userEvent.selectOptions(universe, "custom");
+  await userEvent.selectOptions(strategy, indexStrategy.id);
+  expect(universe).toBeDisabled();
+  expect(universe).toHaveValue("sp500");
+  expect(screen.getByText(/up to 12% in one company/)).toBeVisible();
+  await userEvent.selectOptions(strategy, "momentum");
+  expect(universe).toHaveValue("custom");
+  expect(universe).toBeEnabled();
+  await userEvent.selectOptions(strategy, indexStrategy.id);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Save paper settings" }),
+  );
+  const request = fetch.mock.calls.find((c) => c[0] === "/api/paper/config");
+  expect(JSON.parse(request![1].body)).toMatchObject({
+    strategy_id: indexStrategy.id,
+    universe: "sp500",
+    symbols: [],
+    mode: "manual",
+  });
+});
 
 it("shows approval and execution status independently of worker health", async () => {
   const client = new QueryClient();

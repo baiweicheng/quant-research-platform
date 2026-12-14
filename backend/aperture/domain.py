@@ -327,6 +327,9 @@ ANCHOR_RECIPES = (
 )
 ANCHOR_IDS = frozenset(r[0] for r in ANCHOR_RECIPES)
 ANCHOR_FILING_IDS = ANCHOR_IDS - {OLS_TRACKER}
+PAPER_ANCHOR_IDS = frozenset(
+    {"drawdown_state_buffer", "coverage_capped_shareholder_yield"}
+)
 
 REFERENCE_SIGNAL_RECIPES = (
     (
@@ -914,7 +917,8 @@ STRATEGIES.extend(
             else ""
         ),
         "implemented": True,
-        "research_only": True,
+        "research_only": identifier not in PAPER_ANCHOR_IDS,
+        "paper_sp500_only": identifier in PAPER_ANCHOR_IDS,
         "requires_dated_sectors": True,
         "requires_filing_signals": identifier in ANCHOR_FILING_IDS,
         "frequency": "weekly",

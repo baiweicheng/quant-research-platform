@@ -1811,3 +1811,128 @@ def test_research_only_paper_config_keeps_history_and_blocks_new_actions(
         assert db.execute(
             "SELECT id FROM paper_approvals WHERE id=?", (allowed["id"],)
         ).fetchone()
+
+
+@pytest.mark.parametrize(
+    "identifier", ["drawdown_state_buffer", "coverage_capped_shareholder_yield"]
+)
+def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
+    paper, monkeypatch, identifier
+):
+    from aperture import annual_signal_data, membership
+    from aperture.anchor_strategies import AnchorStrategy
+    from aperture.periodic_income import research_dataset
+    from test_price_volume_strategies import END, save_price_volume_fixture
+    from test_reference_signals import FictionalProvider
+
+    store, broker, old = paper
+    broker.at = calendar.available_time(END)
+    broker.is_open = False
+    snapshot = broker.snapshot
+    monkeypatch.setattr(
+        broker, "snapshot", lambda: {**snapshot(), "buying_power": "100000"}
+    )
+    base = save_price_volume_fixture(store)
+    ready = annual_signal_data.attach(
+        store, base["id"], lambda *_: None, provider=FictionalProvider()
+    )
+    research = research_dataset(store, ready["id"], strategy(identifier), end=END)
+    members = [
+        {"symbol": symbol, "sector": sector, "cik": str(9700000 + i).zfill(10)}
+        for i, (symbol, sector) in enumerate(sorted(research.sectors.items()))
+    ]
+    current = {
+        "id": "today",
+        "kind": "current",
+        "members": members,
+        "additional_symbols": [],
+        "coverage_start": str(END),
+        "captured_at": broker.at.isoformat(),
+    }
+    monkeypatch.setattr(membership, "fresh", lambda *args, **kwargs: current)
+    monkeypatch.setattr(annual_signal_data, "Provider", lambda _: FictionalProvider())
+    settings = {
+        **old["policy"],
+        "strategy_id": identifier,
+        "mode": "manual",
+        "execution": "broker_market",
+        "funding_policy": "paper_margin",
+        "universe": "sp500",
+        "symbols": [],
+        "max_drift": old["max_drift"],
+        "data_start": "2023-01-03",
+    }
+    for override in ({"universe": "custom"}, {"symbols": ["XYZ"]}):
+        with pytest.raises(ResearchError, match="S&P 500 only"):
+            save_configuration(store, {**settings, **override})
+    cfg = save_configuration(store, settings)
+
+    def save_current(key, bars):
+        return store.save_dataset(
+            replace(
+                research,
+                id=key,
+                digest=key,
+                bars=bars,
+                metadata={"membership": current, "provider": "alpaca"},
+            ),
+            key.encode(),
+            [],
+        )
+
+    saved = save_current("current", research.bars)
+    monkeypatch.setattr("aperture.bundles.download", lambda *args, **kwargs: saved)
+    model = AnchorStrategy(research, identifier)
+    expected = model.decision(END, Policy(), {})[2]
+    draft = prepared((store, broker, cfg))
+    assert draft["state"] == "prepared"
+    assert {r["symbol"]: D(r["weight"]) for r in draft["targets"]} == expected
+    assert draft["execute_session"] == "2025-06-30"
+    assert draft["factor_coverage"]["complete_filings"] == 36
+    info = draft["factor_coverage"]["annual_filings"]
+    assert (
+        len(annual_signal_data.load(store, {annual_signal_data.PROVIDER: info}, END))
+        >= 36
+    )
+    assert len(draft["staged_orders"]) == 20
+    assert not broker.submissions and approval(store) is None
+    with pytest.raises(ResearchError, match="matching paper strategy"):
+        schedule(store, draft["id"])
+    set_state(store, draft["id"], "complete", "Fictional completion")
+    if identifier == "coverage_capped_shareholder_yield":
+        assert "sleeve_targets" not in draft
+        monkeypatch.setattr(
+            annual_signal_data,
+            "capture_annual",
+            lambda *args: dict(list(research.annual_signal_history.items())[-4:]),
+        )
+        with pytest.raises(ResearchError, match="95%|No complete"):
+            prepared((store, broker, cfg))
+        return
+    assert set(draft["sleeve_targets"]["anchors"]) == model.anchors
+    assert set(draft["sleeve_targets"]["satellites"]) == model.satellites
+    broker.held = {s: D(1) for s in list(expected)[1:]}
+    following = date(2025, 7, 3)
+    broker.at = calendar.available_time(following)
+    current.update(coverage_start=str(following), captured_at=broker.at.isoformat())
+    extended = {
+        s: series
+        + tuple(
+            replace(series[-1], session=d, available_at=calendar.available_time(d))
+            for d in calendar.sessions(date(2025, 6, 30), following)
+        )
+        for s, series in research.bars.items()
+    }
+    saved = save_current("following", extended)
+    decide = AnchorStrategy.decision
+
+    def verify(self, day, *args, **kwargs):
+        assert day == following
+        assert self.anchors == model.anchors & broker.held.keys()
+        assert self.satellites == model.satellites & broker.held.keys()
+        return decide(self, day, *args, **kwargs)
+
+    monkeypatch.setattr(AnchorStrategy, "decision", verify)
+    again = prepared((Store(store.path), broker, cfg))
+    assert again["execute_session"] == "2025-07-07"
+    assert not broker.submissions

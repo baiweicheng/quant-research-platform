@@ -26,6 +26,7 @@ from .domain import (
     HIDDEN_STRATEGIES,
     MAX_PORTFOLIO_POSITIONS,
     ONE,
+    PAPER_ANCHOR_IDS,
     SHARE,
     ZERO,
     Policy,
@@ -105,6 +106,10 @@ def configuration(store):
 
 
 def configuration_issue(cfg, recipe):
+    if recipe.get("paper_sp500_only") and (
+        cfg.get("universe") != "sp500" or cfg.get("supplements")
+    ):
+        return "This strategy requires the S&P 500 only. Save new Paper settings and obtain matching approval."
     if recipe.get("research_only") and recipe["id"] not in ARCHIVED_STRATEGIES:
         return f"{recipe['name']} is available for Research only. Choose an available Paper strategy in settings."
     if int(cfg["policy"]["positions"]) > MAX_PORTFOLIO_POSITIONS:
@@ -215,6 +220,8 @@ def save_configuration(store, data):
     from .providers import validate_symbols
 
     universe = data.get("universe", "custom")
+    if recipe.get("paper_sp500_only") and (universe != "sp500" or data["symbols"]):
+        raise ResearchError("Choose S&P 500 only for this Paper strategy.")
     extras = []
     exit_symbols = []
     captured = None
@@ -889,6 +896,47 @@ def ensure_account(snap, cfg):
         )
 
 
+def anchor_inputs(store, dataset, decision, progress):
+    """Use the current Paper roster only for this completed session."""
+    from . import annual_signal_data as annual
+    from .sectors import normalize
+
+    roster = dataset.metadata.get("membership") or {}
+    if roster.get("kind") != "current" or roster.get("coverage_start") != str(decision):
+        raise ResearchError(
+            "Refresh the current S&P 500 roster for this weekly review."
+        )
+    labels = {}
+    for row in roster["members"]:
+        symbol = row["symbol"]
+        cik = annual.issuer_at(symbol, row.get("cik"), decision)
+        sector = normalize(dataset.sectors.get(symbol))
+        if cik.isdecimal() and int(cik) and sector != "Unknown":
+            labels[symbol] = (sector, cik)
+    issuers = sorted({cik for _, cik in labels.values()})
+    if not issuers:
+        raise ResearchError(
+            "Refresh S&P 500 sectors and issuer identifiers for this review."
+        )
+    # Older reports are stale under the same original_pair rule used by Research.
+    history = annual.capture_annual(
+        store,
+        issuers,
+        decision,
+        lambda _: decision - timedelta(days=550),
+        lambda n, text: progress(62 + n * 15 // 100, text),
+    )
+    raw = json.dumps(history, sort_keys=True, separators=(",", ":")).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    evidence = {
+        "version": annual.VERSION,
+        "through": str(decision),
+        "sha256": digest,
+        "observation_id": store.observe(annual.PROVIDER, f"paper:{digest}", raw),
+    }
+    return replace(dataset, annual_signal_history=history), labels, evidence
+
+
 def prepare(store, job, progress, broker):
     cfg = configuration(store)
     if not cfg:
@@ -897,6 +945,8 @@ def prepare(store, job, progress, broker):
         )
     recipe = configured_strategy(cfg)
     earnings_weighted = recipe["id"] == EARNINGS_WEIGHTED_DIVERSIFICATION
+    anchor = recipe["id"] in PAPER_ANCHOR_IDS
+    buffered = recipe["id"] == "drawdown_state_buffer"
     uses_close_weights = earnings_weighted or recipe["id"] == OPERATING_EFFICIENCY
     payload = job["payload"]
     if cfg["hash"] != payload.get("config_hash"):
@@ -1161,9 +1211,15 @@ def prepare(store, job, progress, broker):
                 },
             )
         policy = policy_from(cfg["policy"])
+        if anchor:
+            signal_data, labels, filing_evidence = anchor_inputs(
+                store, signal_data, decision, progress
+            )
         model = weekly_model(signal_data, recipe)
         if model is not None:
             options = {}
+            if anchor:
+                options["paper_labels"] = labels
             if uses_close_weights:
                 if any(not prices.get(s) for s in incumbents):
                     raise ResearchError(
@@ -1188,7 +1244,7 @@ def prepare(store, job, progress, broker):
                     symbol: value / reference_equity
                     for symbol, value in close_values.items()
                 }
-            if earnings_weighted:
+            if earnings_weighted or buffered:
                 prior_review = next(
                     (
                         p
@@ -1201,12 +1257,38 @@ def prepare(store, job, progress, broker):
                     ),
                     None,
                 )
-                if prior_review:
+                if prior_review and buffered:
+                    prior = prior_review["sleeve_targets"]
+                    model.anchors = incumbents.intersection(prior["anchors"])
+                    model.satellites = incumbents.intersection(prior["satellites"])
+                elif prior_review:
                     model.previous = prior_review["sleeve_targets"]
             ranked, excluded, targets, notes, factor_audit = model.decision(
                 decision, policy, incumbents, **options
             )
-            if earnings_weighted:
+            if anchor:
+                factor_audit["annual_filings"] = filing_evidence
+                if (
+                    factor_audit["complete_filings"] * 100
+                    < factor_audit["covered"] * 95
+                ):
+                    raise ResearchError(
+                        "Fewer than 95% of eligible stocks have complete annual inputs. Check SEC and market data before preparing again."
+                    )
+                if buffered:
+                    sleeve_targets = {
+                        "anchors": sorted(model.anchors),
+                        "satellites": sorted(model.satellites),
+                    }
+                    notes.append(
+                        "Retention uses holdings from the latest completed review for this account and configuration that are still held."
+                    )
+                else:
+                    notes.append("Both sleeves are selected afresh each week.")
+                notes.append(
+                    "The 6% stock cap applies separately to each listed share class. Two classes can total 12% in one company."
+                )
+            elif earnings_weighted:
                 sleeve_targets = model.previous
                 notes.append(
                     "The blend uses reconciled closing weights and carries forward sleeve targets from the latest completed review under these settings."
@@ -1342,6 +1424,11 @@ def prepare(store, job, progress, broker):
                 f"{recipe['name']} found no verified targets and required inputs are unavailable. Refresh market and SEC data and review coverage before preparing a rebalance."
             )
     check_target_count(targets, policy_from(cfg["policy"]))
+    if buffered and sleeve_targets:
+        sleeve_targets = {
+            name: [s for s in symbols if s in targets]
+            for name, symbols in sleeve_targets.items()
+        }
     excluded.extend(preparation_exclusions)
     changes = []
     for symbol in sorted(set(held) | set(targets)):
