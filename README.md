@@ -56,7 +56,7 @@ Downloads and updates include the required source checks automatically. There is
 
 **Research → New backtest** lets you select several strategies, including Select all, with one shared dataset, date range and policy. One submission queues separate named tasks and results. The worker runs them in sequence to keep memory bounded; Open **Saved backtests** in **Backtest results** to select or compare saved results.
 
-The Research catalog offers eight strategies, including [three shareholder-yield portfolios and an OLS tracker](docs/ANCHOR_STRATEGIES.md). Earnings-Weighted Diversification, Drawdown-State Buffer Widening and Coverage-Capped Shareholder Yield Satellite are selectable in Paper Settings. [Current Research catalog](docs/RESEARCH_LIBRARY.md#run-several-strategies-together)
+The Research catalog offers nine strategies, including [four shareholder-yield portfolios and an OLS tracker](docs/ANCHOR_STRATEGIES.md). Earnings-Weighted Diversification, Drawdown-State Buffer Widening and Coverage-Capped Shareholder Yield Satellite are selectable in Paper Settings. [Current Research catalog](docs/RESEARCH_LIBRARY.md#run-several-strategies-together)
 
 To start fresh, open **Data → Workspace maintenance → Reset workspace**. Review the preview, type **RESET WORKSPACE**, then choose **Reset permanently**. The reset clears saved research and downloads and preserves paper trading history and configuration. See the [workspace reset details](docs/RESEARCH_LIBRARY.md#reset-the-research-workspace).
 

@@ -295,6 +295,7 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 
 
 OLS_TRACKER = "backward_elimination_ols"
+COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
 ANCHOR_RECIPES = (
     (
         "drawdown_state_buffer",
@@ -316,6 +317,13 @@ ANCHOR_RECIPES = (
         "Reduce the score of companies whose dividends exceed diluted earnings.",
         "Reselect 8 anchors and 12 satellites each week. Multiply shareholder yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share.",
         "Reported earnings may be stale. Weekly selection can increase turnover.",
+    ),
+    (
+        COMBINED_YIELD,
+        "Drawdown-State Buffer with Coverage-Capped Shareholder-Yield Satellite",
+        "Reduce the score of stocks with uncovered dividends and keep more incumbents during deep SPY drawdowns.",
+        "Select 8 anchors and 12 satellites. Multiply shareholder yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share for both selection and retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 in their pool. Widen to 20 and 54 when SPY closes more than 10% below its 252-session high.",
+        "Earnings can be stale. A stock can stay in the portfolio after its dividend exceeds reported earnings.",
     ),
     (
         OLS_TRACKER,

@@ -11,6 +11,7 @@ from aperture import backtest, calendar, dated_sectors
 from aperture.anchor_strategies import AnchorStrategy, dated_labels, eliminate, sleeve
 from aperture.domain import (
     ANCHOR_RECIPES,
+    COMBINED_YIELD,
     OLS_TRACKER,
     ResearchError,
     backtest_policy,
@@ -92,6 +93,47 @@ def test_weekly_paper_scope_and_next_open(prepared, identifier):
     )
     assert day == date(2024, 4, 12)
     assert len(review[2]) == 20
+
+
+@pytest.mark.parametrize(
+    "spy_close, keep, retained",
+    [(90, (14, 36), False), (89, (20, 54), True)],
+)
+def test_combined_uses_adjusted_ranks_for_entry_and_retention(
+    prepared, spy_close, keep, retained
+):
+    store, _, ready = prepared
+    recipe = runnable_strategy(COMBINED_YIELD)
+    assert recipe["research_only"] and recipe["requires_filing_signals"]
+    dataset = research_dataset(store, ready["id"], recipe, end=END)
+    model = AnchorStrategy(dataset, COMBINED_YIELD)
+    day = date(2024, 4, 12)
+    t = model.index[day]
+    spy = model.close[:, model.columns["SPY"]]
+    spy[t - 251 : t] = 100
+    spy[t] = spy_close
+    names = [f"S{i}" for i in range(70)]
+    size = {s: -i for i, s in enumerate(names)}
+    # S8 leads the raw ranking but falls outside even the wide adjusted buffer.
+    adjusted_yield = {**size, "S8": -100}
+    universe = SimpleNamespace(
+        t=t,
+        eligible=names,
+        scores=lambda day, adjusted: (size, adjusted_yield if adjusted else size),
+        sectors={s: str(i % 8) for i, s in enumerate(names)},
+        audit={"complete_filings": len(names)},
+    )
+    model.sleeves(universe, day)
+    assert universe.audit["anchors"] == names[:8]
+    assert universe.audit["satellites"] == names[9:21]
+    model.anchors = {"S19"}  # Size rank 20.
+    model.satellites = {"S8", "S50"}  # Only S50 is within the wide cutoff.
+    model.sleeves(universe, day)
+    audit = universe.audit
+    assert (audit["ka"], audit["ks"]) == keep
+    assert ("S19" in audit["anchors"]) == retained
+    assert ("S50" in audit["satellites"]) == retained
+    assert "S8" not in audit["satellites"]
 
 
 def test_matching_units_and_old_snapshot():
