@@ -515,6 +515,15 @@ export function RunDetail({
               {shortDate(window.start)} – {shortDate(window.end)} ·{" "}
               {run.frequency} · {money(run.capital)} initial capital
             </p>
+            {run.entry && (
+              <p>
+                First purchases for the full run · Strategy{" "}
+                {run.entry.strategy ?? "none"} · SPY {run.entry.spy ?? "none"} ·
+                Initial cash period {run.entry.initial_cash_sessions}{" "}
+                {run.entry.initial_cash_sessions === 1 ? "session" : "sessions"}
+                .
+              </p>
+            )}
           </div>
           <button
             className="button secondary small"
@@ -786,7 +795,14 @@ export function RunDetail({
                 ? "Total-return research: overnight holders’ distributions are reinvested at the ex-date close when still held, otherwise retained as cash. This is a research assumption, not payment-date cash availability."
                 : "Splits adjust held shares. Dividends accrue to overnight holders on ex-date and become spendable on verified pay dates. Receivables are included in portfolio value."}
             </p>
-            <p>{run.benchmark_model}</p>
+            <p>
+              {run.entry
+                ? run.benchmark_model
+                : run.benchmark_model?.replace(
+                    "the same next-session open",
+                    "the second session’s open, which may precede the strategy",
+                  )}
+            </p>
             {run.engine_version && (
               <p>
                 Research engine {run.engine_version}. Saved results retain the

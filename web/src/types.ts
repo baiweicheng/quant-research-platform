@@ -212,6 +212,9 @@ export type Dataset = {
     sector_classification?: SectorAudit;
     dated_sector_history?: { through: string; revision_count: number };
     annual_signal_history?: {
+      audit_format?: string;
+      corrections?: number;
+      skipped?: number;
       version?: string;
       through: string;
       record_count: number;
@@ -403,6 +406,11 @@ export type Run = Omit<RunSummary, "metrics"> & {
     difference: number | null;
   }[];
   benchmark_model: string;
+  entry?: {
+    strategy: string | null;
+    spy: string | null;
+    initial_cash_sessions: number;
+  };
   decisions?: Decision[];
   curve: {
     session: string;
@@ -417,6 +425,7 @@ export type Run = Omit<RunSummary, "metrics"> & {
       start: string;
       end: string;
       start_index: number;
+      missing_sessions?: string[];
       limited: boolean;
       metrics: Metrics;
       return_attribution?: {

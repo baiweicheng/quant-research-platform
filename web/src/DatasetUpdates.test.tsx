@@ -314,3 +314,29 @@ it("recognizes legacy snapshots even when their old filing dates are current", (
   ).toBe(true);
   expect(needsAnnualRefresh(undefined, "2023-12-29")).toBe(false);
 });
+
+it("offers the original filing refresh on a historical snapshot ending in 2023", async () => {
+  const fetcher = setup([{ ...sec, end: "2023-12-29" }], false, [
+    {
+      id: "drawdown_state_buffer",
+      name: "Drawdown-State Buffer Widening",
+      version: "1.1.0",
+      category: "Technical + fundamental",
+      description: "Fixture",
+      inputs: "Fixture",
+      risk: "Fixture",
+      implemented: true,
+      requires_filing_signals: true,
+    },
+  ]);
+  await userEvent.click(screen.getByText("More refresh options"));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Add annual filing signals" }),
+  );
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/datasets/sec/annual-filing-signals",
+      expect.anything(),
+    ),
+  );
+});

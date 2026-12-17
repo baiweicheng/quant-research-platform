@@ -315,3 +315,85 @@ def test_filing_action_and_research_entry_points(
                 },
             )
             assert blocked.status_code == 422 and "research only" in blocked.text
+
+
+def test_through_2023_repairs_are_pinned_and_audited_by_accession(
+    tmp_path, monkeypatch
+):
+    from dataclasses import replace
+
+    from aperture import dated_sectors
+    from aperture.domain import COMBINED_YIELD, runnable_strategy
+
+    store = Store(tmp_path / "historical.db")
+    base = store.dataset(save_price_volume_fixture(store)["id"])
+    days = calendar.sessions(date(2022, 1, 3), date(2023, 12, 29))
+    bars = {
+        s: tuple(
+            replace(bar, session=d, available_at=calendar.available_time(d))
+            for d, bar in zip(days, series)
+        )
+        for s, series in base.bars.items()
+    }
+    labels = {
+        s: [sector, str(9700000 + i)]
+        for i, (s, sector) in enumerate(sorted(base.sectors.items()))
+    }
+    monkeypatch.setattr(
+        dated_sectors,
+        "development_archive",
+        lambda: ({"timestamp": "2022-01-03T16:00:00+00:00", "rows": labels},),
+    )
+    membership = dict(
+        base.metadata["membership"],
+        coverage_start=str(days[0]),
+        coverage_end=str(days[-1]),
+        rosters=[{"effective": str(days[0]), "symbols": list(labels)}],
+    )
+    historical = replace(
+        base,
+        id="past",
+        digest="past",
+        bars=bars,
+        metadata={"provider": "alpaca", "membership": membership},
+    )
+    store.save_dataset(historical, b"historical", [])
+    api = FictionalProvider()
+    cik = "9700000"
+    rows = data.read_issuer(api, cik, "2020-01-01", "2023-12-29")
+    current = rows[-1]
+    missing = {k: v for k, v in current.items() if k != "eps"}
+    monkeypatch.setattr(data, "seed", lambda: {cik: [rows[0], missing]})
+    prior = store.dataset("past")
+    saved = data.attach(store, "past", lambda *_: None, provider=api)
+    assert saved["metadata"][data.PROVIDER]["corrections"] == 1
+    assert store.dataset("past") == prior
+    ds = research_dataset(
+        store, saved["id"], runnable_strategy(COMBINED_YIELD), end=days[-1]
+    )
+    assert ds.annual_signal_history[cik][-1]["eps"] == current["eps"]
+    assert "eps" not in data.load(store, prior.metadata, days[-1])[cik][-1]
+    with TestClient(create_app(store.path, None)) as client:
+        result = client.get(f"/api/datasets/{saved['id']}/annual-filing-audit")
+        assert result.is_success
+        audit = result.json()
+    correction = audit["corrections"][0]
+    assert (
+        correction["accession"] == current["accession"]
+        and correction["source"] == current["source"]
+    )
+    assert correction["before"] == {"eps": None} and correction["after"] == {
+        "eps": current["eps"]
+    }
+    dates = audit["decisions"][COMBINED_YIELD]
+    assert len(dates) > 45 and dates[-1]["date"] == "2023-12-29"
+    assert not any(
+        r["revised"] for r in dates if r["date"] < current["available_at"][:10]
+    )
+    assert dates[-1]["revised"] == [current["accession"]]
+    assert (dates[-1]["before_covered"], dates[-1]["covered"]) == (35, 36)
+    assert dates[-1]["before_eligible"] == dates[-1]["eligible"] == 36
+    for bad in (dict(current, end="2022-11-30"), dict(current, income_conflict=True)):
+        log = []
+        assert data.combine({cik: [bad]}, corrections=log)[cik][-1] == missing
+        assert log[0]["skipped"]

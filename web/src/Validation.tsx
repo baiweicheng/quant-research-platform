@@ -47,6 +47,7 @@ type Trial = {
   end: string;
   metrics?: Metrics;
   trade_count?: number;
+  entry?: Run["entry"];
   error?: string;
 };
 type Registry = {
@@ -459,6 +460,14 @@ export default function Validation({ state }: { state: State }) {
                       </td>
                       <td>
                         {t.start} – {t.end}
+                        {t.entry && (
+                          <small>
+                            First purchases · Strategy{" "}
+                            {t.entry.strategy ?? "none"} · SPY{" "}
+                            {t.entry.spy ?? "none"} ·{" "}
+                            {t.entry.initial_cash_sessions} sessions in cash
+                          </small>
+                        )}
                       </td>
                       <td>
                         {t.state}

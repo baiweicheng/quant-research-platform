@@ -111,7 +111,7 @@ def execute(store: Store, job: dict):
         worst = q2.get("worst")
         coverage = (
             f" Two-year quality coverage reached a minimum of {worst['fraction']:.1%} "
-            f"across {q2['decisions']} audited decisions since January 2024."
+            f"across {q2['decisions']} audited decisions in the saved history."
             if worst
             else " See Data for coverage."
         )

@@ -24,6 +24,7 @@ from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissi
 
 PROVIDER = "annual_signal_history"
 VERSION = "original-annual-signal-facts-v2"
+AUDIT_FORMAT = "annual-accession-review-v1"
 SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
 MISSING = "In Data, use Update dataset to prepare annual filing signals including diluted EPS and assets. Select the updated Research snapshot."
 NOTE = "Original annual USD filing inputs retain accession, issuer, period and the next-session publication cutoff. Missing and conflicting facts remain unavailable."
@@ -77,9 +78,20 @@ def require_coverage(metadata, end):
 
 def load(store, metadata, end):
     require_coverage(metadata, end)
-    if end <= dated_sectors.SEED_END:
+    info = metadata.get(PROVIDER, {})
+    if end <= dated_sectors.SEED_END and info.get("audit_format") != AUDIT_FORMAT:
         return seed()
-    info = metadata[PROVIDER]
+    payload = read_capture(store, info)
+    if info.get("audit_format") == AUDIT_FORMAT:
+        if info.get("seed_sha256") != SEED_SHA256:
+            raise ResearchError(
+                "Bundled filing version changed. Refresh annual filing signals."
+            )
+        return combine(payload["filings"], corrections=[])
+    return combine(payload)
+
+
+def read_capture(store, info):
     with store.connect() as db:
         row = db.execute(
             "SELECT digest FROM observations WHERE id=? AND provider=?",
@@ -92,15 +104,88 @@ def load(store, metadata, end):
         raw = store._read_blob(db, row["digest"])
     if sha256(raw).hexdigest() != info["sha256"]:
         raise ResearchError("Saved annual filing signals failed their integrity check.")
-    return combine(json.loads(raw))
+    return json.loads(raw)
 
 
-def combine(extension):
+def audit(store, identifier):
+    summary = next((s for s in store.datasets() if s["id"] == identifier), {})
+    info = summary.get("metadata", {}).get(PROVIDER, {})
+    if info.get("audit_format") != AUDIT_FORMAT:
+        raise ResearchError("Refresh annual filing signals to see the dated audit.")
+    payload = read_capture(store, info)
+    return {
+        "seed_sha256": info["seed_sha256"],
+        "capture_sha256": info["sha256"],
+        **payload["audit"],
+    }
+
+
+FACTS = ("net_income", "beginning_assets", "assets", "eps", "previous_net_income")
+
+
+def replacement(old, row, cik):
+    # Never combine fields from different accessions or move a publication cutoff.
+    if (
+        row.get("cik") != cik
+        or any(
+            old.get(key) != row.get(key)
+            for key in ("cik", "accession", "filed", "end", "unit", "available_at")
+        )
+        or (old.get("start") and old["start"] != row.get("start"))
+    ):
+        return "identity or period mismatch"
+    if (
+        not row.get("source")
+        or not row.get("start")
+        or any(
+            row.get(key)
+            for key in (
+                "fact_reason",
+                "asset_conflict",
+                "income_conflict",
+                "comparative_conflict",
+            )
+        )
+        or any(k in old and k not in row for k in FACTS)
+    ):
+        return "incomplete or conflicting evidence"
+    return None
+
+
+def combine(extension, *, corrections=None):
     history = dict(seed())
     for cik, rows in extension.items():
         known = {row["accession"]: row for row in history.get(cik, ())}
         for row in rows:
-            known.setdefault(row["accession"], row)
+            accession = row["accession"]
+            old = known.setdefault(accession, row)
+            if old is row or corrections is None:
+                continue
+            fields = [
+                k
+                for k in FACTS
+                if (k in old) != (k in row)
+                or (k in row and Decimal(str(row[k])) != Decimal(str(old[k])))
+            ]
+            if not fields:
+                continue
+            reason = replacement(old, row, cik)
+            corrections.append(
+                {
+                    "cik": cik,
+                    "accession": accession,
+                    "filed": row["filed"],
+                    "source": row["source"],
+                    "available_at": row["available_at"],
+                    "end": row["end"],
+                    "evidence": row.get("recovered_from", []),
+                    "before": {k: old.get(k) for k in fields},
+                    "after": {k: row.get(k) for k in fields},
+                    "skipped": reason,
+                }
+            )
+            if not reason:
+                known[accession] = {**row, "corrected_accession": True}
         history[cik] = list(known.values())
     return history
 
@@ -568,12 +653,10 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         store, identifier, lambda n, text: progress(n // 4, text), client=sector_client
     )
     end = date.fromisoformat(saved["end"])
-    if end <= dated_sectors.SEED_END:
-        return saved
     dataset = store.dataset(saved["id"])
     dated = dated_sectors.load_extension(store, dataset.metadata)
-    coverage_start = date(2021, 1, 1)
-    old = seed()
+    # Include the earlier comparison period even on a pre-2024 snapshot.
+    coverage_start = date.fromisoformat(saved["start"]) - timedelta(days=2 * 366)
     from .anchor_strategies import ALIASES, EXTENSION_ALIASES
 
     securities = set(dataset.bars)
@@ -606,23 +689,47 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         store,
         issuers,
         end,
-        lambda cik: (
-            dated_sectors.SEED_END + timedelta(days=1) if cik in old else coverage_start
-        ),
+        lambda _cik: coverage_start,
         lambda n, text: progress(25 + n * 62 // 100, text),
         provider=provider,
     )
 
     from .reference_signals import filing_coverage
 
-    coverage = filing_coverage(
-        replace(
-            dataset,
-            dated_sector_history=dated,
-            annual_signal_history=combine(extension),
-        )
+    corrections = []
+    corrected = combine(extension, corrections=corrections)
+    applied = [row for row in corrections if not row["skipped"]]
+    progress(88, "Checking coverage on historical decision dates")
+    inputs = replace(
+        dataset, dated_sector_history=dated, annual_signal_history=corrected
     )
-    raw = json.dumps(extension, sort_keys=True, separators=(",", ":")).encode()
+    coverage = filing_coverage(inputs)
+    before = (
+        filing_coverage(replace(inputs, annual_signal_history=combine(extension)))
+        if applied
+        else {}
+    )
+    detail = {}
+    for strategy_id, entry in coverage.items():
+        prior = before.get(strategy_id, {}).get("sessions", {})
+        detail[strategy_id] = []
+        for day, (count, total, used) in entry.pop("sessions").items():
+            previous = prior.get(day, (count, total, []))
+            detail[strategy_id].append(
+                {
+                    "date": day,
+                    "covered": count,
+                    "eligible": total,
+                    "before_covered": previous[0],
+                    "before_eligible": previous[1],
+                    "revised": used,
+                }
+            )
+    payload = {
+        "filings": extension,
+        "audit": {"corrections": corrections, "decisions": detail},
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     digest = sha256(raw).hexdigest()
     record_count = sum(map(len, extension.values()))
     identity = json.dumps(
@@ -640,6 +747,9 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         **dataset.metadata,
         PROVIDER: {
             "version": VERSION,
+            "audit_format": AUDIT_FORMAT,
+            "corrections": len(applied),
+            "skipped": len(corrections) - len(applied),
             "sha256": digest,
             "through": str(end),
             "observation_id": store.observe(PROVIDER, f"snapshot:{digest}", raw),

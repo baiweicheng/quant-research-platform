@@ -75,7 +75,11 @@ def update(store, identifier, progress, provider=None, *, complete=False):
         provider,
         complete=complete or bool(stages),
     )
-    if not stages or saved["end"] <= str(dated_sectors.SEED_END):
+    if saved["end"] <= str(dated_sectors.SEED_END):
+        stages = [
+            (label, source) for label, source in stages if source is annual_signal_data
+        ]
+    if not stages:
         return saved
 
     failures = []

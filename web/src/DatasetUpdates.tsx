@@ -87,12 +87,14 @@ export default function DatasetUpdates({
       hint: "Sector labels are included in every download and update. This checks current and last-known labels using saved prices and filings.",
     },
   ];
-  if (supportsResearchInputs && chosen.end > "2023-12-29") {
+  if (supportsResearchInputs) {
+    const afterArchive = chosen.end > "2023-12-29";
     if (
-      hadInput("dated_sector_history") ||
-      recipes.some(
-        (s) => s.requires_dated_sectors && !s.requires_insider_research,
-      )
+      afterArchive &&
+      (hadInput("dated_sector_history") ||
+        recipes.some(
+          (s) => s.requires_dated_sectors && !s.requires_insider_research,
+        ))
     ) {
       options.push(
         inputOption(
@@ -123,8 +125,9 @@ export default function DatasetUpdates({
       options.push(annual);
     }
     if (
-      hadInput("insider_research") ||
-      recipes.some((s) => s.requires_insider_research)
+      afterArchive &&
+      (hadInput("insider_research") ||
+        recipes.some((s) => s.requires_insider_research))
     ) {
       options.push(
         inputOption(

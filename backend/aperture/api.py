@@ -129,6 +129,10 @@ class RebalanceApprovalRequest(BaseModel):
     acknowledge: bool = False
 
 
+class RosterReviewRequest(BaseModel):
+    reference: str = Field(min_length=64, max_length=64)
+
+
 class PaperAdjustmentRequest(RebalanceApprovalRequest):
     reference: str = Field(min_length=64, max_length=64)
 
@@ -329,6 +333,12 @@ def create_app(
         ):
             raise ResearchError("Choose an available S&P 500 Research snapshot.")
         return store.enqueue("dated_sector_update", {"dataset_id": identifier})
+
+    @app.get("/api/datasets/{identifier}/annual-filing-audit")
+    def annual_filing_audit(identifier: str):
+        from .annual_signal_data import audit
+
+        return audit(store, identifier)
 
     @app.post("/api/datasets/{identifier}/annual-filing-signals", status_code=202)
     def add_annual_filing_signals(identifier: str):
@@ -802,10 +812,10 @@ def trading_routes(app, store):
         return {"revoked": True}
 
     @router.post("/membership/apply")
-    def apply_membership():
+    def apply_membership(review: RosterReviewRequest):
         from .paper import apply_membership_update
 
-        return apply_membership_update(store)
+        return apply_membership_update(store, review.reference)
 
     @router.post("/actions/{kind}", status_code=202)
     def paper_action(

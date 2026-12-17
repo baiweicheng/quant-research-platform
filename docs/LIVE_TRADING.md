@@ -28,6 +28,10 @@ Live uses real money. Paper remains available in the same app. Each tab has its 
 - After a restart or interruption, refresh the account and check accepted, filled, unsent and uncertain counts. No Live order is retried automatically. After reconciliation, a remaining-trades review within the execution week requires fresh approval. If every instruction was unsent, verify the whole new batch.
 - Positive deposits and cash journals are reserved until the first regular open after the recorded funding date, including holidays. This local buffer cannot establish clearance. Check actual availability at the broker. Deposits, withdrawals and journals can explain a cash difference after a fresh, explicit adjustment review. Duplicate IDs count once. A date without a time cannot establish a movement after a same-day starting snapshot.
 
+## Account history and roster changes
+
+Live uses the [same performance checks as Paper](PAPER_TRADING.md) with its own account records. Aperture uses [broker equity](https://docs.alpaca.markets/us/reference/getaccountportfoliohistory-1) for valuation and [account activity codes](https://docs.alpaca.markets/us/reference/getaccountactivitiesbyactivitytype-1) to distinguish external funding from internal corporate actions. Check dated gaps and any refresh warning before interpreting returns. A rejected roster update leaves settings, pause status and pending changes intact. A successful update preserves the pause.
+
 ## Funding and execution limits
 
 Targets use actual broker equity, up to 20 listings, a 6% cap per listing, a 25% sector cap and a 3% target cash floor. Two share classes can total 12% in one issuer. At $30,000 the floor is $900. Targets can leave more cash because of eligibility, sector limits, rounding, sub-dollar trades or order cushions. No fixed deposit is assumed.

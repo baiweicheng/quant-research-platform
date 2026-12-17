@@ -77,6 +77,12 @@ def test_weekly_paper_scope_and_next_open(prepared, identifier):
         dividend_model="ex_date",
     )
     decisions = result["decisions"]
+    assert result["entry"] == {
+        "strategy": "2024-04-01",
+        "spy": "2024-03-26",
+        "initial_cash_sessions": 4,
+    }
+    assert "opportunity-cost" in result["benchmark_model"]
     assert decisions[0]["session"] == "2024-03-28"  # Good Friday closure
     assert decisions[0]["execute_session"] == "2024-04-01"
     for d in decisions:
@@ -206,3 +212,45 @@ def test_saved_combined_label_preserves_frozen_recipe():
             "name": "Buffered Shareholder Yield",
         }
     assert saved["strategy"]["name"] == "Original"
+
+
+@pytest.mark.parametrize("minutes", [1, 60 * 24 * 400, None])
+def test_split_publication_repairs_only_future_units(prepared, minutes):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from aperture.anchor_strategies import Universe
+
+    store, _, ready = prepared
+    ds = research_dataset(
+        store, ready["id"], runnable_strategy(COMBINED_YIELD), end=END
+    )
+    name = "ZZAA"
+    rows = list(ds.bars[name])
+    event = next(i for i, b in enumerate(rows) if b.session == date(2024, 4, 1))
+    assert event + 275 < len(rows)
+    cutoff = calendar.available_time(rows[event].session)
+
+    def market(available):
+        patched = rows.copy()
+        patched[event] = replace(rows[event], split=Decimal(2), available_at=available)
+        return AnchorStrategy(
+            replace(ds, bars={**ds.bars, name: tuple(patched)}), COMBINED_YIELD
+        )
+
+    late = market(cutoff + timedelta(minutes=minutes) if minutes else None)
+    verified = market(cutoff)
+    col = late.columns[name]
+    assert np.isnan(late.close[event, col])
+    assert late.split_close[event - 1, col] == late.close[event - 1, col]
+    for idx in [event + 75, event + 275, len(rows) - 1]:
+        day = rows[idx].session
+        available = minutes and late.cutoffs[idx] >= cutoff + timedelta(minutes=minutes)
+        actual = Universe(late, day)
+        size, _ = actual.scores(day, True)
+        if available:
+            assert late.split_close[idx, col] == 2 * late.close[idx, col]
+            assert size == Universe(verified, day).scores(day, True)[0]
+            assert name in size
+        else:
+            assert name not in size and np.isnan(late.split_close[idx, col])

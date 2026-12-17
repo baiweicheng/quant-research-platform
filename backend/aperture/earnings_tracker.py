@@ -160,6 +160,8 @@ class WeeklyIncomeResearch:
 
     def weekly_review(self, latest, policy):
         decisions = calendar.weekly_review_sessions(self.days, latest, 253)
+        if getattr(self, "week_end_only", False):
+            decisions = [d for d in decisions if calendar.is_week_end(d)]
         if not decisions:
             raise ResearchError(
                 "A weekly review needs 253 complete sessions and a completed exchange week."

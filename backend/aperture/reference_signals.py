@@ -1,5 +1,6 @@
 """Six frozen weekly technical and original-filing research signals."""
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from functools import cache, lru_cache
@@ -293,20 +294,42 @@ class WeeklyMarket:
         self.close = np.full(shape, np.nan)
         self.dollars = np.full(shape, np.nan)
         self.cash = np.full(shape, np.nan)
+        self.split_basis = np.full(shape, np.nan)
         self.split_close = np.full(shape, np.nan)
+        self.late_cash = defaultdict(list)
         numerator = np.full(shape, np.nan)
         for symbol, bars in dataset.bars.items():
             col = self.columns[symbol]
             basis = 1.0
+            verified_from = 0
             for bar in bars:
                 i = self.index[bar.session]
-                if bar.available_at is None or bar.available_at > self.cutoffs[i]:
-                    continue
                 price, split = float(bar.close), float(bar.split)
+                timely = (
+                    bar.available_at is not None and bar.available_at <= self.cutoffs[i]
+                )
+                # Effective share units and price eligibility are independent.
+                # A late split blocks use of the cumulative basis until published.
+                if not timely:
+                    known = (
+                        bisect_left(self.cutoffs, bar.available_at)
+                        if bar.available_at
+                        else len(self.days)
+                    )
+                    # Until the action is known even a "no split" value
+                    # cannot be assumed. Do not peek at a late row's factor.
+                    verified_from = max(verified_from, known)
+                    self.late_cash[col].append(
+                        (i, known, ordinary_cash(bar, basis * split))
+                    )
                 basis *= split
+                self.split_basis[i, col] = basis
+                if not timely:
+                    continue
                 self.close[i, col] = price
                 self.dollars[i, col] = price * bar.volume
-                self.split_close[i, col] = price * basis
+                if i >= verified_from:
+                    self.split_close[i, col] = price * basis
                 self.cash[i, col] = ordinary_cash(bar, basis)
                 numerator[i, col] = split * (
                     price
@@ -320,6 +343,15 @@ class WeeklyMarket:
                 (np.full(shape[1], np.nan), numerator[1:] / self.close[:-1] - 1)
             )
             self.log = np.where(self.returns > -1, np.log1p(self.returns), np.nan)
+
+    def payouts_at(self, t, cols):
+        start = t - 251
+        values = self.cash[start : t + 1, cols].copy()
+        for k, col in enumerate(cols):
+            for i, known, amount in self.late_cash.get(col, ()):
+                if start <= i <= t and known <= t:
+                    values[i - start, k] = amount
+        return values
 
 
 class FilingSignalStrategy(WeeklyMarket):
@@ -487,9 +519,8 @@ class FilingSignalStrategy(WeeklyMarket):
             second = flow_balance(self.dollars[t + 1 - 126 : t + 1, cols], 5)
         elif key == "r12_45":
             block = 63
-            window = slice(t + 1 - 4 * block, t + 1)
             first = payout_stability(
-                self.cash[window, cols], self.split_close[t, cols], block
+                self.payouts_at(t, cols), self.split_close[t, cols], block
             )
             second = loss_recovery(relative(slice(t + 1 - 126, t + 1)), 0.10)
         else:
@@ -573,13 +604,12 @@ def _finite(value):
 
 
 def filing_coverage(dataset):
-    """Census usable signals after 2023 without constructing targets or scoring returns."""
+    """Census usable signals across the saved history without constructing targets or scoring returns."""
     from .anchor_strategies import Universe
     from .domain import REFERENCE_SIGNAL_RECIPES
 
     model = FilingSignalStrategy(dataset, REFERENCE_SIGNAL_RECIPES[0][0])
     days = model.days[252:]
-    days = [day for day in days if day > dated_sectors.SEED_END]
     if not days:
         return {}
     reviews = calendar.decision_sessions(days, "weekly") | {days[-1]}
@@ -600,16 +630,24 @@ def filing_coverage(dataset):
                     day,
                     inputs.audit["complete_filings"],
                     inputs.audit["roster"],
+                    sorted(inputs.revisions),
                 )
         eligible = len(model.cohort(day)[0])
         for identifier, key, *_ in REFERENCE_SIGNAL_RECIPES:
             model.key = key
             covered = int(np.isfinite(model.feature(day)[4]).sum()) if eligible else 0
-            record(coverage[identifier], day, covered, eligible)
+            revised = set()
+            if eligible and identifier in REFERENCE_FILING_SIGNAL_IDS:
+                for current, previous, _ in model.accounting(day)[0]:
+                    for row in (current, previous) if key == "r9_25" else (current,):
+                        if row.get("corrected_accession"):
+                            revised.add(row["accession"])
+            record(coverage[identifier], day, covered, eligible, sorted(revised))
     return coverage
 
 
-def record(entry, day, covered, eligible):
+def record(entry, day, covered, eligible, revised):
+    entry.setdefault("sessions", {})[str(day)] = (covered, eligible, revised)
     current = covered / eligible if eligible else 0.0
     entry["decisions"] += 1
     entry["below_95"] += int(current < 0.95)

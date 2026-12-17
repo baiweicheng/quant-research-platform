@@ -61,6 +61,8 @@ def check_sleeves(results, roster):
 
 
 class EarningsWeightedDiversification(LiquidIncomeResearch):
+    week_end_only = True
+
     def __init__(self, dataset):
         super().__init__(dataset)
         self.models = {

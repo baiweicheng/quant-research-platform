@@ -11,6 +11,20 @@ from .domain import ZERO, ResearchError, decimal
 from .metrics import windows
 
 FLOW_TYPES = {"CSD", "CSW", "JNLC"}
+# These broker events change existing holdings or pay consideration. Their
+# value is already in daily equity, never subtract it as fresh funding.
+INTERNAL_ACTIONS = {
+    "MA",
+    "REO",
+    "REORG",
+    "NC",
+    "SC",
+    "SSO",
+    "SPIN",
+    "SSP",
+    "SPLIT",
+    "CIL",
+}
 SUPPORTED_INCOME = {
     "FILL",
     "DIV",
@@ -29,9 +43,9 @@ SUPPORTED_INCOME = {
     "INTTW",
     "PTC",
     "PTR",
-    "CIL",
-    "SSP",
-}
+    "DIVTW",
+    "DIVWH",
+} | INTERNAL_ACTIONS
 SPY_CACHE = "paper_spy_daily"
 RETRY_AFTER = timedelta(minutes=5)
 BENCHMARK_MODEL = (
@@ -136,9 +150,21 @@ def with_comparison(report, reference):
     expected = calendar.sessions(
         date.fromisoformat(report["start"]), date.fromisoformat(report["end"])
     )
-    if len(expected) != len(curve):
-        for window in display.values():
-            window["metrics"]["volatility"] = None
+    observed = {row["session"] for row in curve}
+    gaps = [str(day) for day in expected if str(day) not in observed]
+    for window in display.values():
+        missing = [day for day in gaps if window["start"] < day < window["end"]]
+        window["missing_sessions"] = missing
+        if missing:
+            for key in (
+                "drawdown",
+                "relative_drawdown",
+                "volatility",
+                "cagr",
+                "benchmark_cagr",
+                "annualized_difference",
+            ):
+                window["metrics"][key] = None
     return {
         **report,
         "curve": curve,
@@ -196,6 +222,51 @@ def completed_rows(rows, latest, start):
     return daily
 
 
+def activity_day(row):
+    try:
+        if row.get("date"):
+            return date.fromisoformat(row["date"])
+        stamp = datetime.fromisoformat(row["transaction_time"])
+        if stamp.tzinfo is None:
+            raise ValueError
+        return stamp.astimezone(NY).date()
+    except (ValueError, TypeError, KeyError, OverflowError):
+        raise ResearchError(
+            "Broker activity has a missing or invalid date. Account returns are unavailable."
+        ) from None
+
+
+def validated_activities(rows):
+    if not isinstance(rows, list):
+        raise ResearchError("Invalid account activity list.")
+    verified = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ResearchError("Malformed broker activity.")
+        key, kind = row.get("id"), row.get("activity_type")
+        if not isinstance(key, str) or not key.strip() or key != key.strip():
+            raise ResearchError(
+                "Missing or invalid broker activity ID. Cannot verify external funding."
+            )
+        if not isinstance(kind, str) or not kind.strip() or kind != kind.strip():
+            raise ResearchError("Missing or invalid broker activity type.")
+        activity_day(row)
+        if kind in FLOW_TYPES or row.get("net_amount") is not None:
+            amount = decimal(row.get("net_amount"), "Broker activity amount")
+            if (kind == "CSD" and amount < ZERO) or (kind == "CSW" and amount > ZERO):
+                raise ResearchError("Invalid funding activity sign.")
+        item = {
+            k: row[k]
+            for k in ("id", "activity_type", "date", "transaction_time", "net_amount")
+            if k in row
+        }
+        if verified.setdefault(key, item) != item:
+            raise ResearchError(
+                "Conflicting broker activity ID. Cannot verify external funding."
+            )
+    return verified
+
+
 def build(
     raw: dict, activities: list[dict], dataset=None, latest=None, start=None
 ) -> dict:
@@ -203,29 +274,36 @@ def build(
     daily = completed_rows(history_rows(raw), latest, start)
     flows = {}
     uncertain = []
+    actions = []
     for a in activities:
         kind = a.get("activity_type")
-        stamp = a.get("date") or a.get("transaction_time")
-        if start and stamp and str(stamp)[:10] < str(start):
+        if (
+            not (a.get("date") or a.get("transaction_time"))
+            and kind not in FLOW_TYPES | SUPPORTED_INCOME
+        ):
+            uncertain.append(("", str(kind)))
             continue
+        session = activity_day(a)
+        if (start and session < start) or session > latest:
+            continue
+        day = str(session)
         if kind not in SUPPORTED_INCOME | FLOW_TYPES:
-            uncertain.append(kind)
+            uncertain.append((day, str(kind)))
+        if kind in INTERNAL_ACTIONS:
+            actions.append({"date": day, "type": kind})
         if kind not in FLOW_TYPES:
             continue
-        stamp = a.get("date") or a.get("transaction_time")
-        if not stamp:
-            raise ResearchError(
-                "A cash-flow activity has no date. Account returns are unavailable."
-            )
-        day = str(stamp)[:10]
         amount = decimal(a.get("net_amount", "NaN"))
         if kind == "CSD" and amount < ZERO or kind == "CSW" and amount > ZERO:
             raise ResearchError(
                 "A deposit/withdrawal sign is ambiguous. Account returns are unavailable."
             )
         flows[day] = flows.get(day, ZERO) + amount
+    boundary = min(uncertain)[0] if uncertain else None
     rows = {}
     for day, (_, eq) in daily.items():
+        if boundary is not None and str(day) >= boundary:
+            continue
         if eq is None:
             continue
         if eq <= ZERO and rows:
@@ -240,30 +318,34 @@ def build(
         "Paper fills and valuations are simulated by the broker; research backtests are separate.",
         "Alpaca paper does not credit dividends. SPY includes dividend entitlements; the comparison gap includes this simulator difference and is not pure strategy attribution.",
     ]
+    status = {"actions": sorted(actions, key=lambda item: item["date"])}
     if uncertain:
-        return {
-            "curve": [],
-            "windows": {},
-            "notes": notes
-            + [
-                "Unsupported account transfers/options activity prevents a trustworthy return calculation: "
-                + ", ".join(sorted(set(uncertain)))
-            ],
-            "available": False,
-        }
+        blocked = ", ".join(
+            f"{kind} on {day or 'unknown date'}" for day, kind in sorted(set(uncertain))
+        )
+        status["refresh_issue"] = (
+            f"Unverified activity ({blocked}). Returns stop before the first affected interval. Check the activity with the broker."
+        )
+        notes.append(status["refresh_issue"])
     if not days:
         return {
+            **status,
             "curve": [],
             "windows": {},
             "notes": notes
-            + [
-                "No completed funded session is available yet. Refresh after the first market close."
-            ],
+            + (
+                []
+                if uncertain
+                else [
+                    "No completed funded session is available yet. Refresh after the first market close."
+                ]
+            ),
             "available": False,
         }
     curve = []
     unit = Decimal(100)
     for i, d in enumerate(days):
+        between = flows.get(d, ZERO)
         if i:
             previous = days[i - 1]
             between = sum((a for day, a in flows.items() if previous < day <= d), ZERO)
@@ -278,7 +360,7 @@ def build(
                 "session": d,
                 "equity": str(unit),
                 "account_equity": str(rows[d]),
-                "net_external_flow": str(flows.get(d, ZERO)),
+                "net_external_flow": str(between),
                 "benchmark": None,
                 "cash": "0",
                 "receivable": "0",
@@ -289,9 +371,10 @@ def build(
     )
     if len(expected) != len(days):
         notes.append(
-            "Broker history has missing daily valuations; annualized statistics are suppressed."
+            "Some daily valuations are missing. Affected periods omit drawdowns and annualized statistics. Endpoint returns use net flows between observed marks."
         )
     report = {
+        **status,
         "available": len(curve) > 1,
         "curve": curve,
         "notes": notes,
@@ -349,19 +432,26 @@ def refresh(store, broker, *, account_key, at):
         else at.date()
     )
     activities = broker.activities((earliest - timedelta(days=1)).isoformat())
-    for a in activities:
-        if a.get("id"):
-            archive["activities"][a["id"]] = {
-                k: a[k]
-                for k in (
-                    "id",
-                    "activity_type",
-                    "date",
-                    "transaction_time",
-                    "net_amount",
-                )
-                if k in a
-            }
+    previous = validated_activities(list(archive["activities"].values()))
+    for key, item in validated_activities(activities).items():
+        old = previous.get(key)
+        if (
+            old
+            and (
+                old["activity_type"] in FLOW_TYPES
+                or item["activity_type"] in FLOW_TYPES
+            )
+            and (
+                old["activity_type"] != item["activity_type"]
+                or activity_day(old) != activity_day(item)
+                or decimal(old["net_amount"]) != decimal(item["net_amount"])
+            )
+        ):
+            raise ResearchError(
+                "Funding activity conflicts with the saved broker record. Verify the correction before extending performance."
+            )
+        previous[key] = item
+    archive["activities"] = previous
     rows = [archive["rows"][d] for d in sorted(archive["rows"])]
     merged = {
         "timestamp": [r["timestamp"] for r in rows],
@@ -378,10 +468,22 @@ def refresh(store, broker, *, account_key, at):
             n for n in result.get("notes", []) if "paper" not in n.lower()
         ]
         result["source"] = "Alpaca Live daily equity and account activities"
-    if result.get("end") and result["end"] < str(latest):
+    if (
+        not result.get("refresh_issue")
+        and result.get("end")
+        and result["end"] < str(latest)
+    ):
+        missing_tail = calendar.sessions(
+            date.fromisoformat(result["end"]) + timedelta(days=1), latest
+        )
+        result["missing_tail"] = list(map(str, missing_tail))
         result["refresh_issue"] = (
             f"Broker valuations are available through {result['end']}. The completed session on {latest} is still missing."
         )
+        if len(missing_tail) > 1:
+            result["refresh_issue"] += (
+                " Missing sessions include " + ", ".join(result["missing_tail"]) + "."
+            )
     result["tracking_start"] = tracking
     result["notes"].append(
         "Reporting begins with the first tracked completed session ("
@@ -418,7 +520,8 @@ def refresh_report(store, broker, account_key, *, dataset=None, on_open=False):
             last_check.get("session") == str(latest)
             and at < datetime.fromisoformat(last_check["at"]) + RETRY_AFTER
         )
-        if not on_open or (prior.get("end") != str(latest) and not recently_checked):
+        needs_update = prior.get("end") != str(latest) or "actions" not in prior
+        if not on_open or (needs_update and not recently_checked):
             try:
                 if on_open:
                     broker.cash_balance(

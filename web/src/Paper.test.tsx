@@ -567,6 +567,7 @@ it("requires completed new-member backfill before adopting a changed roster", as
     orders: [],
     events: [],
     membership_update: {
+      reference: "a".repeat(64),
       added: ["NEW"],
       removed: ["OLD"],
       backfill_dataset_id: null,
@@ -590,7 +591,10 @@ it("requires completed new-member backfill before adopting a changed roster", as
   await userEvent.click(adopt);
   expect(fetch).toHaveBeenCalledWith(
     "/api/paper/membership/apply",
-    expect.objectContaining({ method: "POST" }),
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ reference: "a".repeat(64) }),
+    }),
   );
   expect(fetch.mock.calls.some((c) => String(c[0]).includes("/approval"))).toBe(
     false,
@@ -788,4 +792,37 @@ it("separates missing sleeve data from observed payout ineligibility", () => {
   expect(
     screen.getByText(/Budget held in cash.*50 did not meet the payout rule/),
   ).toBeVisible();
+});
+
+it("identifies the missed broker session and shows corporate actions from saved history", async () => {
+  mount({
+    config: cfg,
+    plans: [],
+    orders: [],
+    events: [],
+    snapshot,
+    performance: {
+      available: false,
+      windows: {
+        All: {
+          start: "2023-01-03",
+          end: "2023-01-05",
+          missing_sessions: ["2023-01-04"],
+          metrics: {
+            return: null,
+            drawdown: null,
+            volatility: null,
+            cagr: null,
+          },
+        },
+      },
+      curve: [],
+      notes: [],
+      actions: [{ type: "MA", date: "2023-01-05" }],
+    },
+  });
+  await userEvent.click(await screen.findByText(/1 missing daily valuation/));
+  expect(screen.getByText(/Missing sessions include 2023-01-04/)).toBeVisible();
+  await userEvent.click(screen.getByText("Sources, cash flows & comparison"));
+  expect(screen.getByText(/MA on 2023-01-05/)).toBeVisible();
 });

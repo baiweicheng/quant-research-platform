@@ -185,6 +185,7 @@ type Performance = {
   spy_as_of?: string | null;
   checked_at?: string;
   refresh_issue?: string;
+  actions?: { date: string; type: string }[];
 };
 type PaperState = {
   connected?: boolean;
@@ -230,6 +231,7 @@ type PaperState = {
   cancellation?: { status: string; message: string } | null;
   uncertain_order_ids?: string[];
   membership_update?: {
+    reference: string;
     added: string[];
     removed: string[];
     backfill_dataset_id: string | null;
@@ -400,6 +402,19 @@ export function PaperPerformance() {
           {perf.refresh_issue}
         </p>
       )}
+      {!!window?.missing_sessions?.length && (
+        <details className="details">
+          <summary>
+            {window.missing_sessions.length} missing daily{" "}
+            {window.missing_sessions.length === 1 ? "valuation" : "valuations"}{" "}
+            · Drawdowns and annualized figures unavailable
+          </summary>
+          <p>
+            Returns use observed endpoints and net cash flows. Missing sessions
+            include {window.missing_sessions.join(", ")}.
+          </p>
+        </details>
+      )}
       <MetricStrip
         account
         metrics={window?.metrics}
@@ -443,6 +458,13 @@ export function PaperPerformance() {
           {perf.notes.map((n) => (
             <p key={n}>{n}</p>
           ))}
+          {!!perf.actions?.length && (
+            <p>
+              Corporate actions in broker equity ·{" "}
+              {perf.actions.map((a) => a.type + " on " + a.date).join(", ")}. No
+              external funding adjustment.
+            </p>
+          )}
           <p>{perf.benchmark_model}</p>
           <p>
             Deposits/withdrawals are removed using an end-of-day convention.
@@ -1129,7 +1151,12 @@ export default function PaperWorkspace({ state }: { state: State }) {
               (!!data.membership_update.added.length &&
                 !data.membership_update.backfill_dataset_id)
             }
-            onClick={() => action.mutate({ path: "/membership/apply" })}
+            onClick={() =>
+              action.mutate({
+                path: "/membership/apply",
+                body: { reference: data.membership_update!.reference },
+              })
+            }
           >
             Use updated roster in settings
           </button>

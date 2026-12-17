@@ -188,13 +188,16 @@ class Universe:
     def scores(self, day, adjusted):
         m, t = self.market, self.t
         basis = m.split_close[t, self.cols] / self.prices
-        dps = m.cash[t - 251 : t + 1, self.cols].sum(axis=0) / basis
+        dps = m.payouts_at(t, self.cols).sum(axis=0) / basis
         income, eps, growth = np.full((3, len(self.cols)), np.nan)
         reasons = Counter()
+        self.revisions = set()
         for i, s in enumerate(self.names):
             row, _, reason = original_pair(
                 m.filings.get(self.ids[s], ()), day, m.cutoff_text[t]
             )
+            if row.get("corrected_accession"):
+                self.revisions.add(row["accession"])
             if reason:
                 reasons[reason] += 1
                 continue
@@ -208,12 +211,7 @@ class Universe:
                 j = bisect_right(m.days, date.fromisoformat(row["filed"])) - 1
                 if j >= 0:
                     col = self.cols[i]
-                    eps[i] = (
-                        float(row["eps"])
-                        * m.split_close[j, col]
-                        / m.close[j, col]
-                        / basis[i]
-                    )
+                    eps[i] = float(row["eps"]) * m.split_basis[j, col] / basis[i]
         with np.errstate(divide="ignore", invalid="ignore"):
             cap = np.where((income > 0) & (eps > 0), self.prices * income / eps, np.nan)
             sy = np.where(

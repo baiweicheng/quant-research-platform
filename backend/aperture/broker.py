@@ -238,7 +238,9 @@ class Broker:
             if token:
                 params["page_token"] = token
             rows = self.read("/v2/account/activities", params)
-            if not isinstance(rows, list):
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) for row in rows
+            ):
                 raise ResearchError(
                     "Account activity format changed; reconciliation stopped."
                 )

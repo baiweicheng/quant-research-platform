@@ -26,6 +26,7 @@ import { StrategyDialog, TaskDialog } from "./dialogs";
 import Research from "./Research";
 import MarketData from "./MarketData";
 import DatasetUpdates from "./DatasetUpdates";
+import FilingAudit from "./FilingAudit";
 import SectorCoverage from "./Sectors";
 import HistoricalIssuers from "./HistoricalIssuers";
 import {
@@ -525,10 +526,12 @@ function DataPage({ state }: { state: State }) {
                           <h3>Annual filing signal coverage</h3>
                           <p>
                             Prepared through {filingHistory.through}. Coverage
-                            counts eligible listings with earnings, diluted EPS,
-                            asset growth and dividend history at each weekly
-                            decision since January 2024. Non-payers count when
-                            their data is complete.
+                            checks earnings, diluted EPS, asset growth and
+                            dividend history{" "}
+                            {filingHistory.audit_format
+                              ? "across the saved decision dates"
+                              : "since January 2024"}
+                            . Non-payers count when their data is complete.
                           </p>
                           <ul>
                             {filingCoverage.map(
@@ -546,6 +549,16 @@ function DataPage({ state }: { state: State }) {
                               ),
                             )}
                           </ul>
+                          {filingHistory.audit_format && (
+                            <FilingAudit
+                              id={dataset.id}
+                              strategies={filingCoverage.map(
+                                (row) => row.strategy,
+                              )}
+                              corrections={filingHistory.corrections ?? 0}
+                              skipped={filingHistory.skipped ?? 0}
+                            />
+                          )}
                         </div>
                       )}
                       {unavailable > 0 && (

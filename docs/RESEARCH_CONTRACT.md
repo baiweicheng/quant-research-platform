@@ -78,7 +78,7 @@ Sources: [SEC API scope and units](https://www.sec.gov/search-filings/edgar-appl
 
 ## Timing and execution
 
-Backtests make an initial decision after the first requested session close, then after each week’s final actual exchange session close. The last decision without a following session in the test is not executed. Prices on later dates cannot affect earlier signals. The XNYS calendar handles holidays, early closes and daylight saving.
+Weekly backtests for Earnings-Weighted Diversification, the shareholder-yield strategies and the OLS tracker wait for the final exchange close of each week, including the first week. Other weekly recipes make an initial decision at the first requested close and then follow the weekly schedule. The last decision without a following session in the test is not executed. Prices on later dates cannot affect earlier signals. The XNYS calendar handles holidays, early closes and daylight saving.
 
 New backtests in Research open with **Strict coverage** and **Higher costs** selected. Both settings can be changed before submitting one strategy or a batch.
 
@@ -92,7 +92,7 @@ Stock and sector caps apply to target allocation at rebalance; price drift can e
 
 Splits adjust held shares before orders. Dividends accrue on ex-date to overnight holdings and become cash on pay date, before that session’s modeled orders. Receivables are included in equity but cannot fund purchases. Cash earns 0%. Missing held-stock prices abort; there is no assumed delisting recovery. Taxes and settlement restrictions are not modeled. In particular, immediate simulated reuse of sale proceeds is **not** a cash-account settlement assurance for live trading.
 
-SPY must have every requested session to enable comparisons. It is purchased from the same following-session open with the same costs; paid dividends are reinvested at that pay session’s open with the same costs. This is an explicit comparable simulation rather than a claim to replicate a published index.
+SPY must have every requested session to enable comparisons. The opportunity-cost benchmark buys at the second session’s open with the same cost rules. It may enter before the strategy. The full-run header and Validation trials show both first purchase dates and the initial number of sessions entirely in cash. In payment-date mode SPY reinvests paid dividends at the pay session’s open with the same cost rules. This is an explicit comparable simulation rather than a claim to replicate a published index.
 
 ## Results
 

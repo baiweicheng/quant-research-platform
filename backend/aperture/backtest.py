@@ -285,7 +285,9 @@ def run(
     from .lifecycles import event_session
 
     decisions = calendar.decision_sessions(days, frequency)
-    if identifier in ANCHOR_IDS:
+    if identifier in ANCHOR_IDS or (
+        identifier == EARNINGS_WEIGHTED_DIVERSIFICATION and frequency == "weekly"
+    ):
         # A partial first week must not create an extra rebalance or refit.
         decisions = {day for day in decisions if calendar.is_week_end(day)}
         if not decisions - {days[-1]}:
@@ -627,7 +629,29 @@ def run(
                 "Some orders exceed 1% of recent daily dollar volume. "
                 "Daily bars cannot establish opening liquidity or fill capacity for these orders."
             )
+    strategy_entry = next((x["session"] for x in trades if x["side"] == "Buy"), None)
+    spy_entry = benchmark_trades[0]["session"] if benchmark_trades else None
+    cash_sessions = next(
+        (i for i, day in enumerate(days) if str(day) == strategy_entry), len(days)
+    )
+    entry = {
+        "strategy": strategy_entry,
+        "spy": spy_entry,
+        "initial_cash_sessions": cash_sessions,
+    }
+    comparison = (
+        f"SPY opportunity-cost benchmark bought at the open on {spy_entry} (second session). "
+        "The comparison includes the strategy’s initial cash period. Both use the same costs. "
+        + (
+            "Dividends reinvest at the ex-date close."
+            if dividend_model == "ex_date"
+            else "Dividends reinvest after payment."
+        )
+        if spy_entry
+        else "No SPY purchase in this interval."
+    )
     result = {
+        "entry": entry,
         "engine_version": __version__,
         "input_contract": "dated-research-v1"
         if dataset.metadata.get("normalizer_version")
@@ -679,9 +703,7 @@ def run(
         "holdings": holdings,
         "decisions": decision_log,
         "notes": sorted(notes),
-        "benchmark_model": "SPY buy-and-hold from the same next-session open, with the same costs and ex-date closing-price reinvestment."
-        if dividend_model == "ex_date"
-        else "SPY buy-and-hold from the same next-session open, with the same costs and dividend reinvestment when cash is paid.",
+        "benchmark_model": comparison,
         "execution_model": (
             "Targets decided after close; simulated fills use the next session’s opening price. "
             "Each side pays a fee allowance and adverse slippage, with an order-size charge estimated "

@@ -471,6 +471,7 @@ def execute(store: Store, job: dict, progress) -> dict:
             summary.update(
                 metrics=output["windows"]["All"]["metrics"],
                 trade_count=output["trade_count"],
+                entry=output.get("entry"),
                 no_trade_decisions=sum(not d["targets"] for d in output["decisions"]),
             )
             with store.connect() as db:

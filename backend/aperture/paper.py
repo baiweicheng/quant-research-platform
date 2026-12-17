@@ -203,7 +203,20 @@ def execution_deadline(cfg, session):
     return calendar.close_time(session)
 
 
-def save_configuration(store, data):
+def roster_account(snapshot):
+    return digest(
+        {
+            "account": snapshot.get("account_key"),
+            "holdings": sorted(
+                (r["symbol"], str(decimal(r["qty"]).normalize()), r.get("asset_id"))
+                for r in snapshot.get("positions", [])
+                if decimal(r["qty"]) > ZERO
+            ),
+        }
+    )
+
+
+def save_configuration(store, data, *, reviewed=None):
     from .staged import market_version
 
     if not store.is_live and data.get("funding_policy") == "live_staging":
@@ -217,6 +230,8 @@ def save_configuration(store, data):
             "Live requires manual Market DAY staging with cash-sized targets."
         )
 
+    cfg_before = configuration(store)
+    snapshot = store.preference("paper_snapshot") or {}
     recipe = paper_strategy(data["strategy_id"])
     policy = policy_from(data)
     if policy.positions > MAX_PORTFOLIO_POSITIONS:
@@ -253,10 +268,10 @@ def save_configuration(store, data):
         symbols = sorted(
             {m["symbol"] for m in captured["members"]} | set(extras) | {"SPY"}
         )
-        previous = configuration(store) or {}
+        previous = cfg_before or {}
         held = {
             p["symbol"]
-            for p in store.preference("paper_snapshot", {}).get("positions", [])
+            for p in snapshot.get("positions", [])
             if decimal(p["qty"]) > ZERO
         }
         known = set(previous.get("symbols", []))
@@ -322,13 +337,51 @@ def save_configuration(store, data):
         else "cash_only",
     }
     body["hash"] = digest(body)
-    body.update(mode=data["mode"], paused=False, updated_at=now())
-    store.set_preference("paper_config", body)
-    store.set_preference("paper_membership_update", None)
-    event(
-        store,
-        "Paper settings saved. Matching strategy, account and policy approval is required before submission.",
-    )
+    paused = False
+    if reviewed:
+        cfg, pending = reviewed
+        if (
+            cfg_before != cfg
+            or pending.get("account_fingerprint") != roster_account(snapshot)
+            or symbols != pending["expected_symbols"]
+            or exit_symbols != pending["exit_symbols"]
+        ):
+            raise ResearchError(
+                "Roster changed during settings update. Prepare a fresh review before approval."
+            )
+        paused = cfg["paused"]
+    body.update(mode=data["mode"], paused=paused, updated_at=now())
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # All other connections now see the same committed state until this
+        # transaction finishes. Check the inputs again before any writes.
+        if (
+            configuration(store) != cfg_before
+            or (store.preference("paper_snapshot") or {}) != snapshot
+            or (reviewed and store.preference("paper_membership_update") != pending)
+            or (
+                reviewed
+                and (store.membership("current", include_paper=True) or {}).get("id")
+                != captured["id"]
+            )
+            or any(p["state"] not in FINAL for p in plans(store))
+            or any(o["state"] not in TERMINAL | {"planned"} for o in orders(store))
+        ):
+            raise ResearchError("Account or settings changed. Prepare a fresh review.")
+        db.executemany(
+            "INSERT INTO preferences VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [
+                (store.scoped_key("paper_config"), json.dumps(body)),
+                (store.scoped_key("paper_membership_update"), "null"),
+            ],
+        )
+        db.execute(
+            f"INSERT INTO {store.environment}_events(created_at,message) VALUES (?,?)",
+            (
+                now(),
+                f"{store.environment.title()} settings saved. Matching strategy, account and policy approval is required before submission.",
+            ),
+        )
     return body
 
 
@@ -353,7 +406,7 @@ def approval(store, cfg=None, snapshot=None):
     )
 
 
-def apply_membership_update(store):
+def apply_membership_update(store, reference=None):
     from .staged import is_market_batch
 
     cfg = configuration(store)
@@ -364,6 +417,7 @@ def apply_membership_update(store):
     if (
         not cfg
         or not pending
+        or (reference is not None and reference != digest(pending))
         or pending["config_hash"] != cfg["hash"]
         or not current
         or current["id"] != pending["membership_id"]
@@ -375,7 +429,7 @@ def apply_membership_update(store):
         raise ResearchError(
             "The new-member backfill needs attention. Retry weekly preparation before adopting this roster."
         )
-    saved = save_configuration(
+    return save_configuration(
         store,
         {
             "strategy_id": cfg["strategy_id"],
@@ -389,16 +443,8 @@ def apply_membership_update(store):
             "funding_policy": cfg.get("funding_policy", "cash_only"),
             **cfg["policy"],
         },
+        reviewed=(cfg, pending),
     )
-    if saved["symbols"] != pending["expected_symbols"]:
-        raise ResearchError(
-            "Roster changed during settings update. Inspect settings and prepare a fresh review before approval."
-        )
-    if cfg["paused"]:
-        saved["paused"] = True
-        store.set_preference("paper_config", saved)
-    store.set_preference("paper_membership_update", None)
-    return saved
 
 
 def approve_strategy(store, data):
@@ -801,7 +847,9 @@ def public_state(store):
         ]
         if snap
         else [],
-        "membership_update": store.preference("paper_membership_update"),
+        "membership_update": {**change, "reference": digest(change)}
+        if (change := store.preference("paper_membership_update"))
+        else None,
     }
 
 
@@ -1168,6 +1216,7 @@ def prepare(store, job, progress, broker):
                 "added": added,
                 "removed": removed,
                 "expected_symbols": sorted(expected),
+                "account_fingerprint": roster_account(snap),
                 "checked_at": now(),
                 "backfill_dataset_id": None,
                 "exit_symbols": sorted(expected_exits),

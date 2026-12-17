@@ -262,10 +262,10 @@ def test_open_refreshes_only_completed_daily_data_and_reuses_saved_spy(
     monkeypatch.setattr(
         providers, "Provider", lambda store: real_provider(store, http, settings)
     )
-    monkeypatch.setattr("aperture.broker.Broker", lambda: Broker(http, settings))
-
     db = tmp_path / "daily.sqlite3"
+    # Construct both route sets before replacing the Paper broker factory.
     app = create_app(db, web_path=None)
+    monkeypatch.setattr("aperture.broker.Broker", lambda: Broker(http, settings))
     store = app.state.store
     key = Broker.account_key({"id": "fixture"})
     store.set_preference("paper_snapshot", {"account_key": key})
@@ -310,3 +310,110 @@ def test_open_refreshes_only_completed_daily_data_and_reuses_saved_spy(
         assert open_platform(client) == updated
         assert (len(market), len(trading)) == final_calls
     http.close()
+
+
+def test_missing_sessions_are_scoped_and_include_flows_on_unmarked_dates():
+    start = date(2022, 1, 3)
+    end = date(2023, 1, 10)
+    days = calendar.sessions(start, end)
+    gap = days.pop(7)
+    result = build(
+        raw([100 if d < gap else 200 for d in days], list(map(str, days))),
+        [{"activity_type": "CSD", "date": str(gap), "net_amount": "100"}],
+        latest=end,
+    )
+    result = account_performance.with_comparison(result, {str(d): "100" for d in days})
+    full = result["windows"]["All"]
+    assert full["missing_sessions"] == [str(gap)]
+    assert full["metrics"]["return"] == full["metrics"]["difference"] == 0
+    assert all(
+        full["metrics"][key] is None
+        for key in (
+            "volatility",
+            "drawdown",
+            "relative_drawdown",
+            "cagr",
+            "benchmark_cagr",
+            "annualized_difference",
+        )
+    )
+    assert result["curve"][7]["net_external_flow"] == "100"
+    assert not result["windows"]["1M"]["missing_sessions"]
+    assert result["windows"]["1M"]["metrics"]["drawdown"] == 0
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_activity_verification_does_not_publish_or_archive_malformed_funding(
+    tmp_path, monkeypatch, live
+):
+    base = Store(tmp_path / "report.db")
+    s = base.live() if live else base
+    other = base if live else base.live()
+    key = "test"
+    broker = FakeBroker()
+    monkeypatch.setattr(calendar, "latest_complete", lambda *_: date(2026, 10, 28))
+    s.set_preference("paper_tracking_" + key, "2026-10-26")
+    s.set_preference("paper_snapshot", {"account_key": key})
+    values = [100, 200]
+    broker.read = lambda *_: raw(
+        values, ["2026-10-26", "2026-10-27", "2026-10-28"][: len(values)]
+    )
+    flow = {
+        "activity_type": "CSD",
+        "date": "2026-10-27",
+        "net_amount": "100",
+        "id": "deposit",
+    }
+    rows = [flow, flow]
+    broker.activities = lambda *_: rows
+
+    def refresh():
+        account_performance.refresh_report(s, broker, key)
+        return s.preference("paper_performance")
+
+    valid = refresh()
+    assert valid["windows"]["All"]["metrics"]["return"] == 0
+    archive = s.preference("paper_equity_archive_" + key)
+    values.append(300)
+    for bad in (
+        {"id": ""},
+        {"id": None},
+        {"date": "broken"},
+        {"activity_type": None},
+        {"net_amount": "NaN"},
+        {"net_amount": "-10"},
+        {"net_amount": "2"},
+    ):
+        rows[:] = [flow, dict(flow, **bad)]
+        r = refresh()
+        assert "failed" in r["refresh_issue"]
+        assert r["curve"] == valid["curve"] and r["end"] == "2026-10-27"
+        assert s.preference("paper_equity_archive_" + key) == archive
+    rows[:] = [dict(flow, net_amount="200")]
+    assert "conflicts" in refresh()["refresh_issue"]
+    assert s.preference("paper_equity_archive_" + key) == archive
+    rows[:] = [flow, dict(flow, id="second", date="2026-10-28")]
+    assert refresh()["windows"]["All"]["metrics"]["return"] == 0
+    assert other.preference("paper_performance") is None
+
+
+@pytest.mark.parametrize(
+    "kind", ["MA", "SSO", "REORG", "REO", "SPIN", "SPLIT", "SSP", "SC", "NC"]
+)
+def test_internal_actions_do_not_duplicate_cash_and_unknown_actions_cut_only_the_affected_interval(
+    kind,
+):
+    event = {"activity_type": kind, "date": "2026-10-27", "net_amount": "33"}
+    flow = {"activity_type": "CSW", "date": "2026-10-27", "net_amount": "-10"}
+    rows = raw([100, 90, 99])
+    report = build(rows, [event, flow], latest=date(2026, 10, 28))
+    assert report["windows"]["All"]["metrics"]["return"] == pytest.approx(0.10)
+    assert report["actions"] == [{"date": "2026-10-27", "type": kind}]
+    blocked = build(
+        rows,
+        [flow, event, {"activity_type": "ACATS", "date": "2026-10-28"}],
+        latest=date(2026, 10, 28),
+    )
+    assert blocked["available"] and blocked["end"] == "2026-10-27"
+    assert "ACATS on 2026-10-28" in blocked["refresh_issue"]
+    assert blocked["windows"]["All"]["metrics"]["return"] == 0

@@ -4,6 +4,8 @@ Earnings-Weighted Diversification is a weekly, long-only US equity strategy avai
 
 ## Weekly decisions
 
+Beginning with Aperture 0.22.0, weekly backtests, weekly Validation trials and Research allocation reviews wait for the first completed exchange week. For a Tuesday start in an ordinary week, Friday is the first decision and Monday is the first possible purchase. The opportunity-cost benchmark buys SPY on Wednesday. A holiday can move either date. No midweek selection enters the incumbent history. Earlier saved runs can have a midweek initial portfolio. The separate monthly sensitivity trial uses its own schedule.
+
 At least 95% of the original roster must have complete inputs across all three sleeves together. Each sleeve also requires 95% usable inputs in its applicable liquidity pool. A missing stock shared by multiple sleeves counts once in the joint check. Nonpositive reported earnings and genuine nonpayers count as observations. If missing data could explain an empty sleeve, the decision stops. If data are complete but no stocks qualify, the sleeve's unused share of the investment budget remains in cash even when the 20-stock limit binds. Earlier results retain their original rules. Paper and Live require independent settings and approvals for this version.
 
 - Screen the decision-date S&P 500 roster for positive comparable income in an original SEC annual or quarterly filing available before the decision date and at most 150 days old. Require 253 timely sessions and at least ten positive-volume days in the latest 20 sessions.

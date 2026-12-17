@@ -1,9 +1,8 @@
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
-
 from aperture import calendar
 from aperture.backtest import run
 from aperture.balance_sheet_stable_liquidity import (
@@ -13,7 +12,7 @@ from aperture.domain import Bar, Dataset, Policy, RankedStock, ResearchError
 from aperture.earnings_weighted_diversification import (
     STRATEGY_ID as EARNINGS_WEIGHTED_DIVERSIFICATION,
 )
-from aperture.metrics import calendar_year_returns, windows, summarize
+from aperture.metrics import calendar_year_returns, summarize, windows
 from aperture.portfolio import target_weights
 from aperture.signals import rank
 
@@ -46,12 +45,12 @@ def history():
 def test_calendar_holidays_early_close_and_after_close_cutoff():
     assert calendar.next_session(date(2025, 7, 3)) == date(2025, 7, 7)
     assert calendar.close_time(date(2026, 11, 27)).hour == 18
-    assert calendar.latest_complete(
-        datetime(2026, 11, 27, 18, 14, tzinfo=timezone.utc)
-    ) == date(2026, 11, 25)
-    assert calendar.latest_complete(
-        datetime(2026, 11, 27, 18, 16, tzinfo=timezone.utc)
-    ) == date(2026, 11, 27)
+    assert calendar.latest_complete(datetime(2026, 11, 27, 18, 14, tzinfo=UTC)) == date(
+        2026, 11, 25
+    )
+    assert calendar.latest_complete(datetime(2026, 11, 27, 18, 16, tzinfo=UTC)) == date(
+        2026, 11, 27
+    )
 
 
 @pytest.mark.parametrize(
@@ -69,7 +68,7 @@ def test_blended_replay_passes_actual_close_weights(history, monkeypatch, identi
         history,
         identifier,
         date(2024, 8, 26),
-        date(2024, 9, 6),
+        date(2024, 9, 9),
         D(1000),
         Policy(),
     )
@@ -152,7 +151,7 @@ def test_liquid_momentum_applies_point_in_time_volume_screen_before_ranking(hist
     )
 
     assert len(ranked) == 100
-    assert set(s.symbol for s in ranked) == set(bars) - {"A000", "A101"}
+    assert {s.symbol for s in ranked} == set(bars) - {"A000", "A101"}
     reasons = {row["symbol"]: row["reason"] for row in excluded}
     assert "highest recent median dollar volume" in reasons["A000"]
     assert "complete sessions" in reasons["A101"]
@@ -412,7 +411,7 @@ def test_profitable_liquidity_leaders_require_both_signals_and_one_class(history
         data, "profitable_liquidity_leaders", day, factor_audit=audit
     )
     assert [stock.symbol for stock in ranked] == ["B"]
-    assert set(row["symbol"] for row in excluded) == {"A", "C", "D"}
+    assert {row["symbol"] for row in excluded} == {"A", "C", "D"}
     assert audit["factors"]["annual_net_income"] == {
         "positive": 3,
         "nonpositive": 1,
@@ -451,3 +450,50 @@ def test_annual_research_requires_spy_inputs_at_decision(history, identifier):
     )
     with pytest.raises(ResearchError, match="complete SPY sessions"):
         rank(data, identifier, day)
+
+
+@pytest.mark.parametrize(
+    "start,first,entry,second,spy",
+    [
+        ("2024-03-26", "2024-03-28", "2024-04-01", "2024-04-05", "2024-03-27"),
+        ("2024-08-27", "2024-08-30", "2024-09-03", "2024-09-06", "2024-08-28"),
+        ("2024-08-30", "2024-08-30", "2024-09-03", "2024-09-06", "2024-09-03"),
+    ],
+)
+def test_weekly_earnings_initialization_retains_only_week_end_decisions(
+    history, monkeypatch, start, first, entry, second, spy
+):
+    seen = []
+
+    class Tracker:
+        def decision(self, day, policy, incumbents, *, current_weights):
+            seen.append((str(day), set(incumbents), set(current_weights)))
+            return (
+                [RankedStock("ABC", 1, "Industrials", {})],
+                [],
+                {"ABC": D(".04")},
+                [],
+                {},
+            )
+
+    monkeypatch.setattr("aperture.backtest.weekly_model", lambda *_: Tracker())
+    ds = replace(
+        history,
+        bars={
+            **history.bars,
+            "SPY": tuple(replace(b, symbol="SPY") for b in history.bars["ABC"]),
+        },
+    )
+    result = run(
+        ds,
+        EARNINGS_WEIGHTED_DIVERSIFICATION,
+        date.fromisoformat(start),
+        calendar.next_session(date.fromisoformat(second)),
+        D(10000),
+        Policy(),
+    )
+    assert seen == [(first, set(), set()), (second, {"ABC"}, {"ABC"})]
+    assert result["entry"]["strategy"] == entry and result["entry"]["spy"] == spy
+    assert result["entry"]["initial_cash_sessions"] == len(
+        calendar.sessions(date.fromisoformat(start), date.fromisoformat(first))
+    )

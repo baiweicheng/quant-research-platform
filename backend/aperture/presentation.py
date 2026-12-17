@@ -15,6 +15,8 @@ def dataset_view(dataset: dict) -> dict:
         meta["membership"] = {
             k: v for k, v in membership.items() if k not in {"historical", "current"}
         }
+        if membership.get("kind") == "combined" and membership.get("historical"):
+            meta["membership"]["historical"] = True
     if isinstance(meta.get("identity_resolution"), dict):
         meta["identity_resolution"] = {
             symbol: {

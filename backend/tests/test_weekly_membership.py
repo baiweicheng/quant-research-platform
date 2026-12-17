@@ -1,20 +1,19 @@
 """Weekly roster/backfill changes must never widen a trading approval silently."""
 
 import pytest
-
 from aperture import membership
+from aperture.domain import ResearchError
 from aperture.paper import (
-    save_configuration,
-    configuration,
-    prepare,
     apply_membership_update,
     approval,
+    configuration,
     plans,
+    prepare,
+    save_configuration,
 )
-from aperture.domain import ResearchError
 from aperture.signals import rank
-from test_paper import paper, allow  # noqa: F401
-from test_membership import refresh_fixture, html
+from test_membership import html, refresh_fixture
+from test_paper import allow, paper  # noqa: F401
 
 
 @pytest.fixture
@@ -131,7 +130,7 @@ def test_held_departure_is_retained_only_for_exit_and_reentry_needs_review(
     store, broker, cfg, names = indexed
     from decimal import Decimal
 
-    broker.held = {"S000": Decimal("10")}
+    broker.held = {"S000": Decimal(10)}
     current = refresh_fixture(store, "current", html(names[1:]))
     monkeypatch.setattr(
         membership, "refresh_all", lambda s: {"current": current, "historical": {}}
@@ -161,3 +160,61 @@ def test_exit_only_holding_cannot_enter_ranks_even_with_valid_price_history(inde
     ranked, excluded = rank(dataset, "momentum", date(2026, 11, 2), {"AAPL"})
     assert all(r.symbol != "AAPL" for r in ranked)
     assert any(r["symbol"] == "AAPL" for r in excluded)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_stale_or_failed_adoption_is_atomic_and_never_resumes(indexed, live):
+    import sqlite3
+    from decimal import Decimal
+
+    from aperture.paper import digest
+
+    base, broker, old, names = indexed
+    store = base.live() if live else base
+    other = base if live else base.live()
+    untouched = configuration(other)
+    cfg = {**old, "paused": True}
+    if live:
+        from aperture.staged import market_version
+
+        cfg.update(
+            environment="live",
+            funding_policy="live_staging",
+            execution_version=market_version("live"),
+        )
+    store.set_preference("paper_config", cfg)
+    broker.held = {"S000": Decimal(4)}
+    refresh_fixture(store, "current", html(names[1:]))
+    prepare(store, {"payload": {"config_hash": cfg["hash"]}}, lambda *_: None, broker)
+    pending = store.preference("paper_membership_update")
+    reference = digest(pending)
+
+    def unchanged():
+        assert configuration(store) == cfg
+        assert store.preference("paper_membership_update") == pending
+        assert configuration(other) == untouched
+        assert not broker.submissions
+
+    with pytest.raises(ResearchError, match="changed"):
+        apply_membership_update(store, "0" * 64)
+    unchanged()
+    snap = broker.snapshot()
+    store.set_preference("paper_snapshot", {**snap, "positions": []})
+    with pytest.raises(ResearchError, match="Roster changed"):
+        apply_membership_update(store, reference)
+    unchanged()
+    store.set_preference("paper_snapshot", snap)
+    with store.connect() as db:
+        db.execute(
+            f"CREATE TRIGGER block_event BEFORE INSERT ON {store.environment}_events BEGIN SELECT RAISE(ABORT,'injected failure'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        apply_membership_update(store, reference)
+    unchanged()
+    with store.connect() as db:
+        db.execute("DROP TRIGGER block_event")
+    updated = apply_membership_update(store, reference)
+    assert updated["paused"] and updated["exit_symbols"] == ["S000"]
+    assert configuration(store) == updated and configuration(other) == untouched
+    assert not store.preference("paper_membership_update")
+    assert approval(store) is None
