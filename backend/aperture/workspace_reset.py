@@ -46,7 +46,7 @@ def paper_observation(provider, resource):
     prefix = PAPER_URL + "/v2/"
     # Research also uses Alpaca's paper host for stock identity metadata.
     account_resource = resource.removeprefix(prefix).split("?", 1)[0].split("/", 1)[0]
-    return provider == "alpaca-paper" or (
+    return provider in {"alpaca-paper", "alpaca-live"} or (
         resource.startswith(prefix)
         and account_resource in {"account", "orders", "positions"}
     )
@@ -57,10 +57,16 @@ def paper_dependencies(store, db):
     paper_results = set()
     paper_jobs = set()
     index_config = False
-    for row in db.execute("SELECT key,value FROM preferences WHERE key GLOB 'paper_*'"):
+    for row in db.execute(
+        "SELECT key,value FROM preferences WHERE key GLOB 'paper_*' OR key GLOB 'live_*'"
+    ):
         value = json.loads(row["value"])
         collect_references(value, refs)
-        if row["key"] == "paper_config" and value and value.get("universe") == "sp500":
+        if (
+            row["key"] in {"paper_config", "live_config"}
+            and value
+            and value.get("universe") == "sp500"
+        ):
             index_config = True
     if index_config:
         current = db.execute(
@@ -68,19 +74,21 @@ def paper_dependencies(store, db):
         ).fetchone()
         if current:
             refs.add(current[0])
-    for row in db.execute("SELECT body FROM paper_plans"):
+    for row in db.execute(
+        "SELECT body FROM paper_plans UNION ALL SELECT body FROM live_plans"
+    ):
         collect_references(decode(row[0]), refs)
-    for table in ("paper_approvals", "paper_orders"):
+    for table in ("paper_approvals", "paper_orders", "live_approvals", "live_orders"):
         for row in db.execute(f"SELECT body FROM {table}"):
             collect_references(json.loads(row[0]), refs)
     for row in db.execute(
-        "SELECT id,payload,result_id FROM jobs WHERE kind GLOB 'paper_*' OR kind='connection'"
+        "SELECT id,payload,result_id FROM jobs WHERE kind GLOB 'paper_*' OR kind GLOB 'live_*' OR kind='connection'"
     ):
         paper_jobs.add(row["id"])
         paper_results.add(row["result_id"])
         collect_references(json.loads(row["payload"]), refs)
     for row in db.execute("SELECT id,kind FROM results"):
-        if row["kind"].startswith("paper_") or row["kind"] == "connection":
+        if row["kind"].startswith(("paper_", "live_")) or row["kind"] == "connection":
             paper_results.add(row["id"])
     for identifier in paper_results - {None}:
         row = db.execute(

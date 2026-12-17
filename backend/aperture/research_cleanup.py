@@ -1,8 +1,8 @@
 """Previewed, transactional deletion of generated research, never broker audit."""
 
+import gzip
 import hashlib
 import json
-import gzip
 
 from .domain import HIDDEN_STRATEGIES, ResearchError
 from .store import decode
@@ -76,7 +76,10 @@ def inventory(store):
         for row in db.execute(
             "SELECT * FROM jobs WHERE state IN ('complete','failed') ORDER BY created_at DESC"
         ):
-            if row["kind"].startswith("paper_") or row["kind"] == "connection":
+            if (
+                row["kind"].startswith(("paper_", "live_"))
+                or row["kind"] == "connection"
+            ):
                 continue
             payload = json.loads(row["payload"])
             if (
@@ -172,14 +175,14 @@ def _plan(db, targets):
             break
     blockers = []
     if any(
-        results.get(i, {}).get("kind", "").startswith("paper_")
+        results.get(i, {}).get("kind", "").startswith(("paper_", "live_"))
         or results.get(i, {}).get("kind") == "connection"
         for i in selected["result"]
     ):
         blockers.append("Paper/account records cannot be deleted from research.")
     for identifier in selected["job"]:
         j = jobs[identifier]
-        if j["kind"].startswith("paper_") or j["kind"] == "connection":
+        if j["kind"].startswith(("paper_", "live_")) or j["kind"] == "connection":
             blockers.append("This selection includes protected paper/account records.")
         if j["state"] in {"running", "queued"}:
             blockers.append(
@@ -194,13 +197,17 @@ def _plan(db, targets):
             blockers.append(
                 "Wait for background work to finish before deleting datasets."
             )
-        for row in db.execute("SELECT body FROM paper_plans"):
+        for row in db.execute(
+            "SELECT body FROM paper_plans UNION ALL SELECT body FROM live_plans"
+        ):
             p = decode(row[0])
             if p.get("dataset_id") in selected["dataset"]:
                 blockers.append(
                     "A selected dataset supports a retained paper trading plan. Its broker audit must be preserved."
                 )
-        for row in db.execute("SELECT value FROM preferences WHERE key LIKE 'paper_%'"):
+        for row in db.execute(
+            "SELECT value FROM preferences WHERE key GLOB 'paper_*' OR key GLOB 'live_*'"
+        ):
 
             def references(value):
                 if isinstance(value, dict):

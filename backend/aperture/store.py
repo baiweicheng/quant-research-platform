@@ -5,7 +5,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone, date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +13,7 @@ from .domain import AnnualStatement, Bar, Dataset, ResearchError, decimal
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def encode(value) -> bytes:
@@ -25,6 +25,33 @@ def decode(value):
 
 
 class Store:
+    # Only created by the backend. Never derive a table or destination from a request.
+    environment = "paper"
+
+    @property
+    def is_live(self):
+        return self.environment == "live"
+
+    def live(self):
+        from copy import copy
+
+        scoped = copy(self)
+        scoped.environment = "live"
+        return scoped
+
+    def scoped_key(self, key):
+        if (
+            self.is_live
+            and key.startswith("paper_")
+            and not key.startswith("paper_spy_")
+        ):
+            return "live_" + key[6:]
+        return key
+
+    def trading_lock(self, name):
+        prefix = ".live" if self.is_live else ""
+        return self.path.with_suffix(f"{prefix}.{name}.lock")
+
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self._exposure_cache = {}
@@ -79,11 +106,16 @@ class Store:
                 CREATE TABLE IF NOT EXISTS retained_paper_memberships (
                     id TEXT PRIMARY KEY REFERENCES memberships(id) ON DELETE CASCADE);
                 INSERT OR IGNORE INTO schema_version VALUES (9);
+                CREATE TABLE IF NOT EXISTS trading_captures (
+                    fingerprint TEXT PRIMARY KEY, dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+                    completed_at TEXT NOT NULL);
+                INSERT OR IGNORE INTO schema_version VALUES (10);
             """)
         self.path.chmod(0o600)
         from .paper import initialize
 
         initialize(self)
+        initialize(self.live())
 
     def save_membership(self, body: dict, raw: bytes) -> dict:
         with self.connect() as db:
@@ -219,22 +251,22 @@ class Store:
             if existing:
                 return existing
         days = sorted({bar.session for rows in dataset.bars.values() for bar in rows})
-        summary = dict(
-            id=dataset.id,
-            name=dataset.name,
-            kind=dataset.kind,
-            revision=dataset.revision,
-            source=dataset.source,
-            digest=dataset.digest,
-            symbols=sorted(dataset.bars),
-            symbol_count=len(dataset.bars),
-            row_count=sum(len(rows) for rows in dataset.bars.values()),
-            start=str(days[0]),
-            end=str(days[-1]),
-            created_at=now(),
-            warnings=warnings,
-            metadata=dataset.metadata,
-        )
+        summary = {
+            "id": dataset.id,
+            "name": dataset.name,
+            "kind": dataset.kind,
+            "revision": dataset.revision,
+            "source": dataset.source,
+            "digest": dataset.digest,
+            "symbols": sorted(dataset.bars),
+            "symbol_count": len(dataset.bars),
+            "row_count": sum(len(rows) for rows in dataset.bars.values()),
+            "start": str(days[0]),
+            "end": str(days[-1]),
+            "created_at": now(),
+            "warnings": warnings,
+            "metadata": dataset.metadata,
+        }
         body = {
             "summary": summary,
             "sectors": dataset.sectors,
@@ -457,7 +489,7 @@ class Store:
     def preference(self, key: str, default=None):
         with self.connect() as db:
             row = db.execute(
-                "SELECT value FROM preferences WHERE key=?", (key,)
+                "SELECT value FROM preferences WHERE key=?", (self.scoped_key(key),)
             ).fetchone()
         return json.loads(row[0]) if row else default
 
@@ -465,7 +497,7 @@ class Store:
         with self.connect() as db:
             db.execute(
                 "INSERT INTO preferences VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, json.dumps(value)),
+                (self.scoped_key(key), json.dumps(value)),
             )
 
     def observe(self, provider: str, resource: str, raw: bytes) -> str:
@@ -500,7 +532,7 @@ class Store:
         if (
             row
             and (
-                datetime.now(timezone.utc) - datetime.fromisoformat(row["fetched_at"])
+                datetime.now(UTC) - datetime.fromisoformat(row["fetched_at"])
             ).total_seconds()
             < seconds
         ):
@@ -646,7 +678,8 @@ class Store:
         with self.connect() as db:
             return (
                 db.execute(
-                    "SELECT 1 FROM jobs WHERE kind='paper_cancel' AND state IN ('queued','running') LIMIT 1"
+                    "SELECT 1 FROM jobs WHERE kind=? AND state IN ('queued','running') LIMIT 1",
+                    (self.scoped_key("paper_cancel"),),
                 ).fetchone()
                 is not None
             )
@@ -655,9 +688,9 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                """SELECT * FROM jobs WHERE state='queued' AND (kind='paper_cancel')=?
+                """SELECT * FROM jobs WHERE state='queued' AND ((?=0 AND kind NOT IN ('paper_cancel','live_cancel')) OR (?=1 AND kind=?))
                    ORDER BY created_at LIMIT 1""",
-                (cancellation,),
+                (cancellation, cancellation, self.scoped_key("paper_cancel")),
             ).fetchone()
             if row:
                 db.execute(
@@ -688,7 +721,7 @@ class Store:
             db.execute(
                 """UPDATE jobs SET state='queued', updated_at=?, progress=0,
                    message='Checking outstanding broker cancellations after restart'
-                   WHERE kind='paper_cancel' AND state='running'""",
+                   WHERE kind IN ('paper_cancel','live_cancel') AND state='running'""",
                 (now(),),
             )
             db.execute(

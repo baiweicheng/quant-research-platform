@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import PaperWorkspace from "./Paper";
+import PaperWorkspace, { TradingEnvironment } from "./Paper";
 import type { State } from "./types";
 const state = {
   allocation_policy: {
@@ -592,6 +592,56 @@ it("requires completed new-member backfill before adopting a changed roster", as
     expect.objectContaining({ method: "POST" }),
   );
   expect(fetch.mock.calls.some((c) => String(c[0]).includes("/approval"))).toBe(
+    false,
+  );
+});
+
+it("keeps Live credentials out of the query cache and excludes Paper actions and automatic mode", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const fetch = vi.fn().mockImplementation(async (path: string) => ({
+    ok: true,
+    json: async () =>
+      path === "/api/live"
+        ? { plans: [], orders: [], events: [], connected: false }
+        : path === "/api/providers"
+          ? { watchlist: { symbols: [], start: "2022-01-03" } }
+          : {},
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={client}>
+      <TradingEnvironment value="live">
+        <PaperWorkspace state={state} />
+      </TradingEnvironment>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Connect Alpaca Live")).toBeVisible();
+  expect(screen.queryByRole("option", { name: /Automatic/ })).toBeNull();
+  await userEvent.type(screen.getByLabelText("Live API key ID"), "example-key");
+  await userEvent.type(
+    screen.getByLabelText("Live secret key"),
+    "example-secret",
+  );
+  await userEvent.click(screen.getByText("Verify & save Live keys"));
+  expect(screen.getByLabelText("Live secret key")).toHaveValue("");
+  expect(
+    fetch.mock.calls.some(([path]) => path === "/api/live/connection"),
+  ).toBe(true);
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
+  expect(JSON.stringify(client.getQueriesData({}))).not.toContain(
+    "example-secret",
+  );
+  await userEvent.click(screen.getByText("Save live settings"));
+  const request = fetch.mock.calls.find(
+    ([path]) => path === "/api/live/config",
+  );
+  expect(JSON.parse(request![1].body)).toMatchObject({
+    mode: "manual",
+    funding_policy: "live_staging",
+  });
+  expect(fetch.mock.calls.some(([path]) => path.startsWith("/api/paper"))).toBe(
     false,
   );
 });

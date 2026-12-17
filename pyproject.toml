@@ -1,6 +1,6 @@
 [project]
 name = "aperture-research"
-version = "0.19.0"
+version = "0.20.0"
 description = "A local, long-only equity research workspace"
 requires-python = ">=3.12,<3.15"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
   "lxml>=6.0,<7",
   "numpy>=2,<3",
   "duckdb>=1.4.4,<2",
+  "keyring>=25,<27 ; sys_platform == 'darwin'",
 ]
 
 [dependency-groups]

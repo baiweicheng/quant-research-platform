@@ -1,8 +1,8 @@
 # Aperture
 
-A local research and paper-trading workspace for weekly and monthly long-only US equity strategies. Built from scratch with a React/TypeScript interface and a Python calculation worker.
+A local research and trading workspace for weekly and monthly long-only US equity strategies. Built from scratch with a React/TypeScript interface and a Python calculation worker.
 
-Includes captured market/SEC inputs, reproducible backtests and research validation, and version-approved manual/automatic **Alpaca paper trading**. Live trading is unavailable. Each strategy, policy and account needs explicit approval; building or backtesting a strategy never activates it.
+Includes captured market/SEC inputs, reproducible backtests and research validation, manual or automatic **Alpaca Paper trading**, and [manual Alpaca Live trading](docs/LIVE_TRADING.md). Each strategy, policy and account needs explicit approval; building or backtesting a strategy never activates it.
 
 ## Run on a Mac
 
@@ -27,7 +27,7 @@ For frontend development, run `npm --prefix web run dev` alongside the Python se
 2. Open **Research**, inspect a strategy’s explanation, and run a backtest. Default dates leave room for signal warm-up.
 3. Follow progress in **Activity**, then open the completed result. Try every chart period, inspect simulated fills, and export the full result.
 4. Run another available strategy with compatible inputs. Select both experiments to compare.
-5. Use **Portfolio → Research allocations → Prepare weekly review** to inspect read-only targets. Saved data must cover the latest completed session. Research reviews never submit orders.
+5. Use **Paper → Research allocations → Prepare weekly review** to inspect read-only targets. Saved data must cover the latest completed session. Research reviews never submit orders.
 6. Use **Research → Validation** for a frozen hypothesis, chronological windows, sensitivity trials and a one-time final-test reservation.
 7. For actual paper operation, follow the account/approval sequence below.
 
@@ -56,17 +56,21 @@ Downloads and updates include the required source checks automatically. There is
 
 **Research → New backtest** lets you select several strategies, including Select all, with one shared dataset, date range and policy. One submission queues separate named tasks and results. The worker runs them in sequence to keep memory bounded; Open **Saved backtests** in **Backtest results** to select or compare saved results.
 
-The Research catalog offers nine strategies, including [four shareholder-yield portfolios and an OLS tracker](docs/ANCHOR_STRATEGIES.md). Earnings-Weighted Diversification, Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield are selectable in Paper Settings. [Current Research catalog](docs/RESEARCH_LIBRARY.md#run-several-strategies-together)
+The Research catalog offers nine strategies, including [four shareholder-yield portfolios and an OLS tracker](docs/ANCHOR_STRATEGIES.md). Earnings-Weighted Diversification, Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield are selectable independently in Paper and Live. [Current Research catalog](docs/RESEARCH_LIBRARY.md#run-several-strategies-together)
 
-To start fresh, open **Data → Workspace maintenance → Reset workspace**. Review the preview, type **RESET WORKSPACE**, then choose **Reset permanently**. The reset clears saved research and downloads and preserves paper trading history and configuration. See the [workspace reset details](docs/RESEARCH_LIBRARY.md#reset-the-research-workspace).
+To start fresh, open **Data → Workspace maintenance → Reset workspace**. Review the preview, type **RESET WORKSPACE**, then choose **Reset permanently**. The reset clears saved research and downloads and preserves Paper and Live history and configuration. See the [workspace reset details](docs/RESEARCH_LIBRARY.md#reset-the-research-workspace).
 
 Research setup separates **total-return research** (ex-date closing reinvestment) from **payment-date cash-flow simulation** (verified settlement dates). It also separates **coverage-limited research**, which saves every omitted security and reason, from **strict full-index coverage**, which stops on unresolved required inputs. Coverage-limited results can have survivorship/selection bias and are not complete S&P 500 results. The unresolved free-data gaps remain open in [B-033](docs/FREE_DATA_GAPS.md); these options do not approve trading.
 
 AI-assisted discovery and broader operational reliability/automation remain future milestones. Real-money trading requires a separate later readiness review and explicit authorization.
 
+## Connect Live separately
+
+Open **Live** to verify the key ID and secret for your dedicated Alpaca Live account. Credentials are stored in macOS Keychain. Keep the Paper keys in `.env` for Paper and shared data. Read the [Live setup, approvals and recovery guide](docs/LIVE_TRADING.md) before trading real money. No strategy is activated on connection.
+
 ## Start paper trading deliberately
 
-1. Configure paper keys/contact below, then **Portfolio → Paper portfolio → Refresh paper account**. The app reads the actual account; it never resets its balance. Use a dedicated long-only USD paper account.
+1. Configure paper keys/contact below, then **Paper → Paper portfolio → Refresh paper account**. The app reads the actual account; it never resets its balance. Use a dedicated long-only USD paper account.
 2. Choose an available strategy in Paper Settings, then save the stock universe, history start, risk policy and mode. All four available strategies rebalance weekly. The three shareholder-yield portfolios use the S&P 500 only. Manual is selected initially. Suggested limits remain proposals until explicitly approved.
 3. Review research, validation and data limits. Record explicit paper approval with the exact displayed strategy/version phrase and a rationale. Automatic operation needs its separate permission checkbox.
 4. Select **Prepare weekly paper review** or **Prepare month-end paper review**, as shown for the strategy. This task reconciles the account, refreshes membership, backfills new members and updates prices and SEC filings before freezing proposed targets and orders. Aim to prepare and stage after the period's final session data is available and before the next regular open. If you miss month-end, **Prepare month-end catch-up** is available for a regular open within seven calendar days of the original open. A changed index list requires adoption and new approval.

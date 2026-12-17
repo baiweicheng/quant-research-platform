@@ -4,7 +4,7 @@ import argparse
 import fcntl
 import logging
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Thread
 
@@ -57,68 +57,19 @@ def execute(store: Store, job: dict):
             },
         )
         return
+    if job["kind"].startswith("live_"):
+        from contextlib import nullcontext
+
+        from .live import exclusive
+
+        if payload.get("automatic"):
+            raise ResearchError("Automatic Live execution is disabled.")
+        scoped = store.live()
+        with exclusive(scoped) if job["kind"] != "live_cancel" else nullcontext():
+            return trading_job(scoped, job, update)
     if job["kind"].startswith("paper_"):
-        from .paper import (
-            Broker,
-            approval,
-            cancel_pending,
-            configuration,
-            configured_strategy,
-            plan,
-            preparation_window,
-            prepare,
-            schedule,
-        )
+        return trading_job(store, job, update)
 
-        if job["kind"] == "paper_prepare" and (cfg := configuration(store)):
-            recipe = configured_strategy(cfg)
-            if not payload.get("recover_from") and (
-                "decision_session" in payload
-                or recipe.get("frequency")
-                or payload.get("catch_up")
-            ):
-                preparation_window(recipe, payload)
-        broker = Broker()
-        try:
-            if job["kind"] == "paper_sync":
-                from .staged import fill_check
-
-                fill_check(store, broker, performance=True)
-                performance = store.preference("paper_performance") or {}
-                performance_message = performance.get("refresh_issue")
-                body = {
-                    "completion_message": (
-                        f"Paper account and orders refreshed. {performance_message} No orders submitted."
-                        if performance_message
-                        else "Paper account, orders and daily performance refreshed. No orders submitted."
-                    )
-                }
-            elif job["kind"] == "paper_cancel":
-                body = {
-                    "completion_message": cancel_pending(
-                        store, broker, expected_account=payload.get("account_key")
-                    )
-                }
-            elif job["kind"] == "paper_prepare":
-                body = prepare(store, job, update, broker)
-                if job["payload"].get("automatic") and "plan_id" in body:
-                    cfg = configuration(store)
-                    allowed = approval(store)
-                    if (
-                        cfg
-                        and cfg["mode"] == "automatic"
-                        and not cfg["paused"]
-                        and allowed
-                        and allowed["allow_automatic"]
-                        and plan(store, body["plan_id"])["state"] == "prepared"
-                    ):
-                        schedule(store, body["plan_id"])
-            else:
-                raise ResearchError("Unknown paper task.")
-            store.finish(job, body)
-        finally:
-            broker.close()
-        return
     if job["kind"] == "validation":
         from .experiments import execute as evaluate
 
@@ -422,6 +373,81 @@ def execute(store: Store, job: dict):
     store.finish(job, body)
 
 
+def trading_job(store, job, update):
+    from .live import broker_for, wording
+
+    payload = job["payload"]
+    action = job["kind"].split("_", 1)[1]
+    if store.is_live:
+        report = update
+
+        def update(value, message):
+            report(value, wording(message))
+
+    from .paper import (
+        Broker,
+        approval,
+        cancel_pending,
+        configuration,
+        configured_strategy,
+        plan,
+        preparation_window,
+        prepare,
+        schedule,
+    )
+
+    if action == "prepare" and (cfg := configuration(store)):
+        recipe = configured_strategy(cfg)
+        if not payload.get("recover_from") and (
+            "decision_session" in payload
+            or recipe.get("frequency")
+            or payload.get("catch_up")
+        ):
+            preparation_window(recipe, payload)
+    broker = broker_for(store) if store.is_live else Broker()
+    try:
+        if action == "sync":
+            from .staged import fill_check
+
+            fill_check(store, broker, performance=True)
+            performance = store.preference("paper_performance") or {}
+            performance_message = performance.get("refresh_issue")
+            body = {
+                "completion_message": (
+                    f"Paper account and orders refreshed. {performance_message} No orders submitted."
+                    if performance_message
+                    else "Paper account, orders and daily performance refreshed. No orders submitted."
+                )
+            }
+        elif action == "cancel":
+            body = {
+                "completion_message": cancel_pending(
+                    store, broker, expected_account=payload.get("account_key")
+                )
+            }
+        elif action == "prepare":
+            body = prepare(store, job, update, broker)
+            if job["payload"].get("automatic") and "plan_id" in body:
+                cfg = configuration(store)
+                allowed = approval(store)
+                if (
+                    cfg
+                    and cfg["mode"] == "automatic"
+                    and not cfg["paused"]
+                    and allowed
+                    and allowed["allow_automatic"]
+                    and plan(store, body["plan_id"])["state"] == "prepared"
+                ):
+                    schedule(store, body["plan_id"])
+        else:
+            raise ResearchError("Unknown paper task.")
+        if store.is_live:
+            body["completion_message"] = wording(body["completion_message"])
+        store.finish(job, body)
+    finally:
+        broker.close()
+
+
 def process_one(store: Store, *, cancellation=False) -> bool:
     job = store.claim(cancellation=cancellation)
     if job is None:
@@ -431,6 +457,11 @@ def process_one(store: Store, *, cancellation=False) -> bool:
     except ResearchError as error:
         if job["kind"].startswith("paper_"):
             store.set_preference("paper_error", str(error))
+        if job["kind"].startswith("live_"):
+            from .live import wording
+
+            error = wording(str(error))
+            store.live().set_preference("paper_error", error)
         store.fail(job["id"], str(error))
     except Exception:
         LOG.exception("Task %s failed", job["id"])
@@ -450,14 +481,16 @@ def reconcile_on_startup(store, broker=None):
         return False
     owned = broker is None
     try:
-        broker = broker or Broker()
+        from .live import broker_for
+
+        broker = broker or (broker_for(store) if store.is_live else Broker())
         store.set_preference(
             "paper_fill_check",
             {"status": "checking", "checked_at": None, "counts": {}, "issues": []},
         )
         fill_check(store, broker)
         return True
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - startup reconciliation must fail closed
         LOG.warning(
             "Startup order reconciliation needs attention: %s", type(error).__name__
         )
@@ -502,13 +535,15 @@ def main():
             raise SystemExit("A worker is already running for this database.")
         store = Store(args.db)
         store.recover()
-        Thread(
-            target=service_cancellations,
-            args=(store,),
-            name="paper-cancellation",
-            daemon=True,
-        ).start()
+        for account in (store, store.live()):
+            Thread(
+                target=service_cancellations,
+                args=(account,),
+                name=account.environment + "-cancellation",
+                daemon=True,
+            ).start()
         reconcile_on_startup(store)
+        reconcile_on_startup(store.live())
         last_tick = 0.0
         while True:
             if time.monotonic() - last_tick >= 5:
@@ -516,7 +551,7 @@ def main():
 
                 store.set_preference(
                     "worker_seen",
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(UTC).isoformat(),
                 )
                 try:
                     tick(store)

@@ -319,6 +319,7 @@ export type ReviewSummary = {
   execute_session: string;
 };
 export type State = {
+  live_snapshot?: import("./Paper").PaperSnapshot | null;
   version: string;
   allocation_policy: AllocationPolicy;
   datasets: Dataset[];

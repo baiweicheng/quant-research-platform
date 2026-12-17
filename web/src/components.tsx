@@ -229,7 +229,7 @@ export function MetricStrip({
           {account
             ? metrics?.return != null
               ? "Daily flow-adjusted estimate"
-              : "Available after paper trading begins"
+              : "Available after trading begins"
             : "After modeled costs"}
         </small>
       </div>

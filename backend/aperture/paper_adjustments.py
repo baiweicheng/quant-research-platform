@@ -65,7 +65,7 @@ def proposed_review(store, snapshot, saved, batches):
 
 def _proposed_review(store, snapshot, saved, batches):
     from .paper import FINAL, digest
-    from .staged import VERSION
+    from .staged import is_market_batch
 
     if (
         snapshot["open_orders"]
@@ -85,7 +85,7 @@ def _proposed_review(store, snapshot, saved, batches):
     cash = ZERO
     positions = {}
     review_plan = None
-    if p and p["state"] != "complete" and p["config"]["execution_version"] == VERSION:
+    if p and p["state"] != "complete" and is_market_batch(p["config"]):
         own = [o for o in saved if o["plan_id"] == p["id"]]
         if own:
             observed = [o.get("broker") or {} for o in own]

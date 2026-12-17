@@ -1,11 +1,11 @@
-"""Local API: bounded inputs, persisted research and approved PAPER operations."""
+"""Local API: bounded inputs, persisted research and account-scoped brokerage operations."""
 
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -101,7 +101,9 @@ class PaperConfigRequest(BaseModel):
     strategy_id: str = Field(max_length=40)
     mode: Literal["manual", "automatic"] = "manual"
     execution: Literal["broker_market", "local_limit"] = "broker_market"
-    funding_policy: Literal["cash_only", "paper_margin"] = "paper_margin"
+    funding_policy: Literal["cash_only", "paper_margin", "live_staging"] = (
+        "paper_margin"
+    )
     universe: Literal["sp500", "custom"] = "sp500"
     symbols: list[str] = Field(default_factory=list, max_length=1500)
     data_start: date
@@ -123,6 +125,7 @@ class PaperApprovalRequest(BaseModel):
 
 
 class RebalanceApprovalRequest(BaseModel):
+    confirmation: str = Field(default="", max_length=100)
     acknowledge: bool = False
 
 
@@ -175,18 +178,39 @@ def create_app(
                     )
             request._body = bytes(body)
         response = await call_next(request)
+        if request.url.path.startswith("/api/live") or request.url.path == "/api/state":
+            response.headers["Cache-Control"] = "no-store"
+            if (
+                request.url.path == "/api/live/connection"
+                and response.status_code == 422
+            ):
+                return JSONResponse(
+                    {
+                        "detail": "Could not verify Live credentials. Check the active USD account, key pair and macOS Keychain access."
+                    },
+                    status_code=422,
+                    headers={"Cache-Control": "no-store"},
+                )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         return response
 
     @app.exception_handler(ResearchError)
     async def domain_error(request: Request, error: ResearchError):
-        return JSONResponse({"detail": str(error)}, status_code=422)
+        from .live import wording
+
+        message = (
+            wording(str(error))
+            if request.url.path.startswith("/api/live")
+            else str(error)
+        )
+        return JSONResponse({"detail": message}, status_code=422)
 
     @app.get("/api/state")
     def state():
         snapshot = store.preference("paper_snapshot")
         return {
+            "live_snapshot": store.preference("live_snapshot"),
             "version": __version__,
             "datasets": [dataset_view(d) for d in store.datasets()],
             "strategies": [s for s in STRATEGIES if s["id"] not in ARCHIVED_STRATEGIES],
@@ -403,172 +427,16 @@ def create_app(
 
         return retire(store, identifier)
 
-    @app.get("/api/paper")
-    def paper_state():
-        from .paper import public_state
+    trading_routes(app, store)
+    trading_routes(app, store.live())
 
-        return public_state(store)
+    @app.post("/api/live/connection")
+    def live_connection(payload: dict):
+        from .live import connect
 
-    @app.post("/api/paper/performance/refresh")
-    def paper_performance_refresh():
-        from .account_performance import refresh_report
-        from .broker import Broker
-
-        snapshot = store.preference("paper_snapshot") or {}
-        if account_key := snapshot.get("account_key"):
-            broker = Broker()
-            try:
-                refresh_report(store, broker, account_key, on_open=True)
-            finally:
-                broker.close()
-        return {}
-
-    @app.post("/api/paper/cash")
-    def paper_cash(response: Response):
-        from .broker import Broker
-
-        snapshot = store.preference("paper_snapshot") or {}
-        if not (account_key := snapshot.get("account_key")):
-            raise ResearchError("Refresh the paper account to connect it first.")
-        broker = Broker()
-        try:
-            response.headers["Cache-Control"] = "no-store"
-            return broker.cash_balance(account_key)
-        finally:
-            broker.close()
-
-    @app.post("/api/paper/config")
-    def paper_config(payload: PaperConfigRequest):
-        from .paper import save_configuration
-
-        return save_configuration(store, payload.model_dump(mode="json"))
-
-    @app.post("/api/paper/approval")
-    def paper_approval(payload: PaperApprovalRequest):
-        from .paper import approve_strategy
-
-        return approve_strategy(store, payload.model_dump())
-
-    @app.post("/api/paper/revoke")
-    def paper_revoke():
-        from .paper import revoke
-
-        revoke(store)
-        return {"revoked": True}
-
-    @app.post("/api/paper/membership/apply")
-    def apply_membership():
-        from .paper import apply_membership_update
-
-        return apply_membership_update(store)
-
-    @app.post("/api/paper/actions/{kind}", status_code=202)
-    def paper_action(
-        kind: Literal["sync", "prepare", "catch-up", "cancel", "stop", "resume"],
-    ):
-        from .paper import (
-            configuration,
-            configured_strategy,
-            preparation_window,
-            resume,
-            stop,
-        )
-
-        if kind == "stop":
-            stop(store)
-            return {"stopped": True}
-        if kind == "resume":
-            return resume(store)
-        cfg = configuration(store)
-        payload = {"config_hash": cfg["hash"] if cfg else None}
-        if kind in {"prepare", "catch-up"}:
-            if not cfg:
-                raise ResearchError(
-                    "Save your paper strategy, universe and risk settings first."
-                )
-            recipe = configured_strategy(cfg)
-            if kind == "catch-up":
-                payload["catch_up"] = True
-            if recipe.get("frequency") or payload.get("catch_up"):
-                window = preparation_window(recipe, payload)
-                payload["decision_session"] = str(window.decision)
-                if window.original_execution:
-                    payload["reference_session"] = str(window.reference)
-        if kind == "cancel":
-            stop(store)
-            snapshot = store.preference("paper_snapshot") or {}
-            payload = {"account_key": snapshot.get("account_key")}
-        else:
-            settings().headers()
-        return store.enqueue(
-            "paper_prepare" if kind == "catch-up" else "paper_" + kind, payload
-        )
-
-    @app.post("/api/paper/plans/{identifier}/approve")
-    def approve_rebalance(identifier: str, payload: RebalanceApprovalRequest):
-        from .staged import approve_and_stage
-
-        if not payload.acknowledge:
-            raise ResearchError(
-                "Acknowledge the specific paper orders and execution bounds before approving this rebalance."
-            )
-        return approve_and_stage(store, identifier)
-
-    @app.post("/api/paper/plans/{identifier}/recover", status_code=202)
-    def recover_paper_plan(identifier: str, payload: RebalanceApprovalRequest):
-        from .paper import UTC, configuration, datetime, orders, plans, weekly_recovery
-
-        cfg = configuration(store)
-        recovery = weekly_recovery(
-            store,
-            cfg,
-            store.preference("paper_snapshot"),
-            plans(store),
-            orders(store),
-            datetime.now(UTC),
-        )
-        if not payload.acknowledge or not recovery or recovery[0]["id"] != identifier:
-            raise ResearchError(
-                "A weekly recovery review is unavailable. Refresh broker orders and check the next preparation window."
-            )
-        settings().headers()
-        return store.enqueue(
-            "paper_prepare",
-            {
-                "config_hash": cfg["hash"],
-                "recover_from": identifier,
-                "reference_session": str(recovery[1].reference),
-            },
-        )
-
-    @app.post("/api/paper/orders/{client_id}/close-uncertain")
-    def review_uncertain_order(client_id: str, payload: RebalanceApprovalRequest):
-        from .paper import Broker, close_uncertain_order
-
-        if not payload.acknowledge:
-            raise ResearchError(
-                "Confirm that you reviewed this client reference and the account directly at Alpaca."
-            )
-        broker = Broker()
-        try:
-            return close_uncertain_order(store, broker, client_id)
-        finally:
-            broker.close()
-
-    @app.post("/api/paper/adjustments/confirm")
-    def confirm_paper_adjustment(payload: PaperAdjustmentRequest):
-        from .broker import Broker
-        from .paper_adjustments import confirm_adjustment
-
-        if not payload.acknowledge:
-            raise ResearchError(
-                "Confirm the broker activity and account changes first."
-            )
-        broker = Broker()
-        try:
-            return confirm_adjustment(store, broker, payload.reference)
-        finally:
-            broker.close()
+        result = connect(store.live(), payload.get("key"), payload.get("secret"))
+        store.enqueue("live_sync", {})
+        return result
 
     @app.get("/api/providers")
     def providers():
@@ -830,3 +698,205 @@ def create_app(
     if web_path and Path(web_path).is_dir():
         app.mount("/", StaticFiles(directory=web_path, html=True), name="web")
     return app
+
+
+def trading_routes(app, store):
+    from . import live
+
+    router = APIRouter(prefix="/api/" + store.environment)
+
+    def require_connection():
+        if store.is_live:
+            if not store.preference("live_connection"):
+                raise ResearchError("Connect Alpaca Live first.")
+        else:
+            settings().headers()
+
+    @router.get("")
+    def paper_state():
+        from .paper import public_state
+
+        state = public_state(store)
+        if store.is_live:
+            from .live import display_state
+
+            return display_state(store, state)
+        return state
+
+    @router.post("/performance/refresh")
+    def paper_performance_refresh():
+        from .account_performance import refresh_report
+        from .broker import Broker
+
+        snapshot = store.preference("paper_snapshot") or {}
+        if account_key := snapshot.get("account_key"):
+            broker = live.broker_for(store) if store.is_live else Broker()
+            try:
+                refresh_report(store, broker, account_key, on_open=True)
+            finally:
+                broker.close()
+        return {}
+
+    @router.post("/cash")
+    def paper_cash(response: Response):
+        from .broker import Broker
+
+        snapshot = store.preference("paper_snapshot") or {}
+        if not (account_key := snapshot.get("account_key")):
+            raise ResearchError("Refresh the paper account to connect it first.")
+        broker = live.broker_for(store) if store.is_live else Broker()
+        try:
+            response.headers["Cache-Control"] = "no-store"
+            return broker.cash_balance(account_key)
+        finally:
+            broker.close()
+
+    @router.post("/config")
+    def paper_config(payload: PaperConfigRequest):
+        from .paper import save_configuration
+
+        data = payload.model_dump(mode="json")
+        if store.is_live and "funding_policy" not in payload.model_fields_set:
+            data["funding_policy"] = "live_staging"
+        return save_configuration(store, data)
+
+    @router.post("/approval")
+    def paper_approval(payload: PaperApprovalRequest):
+        from .paper import approve_strategy
+
+        return approve_strategy(store, payload.model_dump())
+
+    @router.post("/revoke")
+    def paper_revoke():
+        from .paper import revoke
+
+        revoke(store)
+        return {"revoked": True}
+
+    @router.post("/membership/apply")
+    def apply_membership():
+        from .paper import apply_membership_update
+
+        return apply_membership_update(store)
+
+    @router.post("/actions/{kind}", status_code=202)
+    def paper_action(
+        kind: Literal["sync", "prepare", "catch-up", "cancel", "stop", "resume"],
+    ):
+        from .paper import (
+            configuration,
+            configured_strategy,
+            preparation_window,
+            resume,
+            stop,
+        )
+
+        if kind == "stop":
+            stop(store)
+            return {"stopped": True}
+        if kind == "resume":
+            return resume(store)
+        cfg = configuration(store)
+        payload = {"config_hash": cfg["hash"] if cfg else None}
+        if kind in {"prepare", "catch-up"}:
+            if not cfg:
+                raise ResearchError(
+                    "Save your paper strategy, universe and risk settings first."
+                )
+            recipe = configured_strategy(cfg)
+            if kind == "catch-up":
+                payload["catch_up"] = True
+            if recipe.get("frequency") or payload.get("catch_up"):
+                window = preparation_window(recipe, payload)
+                payload["decision_session"] = str(window.decision)
+                if window.original_execution:
+                    payload["reference_session"] = str(window.reference)
+        if kind == "cancel":
+            stop(store)
+            snapshot = store.preference("paper_snapshot") or {}
+            payload = {"account_key": snapshot.get("account_key")}
+        else:
+            require_connection()
+        return store.enqueue(
+            store.environment + ("_prepare" if kind == "catch-up" else "_" + kind),
+            payload,
+        )
+
+    @router.post("/plans/{identifier}/approve")
+    def approve_rebalance(identifier: str, payload: RebalanceApprovalRequest):
+        from .staged import approve_and_stage
+
+        if not payload.acknowledge:
+            raise ResearchError(
+                "Acknowledge the specific paper orders and execution bounds before approving this rebalance."
+            )
+        if store.is_live:
+            if payload.confirmation != "STAGE LIVE " + identifier[:8]:
+                raise ResearchError(
+                    "Type the displayed Live confirmation for this specific plan."
+                )
+            with live.exclusive(store):
+                broker = live.broker_for(store)
+                try:
+                    return approve_and_stage(store, identifier, broker)
+                finally:
+                    broker.close()
+        return approve_and_stage(store, identifier)
+
+    @router.post("/plans/{identifier}/recover", status_code=202)
+    def recover_paper_plan(identifier: str, payload: RebalanceApprovalRequest):
+        from .paper import UTC, configuration, datetime, orders, plans, weekly_recovery
+
+        cfg = configuration(store)
+        recovery = weekly_recovery(
+            store,
+            cfg,
+            store.preference("paper_snapshot"),
+            plans(store),
+            orders(store),
+            datetime.now(UTC),
+        )
+        if not payload.acknowledge or not recovery or recovery[0]["id"] != identifier:
+            raise ResearchError(
+                "A weekly recovery review is unavailable. Refresh broker orders and check the next preparation window."
+            )
+        require_connection()
+        return store.enqueue(
+            store.environment + "_prepare",
+            {
+                "config_hash": cfg["hash"],
+                "recover_from": identifier,
+                "reference_session": str(recovery[1].reference),
+            },
+        )
+
+    @router.post("/orders/{client_id}/close-uncertain")
+    def review_uncertain_order(client_id: str, payload: RebalanceApprovalRequest):
+        from .paper import Broker, close_uncertain_order
+
+        if not payload.acknowledge:
+            raise ResearchError(
+                "Confirm that you reviewed this client reference and the account directly at Alpaca."
+            )
+        broker = live.broker_for(store) if store.is_live else Broker()
+        try:
+            return close_uncertain_order(store, broker, client_id)
+        finally:
+            broker.close()
+
+    @router.post("/adjustments/confirm")
+    def confirm_paper_adjustment(payload: PaperAdjustmentRequest):
+        from .broker import Broker
+        from .paper_adjustments import confirm_adjustment
+
+        if not payload.acknowledge:
+            raise ResearchError(
+                "Confirm the broker activity and account changes first."
+            )
+        broker = live.broker_for(store) if store.is_live else Broker()
+        try:
+            return confirm_adjustment(store, broker, payload.reference)
+        finally:
+            broker.close()
+
+    app.include_router(router)

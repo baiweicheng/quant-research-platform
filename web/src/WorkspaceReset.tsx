@@ -104,11 +104,11 @@ function ResetDialog({
               current.retained_paper_inputs.memberships
             ) && (
               <p>
-                Paper history retains {current.retained_paper_inputs.datasets}{" "}
-                dataset snapshots and{" "}
+                Paper and Live history retain{" "}
+                {current.retained_paper_inputs.datasets} dataset snapshots and{" "}
                 {current.retained_paper_inputs.memberships} membership captures.
-                They will be kept with the paper records and removed from
-                research views.
+                They will be kept with trading records and removed from research
+                views.
               </p>
             )}
             {current.blockers.map((reason) => (
@@ -179,7 +179,8 @@ export default function WorkspaceReset() {
     <DisclosureCard title="Workspace maintenance">
       <div className="card-body">
         <p>
-          Clear saved research and datasets while keeping paper trading history.
+          Clear saved research and datasets while keeping Paper and Live
+          history.
         </p>
         <button className="button secondary" onClick={() => setOpen(true)}>
           Reset workspace

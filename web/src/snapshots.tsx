@@ -37,6 +37,7 @@ export function isCurrentMembershipSnapshot(dataset: Dataset) {
 export function isPaperSnapshot(dataset: Dataset) {
   return (
     snapshotName(dataset) === "Paper universe" ||
+    snapshotName(dataset) === "Trading universe" ||
     isCurrentMembershipSnapshot(dataset)
   );
 }
@@ -151,7 +152,7 @@ export function SnapshotOptions({
               {dataset.kind === "synthetic"
                 ? " · Practice"
                 : isPaperSnapshot(dataset)
-                  ? " · Current / paper capture"
+                  ? " · Current / trading capture"
                   : ""}
             </option>
           ))}
@@ -163,7 +164,7 @@ export function SnapshotOptions({
             <option key={dataset.id} value={dataset.id}>
               {snapshotLabel(dataset)}
               {isPaperSnapshot(dataset)
-                ? " · Current / paper capture"
+                ? " · Current / trading capture"
                 : dataset.kind === "synthetic"
                   ? " · Practice"
                   : !dataset.metadata?.fundamentals &&

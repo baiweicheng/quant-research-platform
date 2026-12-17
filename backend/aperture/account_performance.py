@@ -373,6 +373,11 @@ def refresh(store, broker, *, account_key, at):
         latest=latest,
         start=start,
     )
+    if store.is_live:
+        result["notes"] = [
+            n for n in result.get("notes", []) if "paper" not in n.lower()
+        ]
+        result["source"] = "Alpaca Live daily equity and account activities"
     if result.get("end") and result["end"] < str(latest):
         result["refresh_issue"] = (
             f"Broker valuations are available through {result['end']}. The completed session on {latest} is still missing."
@@ -384,7 +389,7 @@ def refresh(store, broker, *, account_key, at):
         + "). Earlier broker history is excluded. Daily observations accumulate locally; downloaded revisions retain a source archive."
     )
     store.observe(
-        "alpaca-paper",
+        "alpaca-" + store.environment,
         "daily-equity-and-activities",
         json.dumps({"history": raw, "activities": activities}, sort_keys=True).encode(),
     )

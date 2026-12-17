@@ -1,4 +1,4 @@
-"""Version-approved, durable PAPER execution on the strategy's cadence."""
+"""Account-scoped trading, with legacy and automated execution restricted to Paper."""
 
 import fcntl
 import hashlib
@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN
-from pathlib import Path
 from uuid import uuid4
 
 from . import __version__, calendar
@@ -51,6 +50,7 @@ FINAL = {"complete", "blocked", "stopped", "expired", "superseded"}
 UNCERTAIN = {"unknown", "submitting"}
 CATCH_UP_DAYS = 7
 FILL_CHECK_MARGIN_PREFIX = "Simulated margin debit "
+LIVE_MARGIN_PREFIX = "Live margin debit "
 
 
 @dataclass(frozen=True)
@@ -69,18 +69,18 @@ def digest(value):
 
 def initialize(store):
     with store.connect() as db:
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS paper_approvals (
+        db.executescript(f"""
+        CREATE TABLE IF NOT EXISTS {store.environment}_approvals (
             id TEXT PRIMARY KEY, created_at TEXT NOT NULL, config_hash TEXT NOT NULL,
             account_key TEXT NOT NULL, body TEXT NOT NULL, revoked_at TEXT);
-        CREATE TABLE IF NOT EXISTS paper_plans (
+        CREATE TABLE IF NOT EXISTS {store.environment}_plans (
             id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             state TEXT NOT NULL, message TEXT NOT NULL, body BLOB NOT NULL);
-        CREATE TABLE IF NOT EXISTS paper_orders (
+        CREATE TABLE IF NOT EXISTS {store.environment}_orders (
             client_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, symbol TEXT NOT NULL,
             side TEXT NOT NULL, state TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
         INSERT OR IGNORE INTO schema_version VALUES (3);
-        CREATE TABLE IF NOT EXISTS paper_events (
+        CREATE TABLE IF NOT EXISTS {store.environment}_events (
             id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, message TEXT NOT NULL);
         """)
 
@@ -88,7 +88,7 @@ def initialize(store):
 def event(store, message):
     with store.connect() as db:
         db.execute(
-            "INSERT INTO paper_events(created_at,message) VALUES (?,?)",
+            f"INSERT INTO {store.environment}_events(created_at,message) VALUES (?,?)",
             (now(), message),
         )
 
@@ -196,16 +196,27 @@ def preparation_window(recipe, payload):
 
 
 def execution_deadline(cfg, session):
-    from .staged import VERSION
+    from .staged import is_market_batch
 
-    if cfg["execution_version"] == VERSION or strategy(cfg["strategy_id"]).get(
-        "frequency"
-    ):
+    if is_market_batch(cfg) or strategy(cfg["strategy_id"]).get("frequency"):
         return calendar.open_time(session)
     return calendar.close_time(session)
 
 
 def save_configuration(store, data):
+    from .staged import market_version
+
+    if not store.is_live and data.get("funding_policy") == "live_staging":
+        raise ResearchError("Use a Paper funding policy for Paper trading.")
+    if store.is_live and (
+        data.get("mode") != "manual"
+        or data.get("execution") != "broker_market"
+        or data.get("funding_policy") != "live_staging"
+    ):
+        raise ResearchError(
+            "Live requires manual Market DAY staging with cash-sized targets."
+        )
+
     recipe = paper_strategy(data["strategy_id"])
     policy = policy_from(data)
     if policy.positions > MAX_PORTFOLIO_POSITIONS:
@@ -297,7 +308,7 @@ def save_configuration(store, data):
         "max_drift": str(decimal(data["max_drift"])),
         "symbols": symbols,
         "data_start": str(start),
-        "execution_version": "paper-broker-market-day-v1"
+        "execution_version": market_version(store.environment)
         if data.get("execution") == "broker_market"
         else "paper-limits-v1",
         "universe": universe,
@@ -305,7 +316,7 @@ def save_configuration(store, data):
         "membership_id": captured["id"] if captured else None,
         "exit_symbols": exit_symbols,
         "exit_sectors": exit_sectors,
-        "environment": "paper",
+        "environment": store.environment,
         "funding_policy": data.get("funding_policy", "cash_only")
         if data.get("execution") == "broker_market"
         else "cash_only",
@@ -332,7 +343,7 @@ def approval(store, cfg=None, snapshot=None):
         return None
     with store.connect() as db:
         row = db.execute(
-            "SELECT * FROM paper_approvals WHERE config_hash=? AND account_key=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+            f"SELECT * FROM {store.environment}_approvals WHERE config_hash=? AND account_key=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
             (cfg["hash"], snapshot.get("account_key")),
         ).fetchone()
     return (
@@ -343,6 +354,8 @@ def approval(store, cfg=None, snapshot=None):
 
 
 def apply_membership_update(store):
+    from .staged import is_market_batch
+
     cfg = configuration(store)
     if cfg:
         configured_strategy(cfg)
@@ -368,9 +381,7 @@ def apply_membership_update(store):
             "strategy_id": cfg["strategy_id"],
             "mode": cfg["mode"],
             "universe": "sp500",
-            "execution": "broker_market"
-            if cfg["execution_version"] == "paper-broker-market-day-v1"
-            else "local_limit",
+            "execution": "broker_market" if is_market_batch(cfg) else "local_limit",
             "symbols": cfg.get("supplements", []),
             "expected_membership_id": pending["membership_id"],
             "data_start": cfg["data_start"],
@@ -391,6 +402,8 @@ def apply_membership_update(store):
 
 
 def approve_strategy(store, data):
+    if store.is_live and data.get("allow_automatic"):
+        raise ResearchError("Live approvals are manual only.")
     cfg = configuration(store)
     if cfg:
         configured_strategy(cfg)
@@ -399,7 +412,11 @@ def approve_strategy(store, data):
         raise ResearchError(
             "Save paper settings and refresh the paper account before approval."
         )
-    expected = f"APPROVE PAPER {cfg['strategy_id']} {cfg['strategy_version']}"
+    if store.is_live and snap["account_key"] != (
+        store.preference("live_connection") or {}
+    ).get("account_key"):
+        raise ResearchError("Refresh the connected Live account before approval.")
+    expected = f"APPROVE {store.environment.upper()} {cfg['strategy_id']} {cfg['strategy_version']}"
     if data.get("confirmation") != expected or not data.get("acknowledge_limits"):
         raise ResearchError(
             "Type the displayed approval phrase and acknowledge the data, risk and dedicated-account limits."
@@ -425,7 +442,7 @@ def approve_strategy(store, data):
     body = {
         "config_hash": cfg["hash"],
         "account_key": snap["account_key"],
-        "environment": "paper",
+        "environment": store.environment,
         "strategy_id": cfg["strategy_id"],
         "strategy_version": cfg["strategy_version"],
         "policy": cfg["policy"],
@@ -436,7 +453,7 @@ def approve_strategy(store, data):
     }
     with store.connect() as db:
         db.execute(
-            "INSERT INTO paper_approvals VALUES (?,?,?,?,?,NULL)",
+            f"INSERT INTO {store.environment}_approvals VALUES (?,?,?,?,?,NULL)",
             (str(uuid4()), now(), cfg["hash"], snap["account_key"], json.dumps(body)),
         )
     event(
@@ -449,7 +466,8 @@ def approve_strategy(store, data):
 def revoke(store):
     with store.connect() as db:
         db.execute(
-            "UPDATE paper_approvals SET revoked_at=? WHERE revoked_at IS NULL", (now(),)
+            f"UPDATE {store.environment}_approvals SET revoked_at=? WHERE revoked_at IS NULL",
+            (now(),),
         )
     stop(store)
     event(
@@ -461,7 +479,7 @@ def revoke(store):
 def plans(store):
     with store.connect() as db:
         rows = db.execute(
-            "SELECT * FROM paper_plans ORDER BY created_at DESC"
+            f"SELECT * FROM {store.environment}_plans ORDER BY created_at DESC"
         ).fetchall()
     return [
         {
@@ -490,12 +508,13 @@ def require_runnable_plan(p):
 def set_state(store, identifier, state, message, *, expected_state=None):
     with store.connect() as db:
         current = db.execute(
-            "SELECT state,message FROM paper_plans WHERE id=?", (identifier,)
+            f"SELECT state,message FROM {store.environment}_plans WHERE id=?",
+            (identifier,),
         ).fetchone()
         if current and current["state"] == state and current["message"] == message:
             return False
         changed = db.execute(
-            "UPDATE paper_plans SET state=?,message=?,updated_at=? WHERE id=? "
+            f"UPDATE {store.environment}_plans SET state=?,message=?,updated_at=? WHERE id=? "
             "AND (? IS NULL OR state=?)",
             (state, message, now(), identifier, expected_state, expected_state),
         )
@@ -507,7 +526,7 @@ def set_state(store, identifier, state, message, *, expected_state=None):
 def orders(store, identifier=None, *, outstanding=False):
     with store.connect() as db:
         rows = db.execute(
-            """SELECT * FROM paper_orders
+            f"""SELECT * FROM {store.environment}_orders
                WHERE (? IS NULL OR plan_id=?)
                  AND (NOT ? OR state NOT IN (SELECT value FROM json_each(?)))
                ORDER BY updated_at,client_id""",
@@ -555,7 +574,7 @@ def remaining_instructions(p, saved_orders):
 
 def weekly_recovery(store, cfg, snap, saved_plans, saved_orders, at):
     from .paper_adjustments import differences
-    from .staged import VERSION
+    from .staged import is_market_batch
 
     if (
         not cfg
@@ -573,7 +592,7 @@ def weekly_recovery(store, cfg, snap, saved_plans, saved_orders, at):
     p = account_plans[0]
     if (
         p["config_hash"] != cfg["hash"]
-        or p["config"]["execution_version"] != VERSION
+        or not is_market_batch(p["config"])
         or p["strategy"].get("frequency") != "weekly"
         or p["state"] not in ("blocked", "stopped", "expired")
         or account_orders(
@@ -665,7 +684,7 @@ def public_state(store):
         issues = [
             issue
             for issue in fill_status["issues"]
-            if not issue.startswith(FILL_CHECK_MARGIN_PREFIX)
+            if not issue.startswith((FILL_CHECK_MARGIN_PREFIX, LIVE_MARGIN_PREFIX))
         ]
         if len(issues) != len(fill_status["issues"]):
             needs_attention = issues or (TERMINAL - {"filled"}).intersection(
@@ -712,7 +731,9 @@ def public_state(store):
     with store.connect() as db:
         events = [
             dict(r)
-            for r in db.execute("SELECT * FROM paper_events ORDER BY id DESC LIMIT 100")
+            for r in db.execute(
+                f"SELECT * FROM {store.environment}_events ORDER BY id DESC LIMIT 100"
+            )
         ]
     return {
         "config": cfg,
@@ -808,7 +829,7 @@ def record_order_observation(store, order, receipt, *, absent_at=None):
         return
     with store.connect() as db:
         db.execute(
-            """UPDATE paper_orders SET state=?,body=?,updated_at=?
+            f"""UPDATE {store.environment}_orders SET state=?,body=?,updated_at=?
                WHERE client_id=? AND state=? AND updated_at=?""",
             (
                 state,
@@ -847,6 +868,8 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
 def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
     from .paper_adjustments import guard
 
+    if getattr(broker, "environment", store.environment) != store.environment:
+        raise ResearchError("Broker and workspace environments do not match.")
     snap = broker.staging_snapshot() if staging else broker.snapshot()
     if not staging:
         snap = guard(store, snap)
@@ -897,7 +920,7 @@ def ensure_account(snap, cfg):
         )
 
 
-def anchor_inputs(store, dataset, decision, progress):
+def anchor_inputs(store, dataset, decision, progress, *, capture_time=None):
     """Use the current Paper roster only for this completed session."""
     from . import annual_signal_data as annual
     from .sectors import normalize
@@ -920,20 +943,29 @@ def anchor_inputs(store, dataset, decision, progress):
             "Refresh S&P 500 sectors and issuer identifiers for this review."
         )
     # Older reports are stale under the same original_pair rule used by Research.
-    history = annual.capture_annual(
-        store,
-        issuers,
-        decision,
-        lambda _: decision - timedelta(days=550),
-        lambda n, text: progress(62 + n * 15 // 100, text),
+    resource = "trading:" + digest(
+        [annual.VERSION, dataset.digest, str(decision), issuers, capture_time]
     )
+    cached = store.cached(annual.PROVIDER, resource, 86400) if capture_time else None
+    if cached:
+        history, observation_id = cached
+        progress(77, "Reusing matching SEC filings for both trading accounts")
+    else:
+        history = annual.capture_annual(
+            store,
+            issuers,
+            decision,
+            lambda _: decision - timedelta(days=550),
+            lambda n, text: progress(62 + n * 15 // 100, text),
+        )
     raw = json.dumps(history, sort_keys=True, separators=(",", ":")).encode()
-    digest = hashlib.sha256(raw).hexdigest()
+    if not cached:
+        observation_id = store.observe(annual.PROVIDER, resource, raw)
     evidence = {
         "version": annual.VERSION,
         "through": str(decision),
-        "sha256": digest,
-        "observation_id": store.observe(annual.PROVIDER, f"paper:{digest}", raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "observation_id": observation_id,
     }
     return replace(dataset, annual_signal_history=history), labels, evidence
 
@@ -1006,13 +1038,14 @@ def prepare(store, job, progress, broker):
             None,
         )
     progress(10, "Paper account reconciled; updating completed-session market data")
-    from .bundles import download as download_market
+    from .staged import is_market_batch
+    from .trading_data import shared_download
 
     # Current signals need a bounded rolling window, not a repeated ten-year
     # research download. New-member backfills still use the full saved start.
     current_start = (
         max(date.fromisoformat(cfg["data_start"]), decision - timedelta(days=740))
-        if cfg["execution_version"] == "paper-broker-market-day-v1"
+        if is_market_batch(cfg)
         else date.fromisoformat(cfg["data_start"])
     )
     if (
@@ -1062,7 +1095,7 @@ def prepare(store, job, progress, broker):
                     15,
                     "Backfilling available history for new members; trading list stays frozen",
                 )
-                backfill = download_market(
+                backfill = shared_download(
                     store,
                     {
                         "name": "New S&P members — approval pending",
@@ -1087,10 +1120,10 @@ def prepare(store, job, progress, broker):
         store.set_preference("paper_membership_update", None)
         if catch_up and not previous:
             membership.historical_names(membership.fresh(store, "historical"), decision)
-    saved = download_market(
+    saved = shared_download(
         store,
         {
-            "name": "Paper universe",
+            "name": "Trading universe",
             "symbols": cfg["symbols"],
             "start": str(current_start),
             "end": str(latest),
@@ -1214,7 +1247,11 @@ def prepare(store, job, progress, broker):
         policy = policy_from(cfg["policy"])
         if anchor:
             signal_data, labels, filing_evidence = anchor_inputs(
-                store, signal_data, decision, progress
+                store,
+                signal_data,
+                decision,
+                progress,
+                capture_time=saved["capture_time"],
             )
         model = weekly_model(signal_data, recipe)
         if model is not None:
@@ -1391,7 +1428,7 @@ def prepare(store, job, progress, broker):
         preparation_exclusions.extend(
             {
                 "symbol": s,
-                "reason": f"Paper preparation skipped this unheld stock. {reason}",
+                "reason": f"{store.environment.title()} preparation skipped this unheld stock. {reason}",
             }
             for s, reason in sorted(coverage_exclusions.items())
         )
@@ -1526,12 +1563,12 @@ def prepare(store, job, progress, broker):
             "Prices, positions, cash, approval and caps are rechecked before every submission; a changed plan requires a fresh review.",
         ],
     }
-    from .staged import VERSION, empty_batch_state, instructions
+    from .staged import empty_batch_state, instructions
 
     state = "prepared"
     message = "Read-only review prepared. Approval does not follow from research."
-    completion = "Paper review prepared. Inspect targets, cash and exclusions in Portfolio; no orders submitted."
-    if cfg["execution_version"] == VERSION:
+    completion = f"{store.environment.title()} review prepared. Inspect targets, cash and exclusions in {store.environment.title()}. No orders submitted."
+    if is_market_batch(cfg):
         body["last_execution_session"] = body["execute_session"]
         body["staged_orders"], body["deferred_buys"] = instructions(
             identifier, cfg, snap, changes, body["targets"]
@@ -1564,10 +1601,22 @@ def prepare(store, job, progress, broker):
         body["notes"] = notes + [
             "Regular-session Market DAY orders are sent to Alpaca before the next open, with extended hours disabled. Actual fills can differ without a price cap; reference share counts and weights are estimates.",
             "Paper margin funding stages buys and sells together within broker buying power. The reference portfolio retains the approved cash reserve, but buys can fill first and sales can fail or fall short. A simulated debit or allocation drift may remain overnight; the app does not need to run during execution or automatically liquidate positions."
-            if cfg.get("funding_policy") == "paper_margin"
+            if cfg.get("funding_policy") in {"paper_margin", "live_staging"}
             else "Buys use frozen dollar budgets funded from available cash, with cash/fee reserves. They do not depend on staged sells filling. Sale-dependent buys are deferred to a fresh review on a later launch.",
             "Keep Aperture open until all instructions are confirmed accepted at Alpaca. Then the Mac may be off; closing the app does not cancel accepted orders. Actual fills and positions are checked on the next launch.",
         ]
+    if store.is_live:
+        from .live import wording
+
+        if body.get("deferred_buys"):
+            state = "blocked"
+            message = completion = (
+                "Insufficient capacity for the complete Live batch. Check the deferred amounts and prepare a fresh review. No orders submitted."
+            )
+
+        body["notes"] = [wording(note) for note in body["notes"]]
+        message = wording(message)
+        completion = wording(completion)
     if cfg != configuration(store):
         raise ResearchError(
             "Paper settings changed during preparation. No plan was published."
@@ -1584,7 +1633,7 @@ def prepare(store, job, progress, broker):
     stamp = now()
     with store.connect() as db:
         db.execute(
-            "INSERT INTO paper_plans VALUES (?,?,?,?,?,?)",
+            f"INSERT INTO {store.environment}_plans VALUES (?,?,?,?,?,?)",
             (
                 identifier,
                 stamp,
@@ -1622,9 +1671,13 @@ def schedule(store, identifier):
         plans(store), orders(store), p["account_key"], p["decision_session"]
     ):
         raise ResearchError("This account has already rebalanced for that month-end.")
-    from .staged import VERSION, empty_batch_state
+    from .staged import empty_batch_state, is_market_batch
 
-    if cfg["execution_version"] == VERSION and p.get("staged_orders") == []:
+    if store.is_live:
+        from .live import validate_batch
+
+        validate_batch(store, p, p["account"])
+    if is_market_batch(cfg) and p.get("staged_orders") == []:
         state, message = empty_batch_state(p.get("deferred_buys"))
         set_state(store, identifier, state, message, expected_state="prepared")
         return plan(store, identifier)
@@ -1638,7 +1691,7 @@ def schedule(store, identifier):
             )
         raise ResearchError(
             "The staging deadline has passed. Prepare a current review for the next regular session."
-            if cfg["execution_version"] == VERSION
+            if is_market_batch(cfg)
             else "The intended execution session has closed. Prepare a new review with current data."
         )
     scheduled = set_state(
@@ -1646,7 +1699,7 @@ def schedule(store, identifier):
         identifier,
         "scheduled",
         "Rebalance approved. Keep Aperture open until all orders are confirmed accepted at Alpaca."
-        if cfg["execution_version"] == VERSION
+        if is_market_batch(cfg)
         else "Rebalance approved for the following regular session; worker must remain running.",
         expected_state="prepared",
     )
@@ -1722,7 +1775,7 @@ def resume(store):
 
 @contextmanager
 def order_write_lock(store):
-    with Path(store.path).with_suffix(".order-write.lock").open("w") as lock:
+    with store.trading_lock("order-write").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -1746,6 +1799,10 @@ def update_cancellation(store, account_key):
 
 
 def cancel_pending(store, broker, *, expected_account=None):
+    if getattr(broker, "environment", store.environment) != store.environment or (
+        store.is_live and not expected_account
+    ):
+        raise ResearchError("Refresh the matching account before cancellation.")
     account_key, client_ids, attempted = expected_account, set(), set()
     errors = []
 
@@ -1901,7 +1958,7 @@ def close_uncertain_order(store, broker, client_id):
         }
         with store.connect() as db:
             updated = db.execute(
-                """UPDATE paper_orders SET state='closed_unconfirmed',body=?,updated_at=?
+                f"""UPDATE {store.environment}_orders SET state='closed_unconfirmed',body=?,updated_at=?
                    WHERE client_id=? AND state=? AND updated_at=?""",
                 (
                     json.dumps(
@@ -1964,10 +2021,10 @@ def expected_cash(p, local_orders):
 def execute_plan(store, p, broker, at=None):
     at = at or datetime.now(UTC)
     require_runnable_plan(p)
-    from .staged import VERSION
     from .staged import execute as stage_orders
+    from .staged import is_market_batch
 
-    if p.get("config", {}).get("execution_version") == VERSION:
+    if is_market_batch(p.get("config", {})):
         return stage_orders(store, p, broker, at)
     cfg = configuration(store)
     a = approval(store)
@@ -2184,7 +2241,7 @@ def execute_plan(store, p, broker, at=None):
             )
         with store.connect() as db:
             db.execute(
-                "INSERT INTO paper_orders VALUES (?,?,?,?,?,?,?)",
+                f"INSERT INTO {store.environment}_orders VALUES (?,?,?,?,?,?,?)",
                 (
                     client_id,
                     p["id"],
@@ -2201,7 +2258,7 @@ def execute_plan(store, p, broker, at=None):
             response, status = {"status": "not_sent", "reason": str(error)}, "not_sent"
         with store.connect() as db:
             db.execute(
-                """UPDATE paper_orders SET state=?,body=?,updated_at=?
+                f"""UPDATE {store.environment}_orders SET state=?,body=?,updated_at=?
                    WHERE client_id=? AND state='submitting'""",
                 (
                     (response or {}).get("status", "unknown"),
@@ -2226,6 +2283,8 @@ def execute_plan(store, p, broker, at=None):
 
 
 def tick(store, at=None, broker=None):
+    if store.is_live:
+        raise ResearchError("Live trading requires explicit manual confirmation.")
     at = at or datetime.now(UTC)
     cfg = configuration(store)
     if not cfg:

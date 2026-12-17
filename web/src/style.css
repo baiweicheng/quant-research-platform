@@ -2604,3 +2604,25 @@ textarea:focus-visible {
 main > .card + .disclosure-card {
   margin-top: 16px;
 }
+
+.live-connection {
+  border-top: 3px solid #b04d23;
+}
+.live-connection .eyebrow,
+.live-phrase {
+  color: #953c1a;
+}
+.live-connection .form {
+  margin-top: 1rem;
+}
+.live-phrase {
+  display: grid;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.live-phrase input {
+  width: 100%;
+  padding: 0.7rem;
+  border: 1px solid #b76948;
+  border-radius: 0.6rem;
+}

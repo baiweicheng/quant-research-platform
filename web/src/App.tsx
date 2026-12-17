@@ -38,6 +38,7 @@ import {
   reviewedActionCorrections,
 } from "./snapshots";
 import PaperWorkspace, {
+  TradingEnvironment,
   PaperPerformance,
   PaperWeekly,
   useDailyPaperPerformance,
@@ -55,7 +56,8 @@ import WorkspaceReset from "./WorkspaceReset";
 const tabs = [
   ["/", "Overview"],
   ["/research", "Research"],
-  ["/portfolio", "Portfolio"],
+  ["/portfolio", "Paper"],
+  ["/live", "Live"],
   ["/activity", "Activity"],
   ["/data", "Data"],
 ];
@@ -79,6 +81,7 @@ export default function App() {
   });
   const state = query.data;
   useDailyPaperPerformance(state?.account.snapshot?.account_key);
+  useDailyPaperPerformance(state?.live_snapshot?.account_key, "live");
   const route = tabs.some(([path]) => path === location.pathname)
     ? location.pathname
     : "/";
@@ -124,7 +127,14 @@ export default function App() {
           <div className="environment">
             <span className="status-dot" />
             Local <span className="environment-divider" />
-            <Badge>{state?.account.connected ? "Paper" : "Research"}</Badge>
+            <Badge>
+              {route === "/live" || (route === "/" && state?.live_snapshot)
+                ? "Live · Real money"
+                : route === "/portfolio" ||
+                    (route === "/" && state?.account.connected)
+                  ? "Paper"
+                  : "Research"}
+            </Badge>
           </div>
         </div>
       </header>
@@ -179,13 +189,20 @@ export default function App() {
               </div>
             )}
             {route === "/" && (
-              <Overview
-                state={state}
-                onPrepare={() => start("review")}
-                onResearch={() => navigate("/research")}
-                onData={() => navigate("/data")}
-                onPortfolio={() => navigate("/portfolio")}
-              />
+              <TradingEnvironment
+                value={state.live_snapshot ? "live" : "paper"}
+                key={state.live_snapshot ? "live" : "paper"}
+              >
+                <Overview
+                  state={state}
+                  onPrepare={() => start("review")}
+                  onResearch={() => navigate("/research")}
+                  onData={() => navigate("/data")}
+                  onPortfolio={() =>
+                    navigate(state.live_snapshot ? "/live" : "/portfolio")
+                  }
+                />
+              </TradingEnvironment>
             )}
             {route === "/research" && (
               <Research
@@ -194,6 +211,11 @@ export default function App() {
                 onInfo={setInfo}
                 onData={() => navigate("/data")}
               />
+            )}
+            {route === "/live" && (
+              <TradingEnvironment value="live">
+                <PaperWorkspace key="live" state={state} />
+              </TradingEnvironment>
             )}
             {route === "/portfolio" && (
               <Portfolio state={state} onPrepare={() => start("review")} />
@@ -249,8 +271,10 @@ function Overview({
   onData: () => void;
   onPortfolio: () => void;
 }) {
+  const snapshot = state.live_snapshot ?? state.account.snapshot;
+  const connected = !!snapshot;
   const latest = state.reviews[0];
-  const cash = usePaperCash(state.account.snapshot);
+  const cash = usePaperCash(snapshot);
   return (
     <>
       <div className="hero">
@@ -264,25 +288,25 @@ function Overview({
         </div>
         <div className="portfolio-value">
           <span>
-            {state.account.connected
-              ? "Paper portfolio value"
+            {connected
+              ? state.live_snapshot
+                ? "Live portfolio value"
+                : "Paper portfolio value"
               : "Planning capital"}{" "}
             <Badge>USD</Badge>
           </span>
           <strong>
-            {money(
-              state.account.snapshot?.equity ?? state.account.planning_capital,
-            )}
+            {money(snapshot?.equity ?? state.account.planning_capital)}
           </strong>
           <small>
-            {state.account.connected
-              ? `Paper · ${state.account.snapshot?.source ?? "Alpaca"} · last synced ${new Date(state.account.snapshot!.checked_at).toLocaleString()}`
+            {connected
+              ? `${state.live_snapshot ? "Live" : "Paper"} · ${snapshot?.source ?? "Alpaca"} · last synced ${new Date(snapshot!.checked_at).toLocaleString()}`
               : "Research only · No brokerage account connected"}
           </small>
           <MarginStatus {...cash} />
         </div>
       </div>
-      {state.account.connected ? (
+      {connected ? (
         <PaperPerformance />
       ) : (
         <section className="card overview-performance">
@@ -302,7 +326,7 @@ function Overview({
         </section>
       )}
       <div className="overview-grid">
-        {state.account.connected ? (
+        {connected ? (
           <PaperWeekly onPortfolio={onPortfolio} />
         ) : (
           <section className="weekly-card">
@@ -435,11 +459,11 @@ function DataPage({ state }: { state: State }) {
                         {dataset === research ? (
                           <Badge>Latest research</Badge>
                         ) : dataset === paper ? (
-                          <Badge>Latest paper</Badge>
+                          <Badge>Latest trading</Badge>
                         ) : isMembershipBackfill(dataset) ? (
                           <Badge>Membership backfill</Badge>
                         ) : isPaperSnapshot(dataset) ? (
-                          <Badge>Earlier paper capture</Badge>
+                          <Badge>Earlier trading capture</Badge>
                         ) : null}
                         <Badge
                           tone={
@@ -656,7 +680,7 @@ function DataPage({ state }: { state: State }) {
             : `Show other snapshots (${other.length})`}
         </button>
       )}
-      <DisclosureCard title="Research and paper data">
+      <DisclosureCard title="Research and trading data">
         <div className="card-body notes-list">
           <h3>Which stocks should I start with?</h3>
           <p>
@@ -669,10 +693,11 @@ function DataPage({ state }: { state: State }) {
           </p>
           <h3>What about automatic downloads?</h3>
           <p>
-            Paper preparation refreshes S&P membership, backfills new members
-            and updates prices and required SEC filings. Ordinary paper use
-            needs no separate Data download. Membership changes pause for your
-            review and new approval. Keep Aperture open through preparation and
+            Paper and Live share matching market and filing captures.
+            Preparation refreshes S&P membership, backfills new members and
+            updates prices and required SEC filings. Trading preparation needs
+            no separate Data download. Membership changes pause for your review
+            and new approval. Keep Aperture open through preparation and
             confirmed order acceptance; Alpaca then holds the orders while your
             Mac is off.
           </p>
@@ -984,6 +1009,9 @@ function ActivityPage({
                     backtest: "Run backtest",
                     review: "Prepare allocation review",
                     validation: "Evaluate frozen research protocol",
+                    live_sync: "Reconcile Live account",
+                    live_prepare: "Prepare Live review",
+                    live_cancel: "Cancel Aperture Live orders",
                     paper_sync: "Reconcile paper account",
                     paper_prepare: "Prepare paper review",
                     paper_cancel: "Cancel Aperture paper orders",
@@ -1029,27 +1057,31 @@ function ActivityPage({
               <button
                 className="button small secondary"
                 onClick={() =>
-                  job.kind.startsWith("paper_")
-                    ? navigate("/portfolio")
-                    : job.kind === "validation"
-                      ? navigate("/research?section=validation")
-                      : job.kind === "backtest"
-                        ? onResearch(job.result_id ?? "")
-                        : job.kind === "review"
-                          ? onReview(job.result_id ?? "")
-                          : onData()
+                  job.kind.startsWith("live_")
+                    ? navigate("/live")
+                    : job.kind.startsWith("paper_")
+                      ? navigate("/portfolio")
+                      : job.kind === "validation"
+                        ? navigate("/research?section=validation")
+                        : job.kind === "backtest"
+                          ? onResearch(job.result_id ?? "")
+                          : job.kind === "review"
+                            ? onReview(job.result_id ?? "")
+                            : onData()
                 }
               >
                 Open{" "}
-                {job.kind.startsWith("paper_")
-                  ? "paper portfolio"
-                  : job.kind === "validation"
-                    ? "validation"
-                    : job.kind === "backtest"
-                      ? "research"
-                      : job.kind === "review"
-                        ? "review"
-                        : "data"}
+                {job.kind.startsWith("live_")
+                  ? "Live portfolio"
+                  : job.kind.startsWith("paper_")
+                    ? "paper portfolio"
+                    : job.kind === "validation"
+                      ? "validation"
+                      : job.kind === "backtest"
+                        ? "research"
+                        : job.kind === "review"
+                          ? "review"
+                          : "data"}
                 <ArrowRight size={14} />
               </button>
             )}

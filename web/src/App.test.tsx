@@ -119,7 +119,7 @@ it("shows the current broker debit on Overview and Portfolio until cash recovers
 
   render(wrapper(<App />, client));
   expect(await screen.findByText("Margin in use · $123.45")).toBeVisible();
-  await userEvent.click(screen.getByRole("link", { name: "Portfolio" }));
+  await userEvent.click(screen.getByRole("link", { name: "Paper" }));
   expect(await screen.findByText("Margin in use · $123.45")).toBeVisible();
   expect(screen.getByText("-$123.45")).toBeVisible();
 

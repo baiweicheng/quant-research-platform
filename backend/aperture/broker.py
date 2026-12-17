@@ -1,4 +1,4 @@
-"""Paper-only Alpaca adapter. Reads may retry; order writes never retry blindly."""
+"""Alpaca adapter with a fixed Paper default. Reads may retry; order writes never retry blindly."""
 
 import fcntl
 import hashlib
@@ -120,6 +120,9 @@ def retry_delay(response, attempt):
 
 
 class Broker:
+    endpoint = PAPER_URL
+    environment = "paper"
+
     def __init__(self, client=None, cfg=None):
         self.client = client or httpx.Client(timeout=20, follow_redirects=False)
         self.owned = client is None
@@ -139,7 +142,7 @@ class Broker:
                 self.pace.acquire()
             try:
                 r = self.client.get(
-                    (DATA_URL if data else PAPER_URL) + path,
+                    (DATA_URL if data else self.endpoint) + path,
                     params=params,
                     headers=headers,
                 )
@@ -363,9 +366,22 @@ class Broker:
             issues.append(
                 "Recent journal/asset-transfer activity needs manual broker review before new paper orders."
             )
+        # Never substitute intraday power when overnight capacity is missing.
+        if self.environment == "live" and (
+            not account.get("regt_buying_power") or not account.get("buying_power")
+        ):
+            issues.append(
+                "Verify regular and overnight buying power before Live staging."
+            )
+            account = {**account, "regt_buying_power": "0", "buying_power": "0"}
         return {
             "account_key": self.account_key(account),
             "source": "Alpaca paper broker",
+            **(
+                {"account_suffix": str(account.get("account_number") or "")[-4:]}
+                if self.environment == "live"
+                else {}
+            ),
             "checked_at": at.isoformat(),
             "cash": str(cash),
             "equity": str(equity),
@@ -486,7 +502,7 @@ class Broker:
             before_send()
         try:
             r = self.client.post(
-                PAPER_URL + "/v2/orders", json=payload, headers=headers, **options
+                self.endpoint + "/v2/orders", json=payload, headers=headers, **options
             )
         except httpx.RequestError:
             return None, "unknown"
@@ -510,7 +526,7 @@ class Broker:
         self.pace.acquire()
         try:
             r = self.client.delete(
-                PAPER_URL + "/v2/orders/" + quote(broker_id, safe=""),
+                self.endpoint + "/v2/orders/" + quote(broker_id, safe=""),
                 headers=headers,
                 timeout=5,
             )

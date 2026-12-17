@@ -1,10 +1,9 @@
-"""Broker-held paper MARKET DAY orders with explicit funding and durable receipts."""
+"""Broker-held MARKET DAY orders with explicit funding and durable receipts."""
 
 import fcntl
 import json
 import time
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from . import calendar
 from .broker import TERMINAL, ReconciliationPending, SubmissionNotSent
@@ -12,6 +11,18 @@ from .domain import CENT, ONE, ZERO, ResearchError, decimal, paper_strategy
 from .store import now
 
 VERSION = "paper-broker-market-day-v1"
+
+
+def market_version(environment):
+    return "live-broker-market-day-v1" if environment == "live" else VERSION
+
+
+def is_market_batch(cfg):
+    return cfg.get("execution_version") == market_version(
+        cfg.get("environment", "paper")
+    )
+
+
 DELIVERY_MARGIN = timedelta(seconds=10)
 ACCEPTED = {
     "accepted",
@@ -29,7 +40,7 @@ def instructions(identifier, cfg, snapshot, changes, targets):
     equity = decimal(snapshot["equity"])
     reserve = equity * decimal(cfg["policy"]["cash_reserve"])
     buys = [c for c in changes if c["side"] == "buy"]
-    margin = cfg.get("funding_policy") == "paper_margin"
+    margin = cfg.get("funding_policy") in {"paper_margin", "live_staging"}
     sale_reference = sum(
         (decimal(c["max_notional"]) for c in changes if c["side"] == "sell"), ZERO
     )
@@ -88,8 +99,15 @@ def instructions(identifier, cfg, snapshot, changes, targets):
             "type": "market",
             "time_in_force": "day",
             "extended_hours": False,
-            "client_order_id": "ap-"
-            + digest([identifier, c["symbol"], c["side"], VERSION])[:40],
+            "client_order_id": ("al-" if cfg.get("environment") == "live" else "ap-")
+            + digest(
+                [
+                    identifier,
+                    c["symbol"],
+                    c["side"],
+                    market_version(cfg.get("environment")),
+                ]
+            )[:40],
         }
         if c["side"] == "sell":
             request["qty"] = c["quantity"]
@@ -132,7 +150,12 @@ def fill_check(store, broker, *, performance=True):
 
 
 def update_fill_check(store, snapshot, saved, batches):
-    from .paper import FILL_CHECK_MARGIN_PREFIX, UNCERTAIN, set_state
+    from .paper import (
+        FILL_CHECK_MARGIN_PREFIX,
+        LIVE_MARGIN_PREFIX,
+        UNCERTAIN,
+        set_state,
+    )
     from .paper_adjustments import differences, proposed_review
 
     latest_batch = next(
@@ -142,13 +165,13 @@ def update_fill_check(store, snapshot, saved, batches):
     issues = list(snapshot["issues"])
     if decimal(snapshot["cash"]) < ZERO:
         issues.append(
-            f"{FILL_CHECK_MARGIN_PREFIX}{abs(decimal(snapshot['cash'])):,.2f} USD remains. Review broker cash and any unfinished sells. No automatic liquidation or cash transfer is performed."
+            f"{LIVE_MARGIN_PREFIX if store.is_live else FILL_CHECK_MARGIN_PREFIX}{abs(decimal(snapshot['cash'])):,.2f} USD remains. Review broker cash and any unfinished sells. No automatic liquidation or cash transfer is performed."
         )
     counts = {}
     for o in latest_orders:
         counts[o["state"]] = counts.get(o["state"], 0) + 1
     for p in batches:
-        if p.get("config", {}).get("execution_version") != VERSION:
+        if not is_market_batch(p.get("config", {})):
             continue
         own = [o for o in saved if o["plan_id"] == p["id"]]
         if p["state"] in ("complete", "prepared") or not own:
@@ -204,7 +227,11 @@ def update_fill_check(store, snapshot, saved, batches):
                 "complete",
                 "All staged orders filled and broker records reconciled. Actual prices and weights may differ from references."
                 + (
-                    " A simulated margin debit was present at reconciliation."
+                    (
+                        " A Live margin debit was present at reconciliation."
+                        if store.is_live
+                        else " A simulated margin debit was present at reconciliation."
+                    )
                     if decimal(snapshot["cash"]) < ZERO
                     else ""
                 )
@@ -238,7 +265,7 @@ def execute(store, p, broker, at):
     # read/check/one-attempt write across processes, then reload current state.
     from .paper import FINAL, plan, set_state
 
-    with Path(store.path).with_suffix(".orders.lock").open("w") as lock:
+    with store.trading_lock("orders").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         p = plan(store, p["id"])
         if p["state"] in FINAL or p["state"] == "prepared":
@@ -262,17 +289,23 @@ def approve_and_stage(store, identifier, broker=None):
     from .paper import UTC, Broker, datetime, plan, schedule, set_state
 
     p = schedule(store, identifier)
-    if p["config"]["execution_version"] != VERSION or p["state"] in (
+    if not is_market_batch(p["config"]) or p["state"] in (
         "complete",
         "blocked",
     ):
         return p
     owned = broker is None
     try:
+        if store.is_live and broker is None:
+            raise ResearchError("Live execution needs a separately verified broker.")
         broker = broker or Broker()
         for _ in range(len(p["staged_orders"]) + 2):
             execute(store, p, broker, datetime.now(UTC))
             p = plan(store, identifier)
+            if store.is_live and p["state"] == "waiting_reconciliation":
+                raise ResearchError(
+                    "Live acceptance is uncertain. Refresh and reconcile all outstanding orders before a fresh review. No automatic retry."
+                )
             if p["state"] in ("broker_staged", "complete", "waiting_reconciliation"):
                 return p
             if p["state"] in ("blocked", "expired", "stopped"):
@@ -291,7 +324,7 @@ def approve_and_stage(store, identifier, broker=None):
                 expected_state=current["state"],
             )
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure after scheduling must block further orders
         message = "Broker acceptance could not be confirmed. Reconcile saved client references; no assumed remainder or duplicate will be sent."
         set_state(store, identifier, "blocked", message)
         raise ResearchError(message) from None
@@ -359,6 +392,10 @@ def _execute(store, p, broker, at):
         raise ResearchError(
             "Resolve paper account identity/issues before staging orders."
         )
+    if store.is_live and not count:
+        from .live import validate_batch
+
+        validate_batch(store, p, snap)
     own = orders(store, p["id"])
     known = {o["client_id"] for o in own}
     if any(o.get("client_order_id") not in known for o in snap["open_orders"]):
@@ -457,7 +494,7 @@ def _execute(store, p, broker, at):
             ZERO,
         )
         floor = decimal(p["account"]["equity"]) * decimal(cfg["policy"]["cash_reserve"])
-        margin = cfg.get("funding_policy") == "paper_margin"
+        margin = cfg.get("funding_policy") in {"paper_margin", "live_staging"}
         available = (
             min(
                 decimal(p["account"].get("buying_power", "0"))
@@ -491,7 +528,7 @@ def _execute(store, p, broker, at):
     def save_receipt(state, response):
         with store.connect() as db:
             db.execute(
-                """UPDATE paper_orders SET state=?,body=?,updated_at=?
+                f"""UPDATE {store.environment}_orders SET state=?,body=?,updated_at=?
                    WHERE client_id=? AND state='submitting'""",
                 (
                     state,
@@ -506,7 +543,7 @@ def _execute(store, p, broker, at):
         # Request is frozen into the plan. Persist before exactly one network attempt.
         with store.connect() as db:
             db.execute(
-                "INSERT INTO paper_orders VALUES (?,?,?,?,?,?,?)",
+                f"INSERT INTO {store.environment}_orders VALUES (?,?,?,?,?,?,?)",
                 (
                     request["client_order_id"],
                     p["id"],
@@ -559,7 +596,7 @@ def _execute(store, p, broker, at):
             # The adapter raised before the POST. Release only this unsent intent.
             with store.connect() as db:
                 db.execute(
-                    "DELETE FROM paper_orders WHERE client_id=? AND state='submitting'",
+                    f"DELETE FROM {store.environment}_orders WHERE client_id=? AND state='submitting'",
                     (request["client_order_id"],),
                 )
             raise error.__cause__

@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   lazy,
   Suspense,
   useEffect,
@@ -45,6 +47,7 @@ import type {
 const Chart = lazy(() => import("./Chart"));
 export type PaperSnapshot = AccountCash & {
   source?: string;
+  account_suffix?: string;
   equity: string;
   spendable_cash: string;
   buying_power?: string;
@@ -83,7 +86,7 @@ type Config = {
   universe?: "sp500" | "custom";
   supplements?: string[];
   exit_symbols?: string[];
-  funding_policy?: "cash_only" | "paper_margin";
+  funding_policy?: "cash_only" | "paper_margin" | "live_staging";
 };
 type Plan = {
   id: string;
@@ -177,6 +180,7 @@ type Performance = {
   refresh_issue?: string;
 };
 type PaperState = {
+  connected?: boolean;
   config?: Config | null;
   frequency?: "monthly" | "weekly";
   catch_up?: { decision_session: string; execute_session: string } | null;
@@ -225,16 +229,28 @@ type PaperState = {
   } | null;
   quote_waits?: { plan_id: string; reasons: string[] } | null;
 };
+export const TradingEnvironment = createContext<"paper" | "live">("paper");
+
+function useEnvironment() {
+  const env = useContext(TradingEnvironment);
+  return {
+    env,
+    live: env === "live",
+    label: env === "live" ? "Live" : "Paper",
+  };
+}
+
 export function usePaper() {
+  const { env } = useEnvironment();
   const query = useQuery({
-    queryKey: ["paper"],
-    queryFn: () => api<PaperState>("/paper"),
+    queryKey: [env],
+    queryFn: () => api<PaperState>(`/${env}`),
     refetchInterval: 2500,
   });
   const checked = query.data?.fill_check?.checked_at;
   const launchCheck = useQuery({
-    queryKey: ["paper-launch-fill-check"],
-    queryFn: () => api("/paper/actions/sync", {}),
+    queryKey: [`${env}-launch-fill-check`],
+    queryFn: () => api(`/${env}/actions/sync`, {}),
     enabled:
       !!query.data?.orders.some((o) => o.state !== "planned") &&
       (!checked || Date.now() - new Date(checked).getTime() >= 60000),
@@ -243,13 +259,16 @@ export function usePaper() {
   });
   return { ...query, launchError: launchCheck.error };
 }
-export function useDailyPaperPerformance(accountKey?: string) {
+export function useDailyPaperPerformance(
+  accountKey?: string,
+  env: "paper" | "live" = "paper",
+) {
   const client = useQueryClient();
   useQuery({
-    queryKey: ["paper-daily-performance", accountKey],
+    queryKey: [`${env}-daily-performance`, accountKey],
     queryFn: async () => {
-      await api("/paper/performance/refresh", {});
-      await client.invalidateQueries({ queryKey: ["paper"] });
+      await api(`/${env}/performance/refresh`, {});
+      await client.invalidateQueries({ queryKey: [env] });
       return null;
     },
     enabled: !!accountKey,
@@ -259,13 +278,14 @@ export function useDailyPaperPerformance(accountKey?: string) {
   });
 }
 export function usePaperCash(snapshot?: PaperSnapshot | null) {
+  const { env, label } = useEnvironment();
   const accountKey = snapshot?.account_key;
   const query = useQuery({
-    queryKey: ["paper-cash", accountKey],
+    queryKey: [`${env}-cash`, accountKey],
     queryFn: async () => {
-      const balance = await api<AccountCash>("/paper/cash", {});
+      const balance = await api<AccountCash>(`/${env}/cash`, {});
       if (balance.account_key !== accountKey) {
-        throw new Error("Paper account changed during the cash check.");
+        throw new Error(`${label} account changed during the cash check.`);
       }
       return balance;
     },
@@ -286,22 +306,24 @@ export function usePaperCash(snapshot?: PaperSnapshot | null) {
   } as const;
 }
 function useAction() {
+  const { env } = useEnvironment();
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ path, body = {} }: { path: string; body?: unknown }) =>
-      api(`/paper${path}`, body),
-    onSuccess: async (_, { path }) => {
+      api<{ state?: string }>(`/${env}${path}`, body),
+    onSettled: async (_, _error, { path }) => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["paper"] }),
+        client.invalidateQueries({ queryKey: [env] }),
         client.invalidateQueries({ queryKey: ["state"] }),
         path === "/actions/sync" &&
-          client.invalidateQueries({ queryKey: ["paper-cash"] }),
+          client.invalidateQueries({ queryKey: [`${env}-cash`] }),
       ]);
     },
   });
 }
 
 export function PaperPerformance() {
+  const { env, label } = useEnvironment();
   const q = usePaper();
   const perf = q.data?.performance;
   const [period, setPeriod] = useState<Period>("All");
@@ -311,7 +333,7 @@ export function PaperPerformance() {
       ? {
           curve: perf.curve,
           windows: perf.windows,
-          strategy: { name: "Paper account" },
+          strategy: { name: `${label} account` },
         }
       : null;
   return (
@@ -323,8 +345,10 @@ export function PaperPerformance() {
     >
       <div className="card-header">
         <div>
-          <span className="eyebrow">PAPER ACCOUNT PERFORMANCE</span>
-          <h2 id="paper-performance-title">Your actual paper history.</h2>
+          <span className="eyebrow">
+            {env.toUpperCase()} ACCOUNT PERFORMANCE
+          </span>
+          <h2 id="paper-performance-title">Your actual {env} history.</h2>
           <p>
             {window
               ? `${shortDate(window.start)} – ${shortDate(window.end)}`
@@ -348,8 +372,9 @@ export function PaperPerformance() {
         }
       />
       <p className="range-note">
-        Alpaca paper does not credit dividends. SPY includes them; the gap
-        includes this simulator difference.
+        {env === "live"
+          ? "Live equity includes broker-reported dividends, fees and interest. SPY uses total return."
+          : "Alpaca paper does not credit dividends. SPY includes them; the gap includes this simulator difference."}
       </p>
       {perf?.available && chartData && window ? (
         <>
@@ -363,13 +388,13 @@ export function PaperPerformance() {
             </p>
           )}
           <Suspense fallback={<p>Loading chart…</p>}>
-            <Chart run={chartData} period={period} label="Paper account" />
+            <Chart run={chartData} period={period} label={`${label} account`} />
           </Suspense>
         </>
       ) : (
         <div className="card-body">
           <p>
-            No complete return history yet. Refresh the paper account after
+            No complete return history yet. Refresh the {env} account after
             funded market sessions; no history is fabricated.
           </p>
         </div>
@@ -390,7 +415,7 @@ export function PaperPerformance() {
           </p>
           <button
             className="button small secondary"
-            onClick={() => download("aperture-paper-performance.json", perf)}
+            onClick={() => download(`aperture-${env}-performance.json`, perf)}
           >
             Export account history
           </button>
@@ -401,6 +426,7 @@ export function PaperPerformance() {
 }
 
 export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
+  const { env, label } = useEnvironment();
   const q = usePaper();
   const act = useAction();
   const data = q.data;
@@ -420,7 +446,7 @@ export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
     <section className="weekly-card">
       <div className="weekly-overline">
         <span className="eyebrow">
-          {monthly ? "YOUR PAPER MONTH" : "YOUR PAPER WEEK"}
+          {`YOUR ${env.toUpperCase()} ${monthly ? "MONTH" : "WEEK"}`}
         </span>
         <Badge tone="light">
           {data?.archived_strategy
@@ -432,7 +458,7 @@ export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
                 : (cfg?.mode ?? "Set up")}
         </Badge>
       </div>
-      <h2>{monthly ? "Month-end paper review" : "Weekly paper review"}</h2>
+      <h2>{monthly ? `Month-end ${env} review` : `Weekly ${env} review`}</h2>
       <p>
         Reconcile the account and refresh market data to prepare proposed
         orders.
@@ -460,20 +486,20 @@ export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
           }
         >
           {data?.settings_issue
-            ? "Update Paper settings"
+            ? `Update ${label} settings`
             : data?.weekly_recovery
               ? "Review remaining trades"
               : reviewExisting
-                ? "Review current paper plan"
+                ? `Review current ${env} plan`
                 : data?.archived_strategy
-                  ? "Choose a paper strategy"
+                  ? `Choose a ${env} strategy`
                   : cfg
                     ? catchUp
                       ? "Prepare month-end catch-up"
                       : monthly
-                        ? "Prepare month-end paper review"
-                        : "Prepare weekly paper review"
-                    : "Set up paper trading"}
+                        ? `Prepare month-end ${env} review`
+                        : `Prepare weekly ${env} review`
+                    : `Set up ${env} trading`}
           <ArrowRight size={16} />
         </button>
         <button className="text-link" onClick={onPortfolio}>
@@ -508,6 +534,7 @@ function PaperStatusBadge({
 }
 
 function PaperPlanDetails({ plan: p }: { plan: Plan }) {
+  const { live } = useEnvironment();
   const trades = p.changes.length;
   return (
     <DisclosureCard
@@ -567,19 +594,20 @@ function PaperPlanDetails({ plan: p }: { plan: Plan }) {
             .{" "}
             {p.deferred_buys?.length
               ? `Deferred buys: ${p.deferred_buys.map((o) => `${o.symbol} ${money(o.amount)}`).join(" · ")}. Prepare a fresh review when cash/capacity is available.`
-              : p.config?.funding_policy === "paper_margin"
-                ? "All reviewed dollar budgets are included; paper margin may bridge sale proceeds."
+              : live || p.config?.funding_policy === "paper_margin"
+                ? "All reviewed dollar budgets are included. Margin may bridge sale proceeds."
                 : "No sale-dependent buy amounts are included."}
           </Notice>
         )}
-        {p.funding && p.config?.funding_policy === "paper_margin" && (
+        {p.funding && (live || p.config?.funding_policy === "paper_margin") && (
           <Notice>
             Cash after all trades at reference prices:{" "}
-            {money(p.funding.reference_cash_after)}. Simulated debit if all buys
-            fill before sells: {money(p.funding.debit_if_buys_fill_first)}.
-            These are estimates; failed sells or price gaps can leave an
-            overnight debit. No running app is required for accepted orders, and
-            no automatic liquidation is scheduled.
+            {money(p.funding.reference_cash_after)}.{" "}
+            {live ? "Potential" : "Simulated"} debit if all buys fill before
+            sells: {money(p.funding.debit_if_buys_fill_first)}. These are
+            estimates; failed sells or price gaps can leave an overnight debit.
+            No running app is required for accepted orders, and no automatic
+            liquidation is scheduled.
           </Notice>
         )}
         {!!p.preparation_exclusions?.length && (
@@ -619,12 +647,13 @@ function PaperLayout({
   sections: { id: string; label: string }[];
   children: ReactNode;
 }) {
+  const { label } = useEnvironment();
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="paper-layout">
       <nav
         className="paper-section-nav"
-        aria-label="Paper portfolio sections"
+        aria-label={`${label} portfolio sections`}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
             setMenuOpen(false);
@@ -673,6 +702,8 @@ function PaperLayout({
 }
 
 export default function PaperWorkspace({ state }: { state: State }) {
+  const { live, env, label } = useEnvironment();
+  const [confirmation, setConfirmation] = useState("");
   const query = usePaper();
   const action = useAction();
   const data = query.data;
@@ -794,9 +825,10 @@ export default function PaperWorkspace({ state }: { state: State }) {
   if (snap)
     sections.push({ id: "paper-performance", label: "Account performance" });
   if (data?.events?.length)
-    sections.push({ id: "paper-activity", label: "Paper activity" });
+    sections.push({ id: "paper-activity", label: `${label} activity` });
   useEffect(() => {
     setAcknowledgedPlan(null);
+    setConfirmation("");
   }, [p?.id, p?.state]);
   const workerFresh =
     !!data?.worker_seen &&
@@ -804,9 +836,9 @@ export default function PaperWorkspace({ state }: { state: State }) {
   const executionIssue = archivedStrategy
     ? "Strategy archived"
     : settingsIssue
-      ? "Update paper settings"
+      ? `Update ${env} settings`
       : !cfg
-        ? "Paper setup needed"
+        ? `${label} setup needed`
         : cfg.paused
           ? "Execution paused"
           : cfg.mode === "automatic" && !data?.approval?.allow_automatic
@@ -815,7 +847,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
   if (query.isPending)
     return (
       <div className="card loading" role="status">
-        Loading paper workspace…
+        Loading {env} workspace…
       </div>
     );
   function save(e: FormEvent<HTMLFormElement>) {
@@ -827,7 +859,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
         strategy_id: f.get("strategy_id"),
         mode: f.get("mode"),
         execution: "broker_market",
-        funding_policy: "paper_margin",
+        funding_policy: live ? "live_staging" : "paper_margin",
         universe: universe === "custom" ? "custom" : "sp500",
         symbols: (universe === "sp500" ? "" : String(f.get("symbols")))
           .split(/[\s,]+/)
@@ -841,30 +873,32 @@ export default function PaperWorkspace({ state }: { state: State }) {
     <PaperLayout sections={sections}>
       <div className="page-heading">
         <h1 id="paper-account" tabIndex={-1}>
-          Paper portfolio
+          {label} portfolio
         </h1>
         <button
           className="button secondary"
-          disabled={action.isPending}
+          disabled={action.isPending || (live && !data?.connected)}
           onClick={() => action.mutate({ path: "/actions/sync" })}
         >
           <RefreshCw size={16} />
-          Refresh paper account
+          Refresh {env} account
         </button>
       </div>
+      {live && <LiveConnection connected={!!data?.connected} />}
       <MarginStatus {...cash} />
       {query.error && <Notice error>{query.error.message}</Notice>}
       {query.launchError && (
         <Notice error>
           Automatic broker fill check could not be queued:{" "}
-          {query.launchError.message}. Refresh the paper account before
+          {query.launchError.message}. Refresh the {env} account before
           preparing another rebalance.
         </Notice>
       )}
       {action.error && <Notice error>{action.error.message}</Notice>}
       {action.isSuccess && (
         <Notice>
-          {action.variables?.path.endsWith("/approve") && p?.staged_orders
+          {action.variables?.path.endsWith("/approve") &&
+          action.data?.state === "broker_staged"
             ? "Alpaca acceptance confirmed. You may close Aperture; accepted orders remain active. Check actual fills next time you open the platform."
             : "Action saved or queued. Check the current status below and task progress in Activity."}
         </Notice>
@@ -1000,7 +1034,11 @@ export default function PaperWorkspace({ state }: { state: State }) {
         </Notice>
       )}
       {data && (
-        <div className="paper-status" role="group" aria-label="Paper status">
+        <div
+          className="paper-status"
+          role="group"
+          aria-label={`${label} status`}
+        >
           <PaperStatusBadge attention={!workerFresh}>
             {workerFresh ? "Worker online" : "Worker unavailable or delayed"}
           </PaperStatusBadge>
@@ -1011,7 +1049,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
           {cfg && !archivedStrategy && (
             <PaperStatusBadge attention={!data.approval}>
               {data.approval
-                ? "Strategy approved for paper"
+                ? `Strategy approved for ${env}`
                 : "Strategy approval needed"}
             </PaperStatusBadge>
           )}
@@ -1021,12 +1059,17 @@ export default function PaperWorkspace({ state }: { state: State }) {
         <>
           <div className="card portfolio-summary">
             <div>
-              <span className="eyebrow">PAPER ACCOUNT VALUE</span>
+              <span className="eyebrow">{env.toUpperCase()} ACCOUNT VALUE</span>
               <strong>{money(snap.equity)}</strong>
             </div>
             <div>
-              <Badge>USD · Paper</Badge>
-              <p>{snap.source ?? "Alpaca paper broker"}</p>
+              <Badge>
+                USD · {label}
+                {live &&
+                  snap.account_suffix &&
+                  ` · •••• ${snap.account_suffix}`}
+              </Badge>
+              <p>{snap.source ?? `Alpaca ${env} broker`}</p>
               <p>
                 Last checked {new Date(snap.checked_at).toLocaleString()}.
                 Startup checks owned orders automatically. Refresh to reconcile
@@ -1047,19 +1090,19 @@ export default function PaperWorkspace({ state }: { state: State }) {
             </div>
             <div className="card">
               <h3>
-                {cfg?.funding_policy === "paper_margin"
-                  ? "Paper buying power"
+                {live || cfg?.funding_policy === "paper_margin"
+                  ? `${label} buying power`
                   : "Conservative spendable cash"}
               </h3>
               <strong>
                 {money(
-                  cfg?.funding_policy === "paper_margin"
+                  live || cfg?.funding_policy === "paper_margin"
                     ? (snap.buying_power ?? "0")
                     : snap.spendable_cash,
                 )}
               </strong>
               <p>
-                {cfg?.funding_policy === "paper_margin"
+                {live || cfg?.funding_policy === "paper_margin"
                   ? "Broker-reported regular buying power; orders remain subject to Alpaca checks."
                   : "Before the policy cash reserve and order-level checks."}
               </p>
@@ -1068,8 +1111,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
               <h3>Unsettled sale proceeds</h3>
               <strong>{money(snap.unsettled_sales)}</strong>
               <p>
-                {cfg?.funding_policy === "paper_margin"
-                  ? "Shown separately; paper margin can bridge funding before sales settle."
+                {live || cfg?.funding_policy === "paper_margin"
+                  ? `Shown separately; ${env} margin can bridge funding before sales settle.`
                   : "Reserved until the next exchange session."}
               </p>
             </div>
@@ -1080,7 +1123,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
             </Notice>
           ))}
         </>
-      ) : (
+      ) : live ? null : (
         <div className="card">
           <Empty
             title="Connect your paper workspace"
@@ -1108,7 +1151,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
           <div>
             <h2 id="paper-policy-title">Strategy & operating policy</h2>
             <p>
-              Changes require a new matching paper approval. Use a dedicated
+              Changes require a new matching {env} approval. Use a dedicated
               long-only stock account.
             </p>
           </div>
@@ -1126,14 +1169,14 @@ export default function PaperWorkspace({ state }: { state: State }) {
           {archivedStrategy && (
             <Notice>
               {archivedStrategy} is archived. Choose an available strategy in
-              settings to prepare new paper reviews or orders.
+              settings to prepare new {env} reviews or orders.
             </Notice>
           )}
           {settingsIssue && <Notice>{settingsIssue}</Notice>}
           {!cfg || editing ? (
             <form className="form" onSubmit={save} key={cfg?.hash ?? "new"}>
               <label>
-                Paper strategy
+                {label} strategy
                 <select
                   name="strategy_id"
                   required
@@ -1157,9 +1200,11 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <option value="manual">
                     Manual — approve each prepared rebalance
                   </option>
-                  <option value="automatic">
-                    Automatic — prepare and stage while Aperture is open
-                  </option>
+                  {!live && (
+                    <option value="automatic">
+                      Automatic — prepare and stage while Aperture is open
+                    </option>
+                  )}
                 </select>
               </label>
               <label>
@@ -1215,22 +1260,28 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 />
               </label>
               <p className="field-hint">
-                <strong>Shared Research and Paper allocation policy</strong>
+                <strong>Shared Research and {label} allocation policy</strong>
                 <br />
                 {allocationPolicySummary(state.allocation_policy)}
               </p>
               <Notice>
-                Broker-staged Market DAY orders execute in the next regular
-                session while your Mac may be off. There is no price cap: actual
-                fill prices, shares and weights can differ from references. Buys
-                use fixed dollar budgets and paper margin buying power so buys
-                and sells can be staged together. A simulated debit can remain
-                overnight if sales fail or fall short. Saving replaces a legacy
-                limit or cash-funded policy and requires matching paper
-                approval.
+                {live ? (
+                  "Manual Market DAY orders use real money. Targets use equity and retain a cash reserve. Margin only bridges timing. Fills can differ from estimates and failed sales can leave an interest-bearing debit. Review actual cash after execution."
+                ) : (
+                  <>
+                    Broker-staged Market DAY orders execute in the next regular
+                    session while your Mac may be off. There is no price cap:
+                    actual fill prices, shares and weights can differ from
+                    references. Buys use fixed dollar budgets and paper margin
+                    buying power so buys and sells can be staged together. A
+                    simulated debit can remain overnight if sales fail or fall
+                    short. Saving replaces a legacy limit or cash-funded policy
+                    and requires matching paper approval.
+                  </>
+                )}
               </Notice>
               <button className="button" disabled={action.isPending}>
-                Save paper settings
+                Save {env} settings
               </button>
             </form>
           ) : (
@@ -1259,7 +1310,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <div>
                     <dt>Order type</dt>
                     <dd>
-                      {cfg.execution_version === "paper-broker-market-day-v1"
+                      {cfg.execution_version === `${env}-broker-market-day-v1`
                         ? "Broker-staged Market DAY"
                         : `${percent(Number(cfg.max_drift))} legacy limit price band`}
                     </dd>
@@ -1267,16 +1318,20 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <div>
                     <dt>Funding</dt>
                     <dd>
-                      {cfg.funding_policy === "paper_margin"
-                        ? "Paper margin"
-                        : "Cash-funded"}
+                      {live
+                        ? "Margin for staging only"
+                        : cfg.funding_policy === "paper_margin"
+                          ? "Paper margin"
+                          : "Cash-funded"}
                     </dd>
                   </div>
                 </dl>
                 <p>
-                  {cfg.funding_policy === "paper_margin"
-                    ? "Buys and sells can be staged together. A simulated debit can remain overnight."
-                    : "Buys that depend on sale proceeds are deferred."}
+                  {live
+                    ? "Cash-sized targets. Sales can fill late or fail and leave a real debit."
+                    : cfg.funding_policy === "paper_margin"
+                      ? "Buys and sells can be staged together. A simulated debit can remain overnight."
+                      : "Buys that depend on sale proceeds are deferred."}
                 </p>
               </div>
               <div className="paper-policy-limits">
@@ -1303,9 +1358,9 @@ export default function PaperWorkspace({ state }: { state: State }) {
               <details className="details paper-policy-details">
                 <summary>Rebalance timing & account requirements</summary>
                 <p>
-                  Use a dedicated long-only stock paper account. Your intended
-                  starting balance is $100,000; refreshing shows the broker’s
-                  actual balance.
+                  Use a dedicated long-only stock {env} account. Planned
+                  starting balance {live ? "$30,000" : "$100,000"}. Refresh for
+                  the actual balance.
                 </p>
                 {!archivedStrategy && (
                   <p>
@@ -1313,7 +1368,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
                       ? "Ideally, prepare at month-end after the final session’s data is available and stage before the next regular open. If you miss it, prepare a manual catch-up after a later session’s data is available, for an open within seven calendar days of the originally scheduled open."
                       : selectedStrategy?.variant_of
                         ? "Prepare and approve after data is available for the final trading session of the week and before the next regular open. Automatic preparation uses the same window and requires separate approval."
-                        : cfg.execution_version === "paper-broker-market-day-v1"
+                        : cfg.execution_version ===
+                            `${env}-broker-market-day-v1`
                           ? "Prepare and approve outside market hours. Keep Aperture open until every instruction is confirmed accepted at Alpaca, then you may close the app. Closing does not cancel broker-held orders. The next launch checks actual fills before another rebalance."
                           : cfg.mode === "automatic"
                             ? "Automatic weekly preparation runs after the week’s final market close and submits in the next regular session, only under explicit automatic paper approval. Keep the worker running through execution and any settlement wait."
@@ -1384,8 +1440,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
         <Notice>
           <ShieldCheck size={16} />
           {archivedStrategy
-            ? "Historical paper approval recorded"
-            : "Paper approval recorded"}{" "}
+            ? `Historical ${env} approval recorded`
+            : `${label} approval recorded`}{" "}
           {new Date(data.approval.created_at).toLocaleString()}.{" "}
           {!archivedStrategy &&
             `Automatic execution: ${data.approval.allow_automatic ? "permitted" : "not permitted"}. `}
@@ -1420,8 +1476,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 {catchUp
                   ? "Prepare month-end catch-up"
                   : monthly
-                    ? "Prepare month-end paper review"
-                    : "Prepare weekly paper review"}
+                    ? `Prepare month-end ${env} review`
+                    : `Prepare weekly ${env} review`}
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
             )}
@@ -1465,12 +1521,13 @@ export default function PaperWorkspace({ state }: { state: State }) {
               <>
                 <div className="paper-plan-summary">
                   <label className="paper-plan-picker">
-                    Saved paper plan
+                    Saved {env} plan
                     <select
                       value={p.id}
                       onChange={(e) => {
                         setSelected(e.target.value);
                         setAcknowledgedPlan(null);
+                        setConfirmation("");
                       }}
                     >
                       {data?.plans?.map((plan) => (
@@ -1559,13 +1616,29 @@ export default function PaperWorkspace({ state }: { state: State }) {
                       />
                       {p.staged_orders?.length === 0
                         ? "I reviewed the plan and confirm there are no orders to stage."
-                        : p.staged_orders
-                          ? `I reviewed this plan and approve its Market DAY PAPER orders. I accept price gaps, fixed dollar buys and ${p.config?.funding_policy === "paper_margin" ? "paper margin use, including a possible overnight debit" : "the deferred amounts shown"}.`
-                          : "I reviewed this plan and approve its following-session PAPER orders within the displayed policy and price bounds."}
+                        : live
+                          ? "I reviewed these real Market DAY orders and accept price gaps, partial fills and potential margin interest."
+                          : p.staged_orders
+                            ? `I reviewed this plan and approve its Market DAY PAPER orders. I accept price gaps, fixed dollar buys and ${live || p.config?.funding_policy === "paper_margin" ? "paper margin use, including a possible overnight debit" : "the deferred amounts shown"}.`
+                            : "I reviewed this plan and approve its following-session PAPER orders within the displayed policy and price bounds."}
                     </label>
+                    {live && (
+                      <label className="live-phrase">
+                        Type STAGE LIVE {p.id.slice(0, 8)} to confirm this
+                        review
+                        <input
+                          autoComplete="off"
+                          value={confirmation}
+                          onChange={(e) => setConfirmation(e.target.value)}
+                        />
+                      </label>
+                    )}
                     <button
                       className="button"
                       disabled={
+                        (live &&
+                          (confirmation !== `STAGE LIVE ${p.id.slice(0, 8)}` ||
+                            !!p.deferred_buys?.length)) ||
                         !ack ||
                         !data?.approval ||
                         !!cfg.paused ||
@@ -1574,7 +1647,9 @@ export default function PaperWorkspace({ state }: { state: State }) {
                       onClick={() =>
                         action.mutate({
                           path: `/plans/${p.id}/approve`,
-                          body: { acknowledge: ack },
+                          body: live
+                            ? { acknowledge: ack, confirmation }
+                            : { acknowledge: ack },
                         })
                       }
                     >
@@ -1583,8 +1658,10 @@ export default function PaperWorkspace({ state }: { state: State }) {
                         : action.isPending && p.staged_orders
                           ? "Confirming acceptance at Alpaca…"
                           : p.staged_orders
-                            ? "Approve & stage at Alpaca"
-                            : "Approve paper rebalance"}
+                            ? live
+                              ? "Submit real orders to Alpaca"
+                              : "Approve & stage at Alpaca"
+                            : `Approve ${env} rebalance`}
                     </button>
                   </div>
                 )}
@@ -1647,15 +1724,15 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 )}
                 <button
                   className="button small secondary"
-                  onClick={() => download(`paper-plan-${p.id}.json`, p)}
+                  onClick={() => download(`${env}-plan-${p.id}.json`, p)}
                 >
                   <Download size={15} />
-                  Export frozen paper plan
+                  Export frozen {env} plan
                 </button>
                 <p className="digest">Source fingerprint: {p.source_digest}</p>
               </>
             ) : (
-              <p className="paper-review-empty">No saved paper plans yet.</p>
+              <p className="paper-review-empty">No saved {env} plans yet.</p>
             )}
           </div>
         </section>
@@ -1785,7 +1862,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
       {data && !!orderHistory.length && (
         <DisclosureCard
           id="paper-order-lifecycle"
-          title="Paper order lifecycle"
+          title={`${label} order lifecycle`}
           summary={`${orderHistory.length} recorded · ${data.uncertain_order_ids?.length ? `${data.uncertain_order_ids.length} uncertain` : "Fills, prices & broker status"}`}
         >
           <p className="card-body">
@@ -1795,7 +1872,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
           <div
             className="table-scroll"
             role="region"
-            aria-label="Recorded paper orders"
+            aria-label={`Recorded ${env} orders`}
             tabIndex={0}
           >
             <table>
@@ -1906,7 +1983,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
       {!!data?.events?.length && (
         <DisclosureCard
           id="paper-activity"
-          title="Paper activity"
+          title={`${label} activity`}
           summary="Latest account and order events"
         >
           <div className="card-body">
@@ -1937,7 +2014,8 @@ function Approval({
   monthly: boolean;
 }) {
   const [ack, setAck] = useState(false);
-  const phrase = `APPROVE PAPER ${cfg.strategy_id} ${cfg.strategy_version}`;
+  const { env, live } = useEnvironment();
+  const phrase = `APPROVE ${env.toUpperCase()} ${cfg.strategy_id} ${cfg.strategy_version}`;
   return (
     <section
       className="card"
@@ -1948,10 +2026,10 @@ function Approval({
       <div className="card-header">
         <div>
           <span className="eyebrow">YOUR EXPLICIT DECISION</span>
-          <h2 id="paper-approval-title">Approve this strategy for paper use</h2>
+          <h2 id="paper-approval-title">Approve this strategy for {env} use</h2>
           <p>
             Approval binds this strategy version, risk policy, universe and
-            checked paper account.
+            checked {env} account.
           </p>
         </div>
       </div>
@@ -1972,9 +2050,12 @@ function Approval({
         <Notice>
           Research results do not prove profitability. Historical membership,
           departed stocks, annual-filing timing/share basis and static sectors
-          remain limited. This permission manages the dedicated paper account’s
-          approved universe. No live approval is included.
-          {cfg.execution_version === "paper-broker-market-day-v1" &&
+          remain limited.{" "}
+          {live
+            ? "This authorizes a strategy for a dedicated Live account. Each real batch requires separate confirmation. Market orders have no price cap and failed sales can cause margin interest."
+            : "This permission manages the dedicated paper account’s approved universe. No live approval is included."}
+          {!live &&
+            cfg.execution_version === `${env}-broker-market-day-v1` &&
             ` This policy stages Market DAY orders before the open without a price cap. Fills can gap beyond references. ${cfg.funding_policy === "paper_margin" ? "Paper margin may fund buys before sales fill, and a simulated debit can remain overnight. The cash reserve is a reference target, not a guaranteed final balance." : "Buy dollar budgets use available cash; sale-dependent amounts remain deferred."}`}
         </Notice>
         <label>
@@ -1984,7 +2065,7 @@ function Approval({
             minLength={10}
             maxLength={2000}
             required
-            placeholder="Record the research and validation you reviewed, risks and reasons for this paper experiment."
+            placeholder="Record the research and validation you reviewed, risks and reasons for this strategy."
           />
         </label>
         <label>
@@ -2004,22 +2085,110 @@ function Approval({
             onChange={(e) => setAck(e.target.checked)}
           />
           I accept these research/data limits and the displayed policy for this
-          dedicated, long-only PAPER account
-          {cfg.funding_policy === "paper_margin"
-            ? ", including simulated margin and possible overnight debit"
-            : ", without margin borrowing"}
+          dedicated, long-only {env.toUpperCase()} account
+          {live
+            ? ", including real losses and possible margin interest"
+            : cfg.funding_policy === "paper_margin"
+              ? ", including simulated margin and possible overnight debit"
+              : ", without margin borrowing"}
           .
         </label>
-        <label className="check-label">
-          <input type="checkbox" name="allow_automatic" />
-          Also permit automatic {monthly ? "month-end" : "weekly"} PAPER
-          preparation and staging under this exact policy while Aperture is
-          open.
-        </label>
+        {!live && (
+          <label className="check-label">
+            <input type="checkbox" name="allow_automatic" />
+            Also permit automatic {monthly ? "month-end" : "weekly"} PAPER
+            preparation and staging under this exact policy while Aperture is
+            open.
+          </label>
+        )}
         <button className="button" disabled={!connected || !ack || busy}>
-          Record paper strategy approval
+          Record {env} strategy approval
         </button>
       </form>
+    </section>
+  );
+}
+
+function LiveConnection({ connected }: { connected: boolean }) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setError("");
+    setBusy(true);
+    form.reset();
+    try {
+      // Keep secrets out of mutation caches, URLs and local storage.
+      await api("/live/connection", {
+        key: fields.get("key"),
+        secret: fields.get("secret"),
+      });
+      await Promise.all(
+        ["live", "state"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Connection failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="card live-connection">
+      <div className="card-header">
+        <div>
+          <span className="eyebrow">LIVE · REAL MONEY</span>
+          <h2>{connected ? "Alpaca Live" : "Connect Alpaca Live"}</h2>
+          <p>
+            Manual trading only. Connecting starts a read-only account refresh.
+            Every rebalance requires separate confirmation.
+          </p>
+        </div>
+        <Badge>{connected ? "Keys saved" : "Not connected"}</Badge>
+      </div>
+      <details className="card-body details" open={!connected}>
+        <summary>
+          {connected
+            ? "Replace keys for the same account"
+            : "Live API credentials"}
+        </summary>
+        <form className="form" onSubmit={connect} autoComplete="off">
+          <p>
+            Generate a key pair in the Live account on your Alpaca dashboard.
+            Aperture stores it in macOS Keychain. Your Paper keys stay separate.
+          </p>
+          <label>
+            Live API key ID
+            <input
+              type="password"
+              name="key"
+              minLength={8}
+              maxLength={256}
+              required
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            Live secret key
+            <input
+              name="secret"
+              type="password"
+              required
+              minLength={8}
+              maxLength={256}
+              autoComplete="new-password"
+            />
+          </label>
+          <button className="button" disabled={busy}>
+            {busy ? "Verifying account…" : "Verify & save Live keys"}
+          </button>
+          {error && <Notice error>{error}</Notice>}
+        </form>
+      </details>
     </section>
   );
 }
