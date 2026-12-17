@@ -1,6 +1,6 @@
 """Bound screen payloads without changing persisted research or full exports."""
 
-from .domain import ResearchError
+from .domain import COMBINED_YIELD, ResearchError, strategy
 from .metrics import windows_with_attribution
 
 
@@ -48,7 +48,16 @@ def dataset_view(dataset: dict) -> dict:
     return {**dataset, "metadata": meta}
 
 
+def result_label(result: dict) -> dict:
+    """Display the renamed strategy without changing frozen results or exports."""
+    saved = result.get("strategy") or {}
+    if saved.get("id") != COMBINED_YIELD:
+        return result
+    return {**result, "strategy": {**saved, "name": strategy(COMBINED_YIELD)["name"]}}
+
+
 def result_view(result: dict, path: str) -> dict:
+    result = result_label(result)
     if "curve" not in result:
         return result
     from .exposure import summarize

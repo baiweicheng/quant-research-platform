@@ -23,6 +23,7 @@ from .broker import (
 from .domain import (
     ARCHIVED_STRATEGIES,
     CENT,
+    DRAWDOWN_BUFFER_IDS,
     HIDDEN_STRATEGIES,
     MAX_PORTFOLIO_POSITIONS,
     ONE,
@@ -946,7 +947,7 @@ def prepare(store, job, progress, broker):
     recipe = configured_strategy(cfg)
     earnings_weighted = recipe["id"] == EARNINGS_WEIGHTED_DIVERSIFICATION
     anchor = recipe["id"] in PAPER_ANCHOR_IDS
-    buffered = recipe["id"] == "drawdown_state_buffer"
+    buffered = recipe["id"] in DRAWDOWN_BUFFER_IDS
     uses_close_weights = earnings_weighted or recipe["id"] == OPERATING_EFFICIENCY
     payload = job["payload"]
     if cfg["hash"] != payload.get("config_hash"):

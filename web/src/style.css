@@ -875,6 +875,31 @@ td small {
   margin-top: 4px;
   font-size: var(--font-caption);
 }
+.saved-backtests {
+  table-layout: fixed;
+  min-width: 680px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.saved-backtests :is(th, td) {
+  padding-inline: clamp(8px, 1.1vw, 14px);
+}
+.saved-backtests th:first-child {
+  width: 84px;
+}
+.saved-backtests th:nth-child(3) {
+  width: 23%;
+}
+.saved-backtests th:nth-child(4) {
+  width: 18%;
+}
+.saved-backtests th:nth-child(5) {
+  width: 13%;
+}
+.saved-backtests :is(th, td):last-child {
+  width: 116px;
+  white-space: nowrap;
+}
 td > .badge {
   margin-left: 8px;
 }

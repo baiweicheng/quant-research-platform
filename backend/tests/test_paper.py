@@ -1814,7 +1814,12 @@ def test_research_only_paper_config_keeps_history_and_blocks_new_actions(
 
 
 @pytest.mark.parametrize(
-    "identifier", ["drawdown_state_buffer", "coverage_capped_shareholder_yield"]
+    "identifier",
+    [
+        "drawdown_state_buffer",
+        "coverage_capped_shareholder_yield",
+        domain.COMBINED_YIELD,
+    ],
 )
 def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
     paper, monkeypatch, identifier

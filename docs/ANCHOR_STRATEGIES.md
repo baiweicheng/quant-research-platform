@@ -1,12 +1,12 @@
 # Shareholder-yield portfolios and the OLS tracker
 
-These five v1.0.0 strategies are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening** and **Coverage-Capped Shareholder Yield Satellite**. The combined strategy, Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker are Research only.
+These five v1.0.0 strategies are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening**, **Coverage-Capped Shareholder Yield Satellite** and **Buffered Shareholder Yield**. Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker are Research only.
 
 ## Weekly paper reviews
 
-Choose one strategy under **Portfolio → Paper portfolio → Edit settings**. Both use **S&P 500 only**. Preparation checks the current roster, sectors and issuer identifiers and captures original annual SEC filings through the decision session. It applies the same publication cutoffs and stock rankings as Research. Paper preparation stops if market coverage is below 95% or fewer than 95% of eligible listings have complete annual inputs. The plan retains a reference to the captured filing evidence.
+Choose one strategy under **Portfolio → Paper portfolio → Edit settings**. All three use **S&P 500 only**. Preparation checks the current roster, sectors and issuer identifiers and captures original annual SEC filings through the decision session. It applies the same publication cutoffs and stock rankings as Research. Paper preparation stops if market coverage is below 95% or fewer than 95% of eligible listings have complete annual inputs. The plan retains a reference to the captured filing evidence.
 
-Drawdown-State starts with empty sleeves. Later reviews retain only stocks still held from each sleeve of the latest earlier completed review for the same account and settings. Coverage-Capped selects both sleeves afresh each week. Weekly recovery uses the original frozen targets. Review combined share-class exposure before approving any plan.
+Drawdown-State and Buffered Shareholder Yield start with empty sleeves. Later reviews retain only stocks still held from each sleeve of the latest earlier completed review for the same account and settings. Coverage-Capped selects both sleeves afresh each week. Weekly recovery uses the original frozen targets. Review combined share-class exposure before approving any plan.
 
 ## Getting started
 
@@ -25,7 +25,7 @@ The satellite sleeve ranks non-anchor stocks below the initial anchor cutoff thr
 - **Drawdown-State Buffer Widening** retains prior targets among the first 14 anchors by size and first 36 satellites by yield. When SPY closes more than 10% below its highest close over 252 sessions, those thresholds widen to 20 and 54. Fill to eight anchors and twelve satellites.
 - **Anchor 10 + Satellite 10 with Buffer** uses ten stocks in each sleeve, retaining incumbents through ranks 16 and 40.
 - **Coverage-Capped Shareholder Yield Satellite** selects eight anchors and twelve satellites afresh each week. Multiply yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share before ranking.
-- **Drawdown-State Buffer with Coverage-Capped Shareholder-Yield Satellite** selects eight anchors and twelve satellites. Rank satellites by coverage-adjusted yield for both new selections and incumbent retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 within the pool. When SPY closes more than 10% below its trailing 252-session closing high, widen those ranks to 20 and 54. At exactly 10% the normal ranks apply. A dividend exceeding earnings lowers the score but does not force a sale.
+- **Buffered Shareholder Yield** selects eight anchors and twelve satellites. Rank satellites by coverage-adjusted yield for both new selections and incumbent retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 within the pool. When SPY closes more than 10% below its trailing 252-session closing high, widen those ranks to 20 and 54. At exactly 10% the normal ranks apply. A dividend exceeding earnings lowers the score but does not force a sale.
 
 Original 10-K values are grouped by fiscal year-end and gated by the modeled next-session publication cutoff. Reports older than 550 days from fiscal year-end expire. Use current and beginning assets from the same accession. Diluted EPS is adjusted for subsequent splits. The historical archive uses the platform's lightweight EPS policy, including available combined basic/diluted and continuing-operations tags. Unequal share units without verified amounts, conflicting facts and unavailable fields stay missing. The missing market-cap or yield component receives percentile 0.35.
 
@@ -33,7 +33,7 @@ Original 10-K values are grouped by fiscal year-end and gated by the modeled nex
 
 ## Validating the combined strategy
 
-In **Research → Validation**, select **Drawdown-State Buffer with Coverage-Capped Shareholder-Yield Satellite** and a prepared historical S&P 500 snapshot. A snapshot already prepared for Coverage-Capped with the same end date has the required annual inputs. Earlier snapshots may show only the parent strategies in the filing coverage list. The combined strategy uses the same coverage measure.
+In **Research → Validation**, select **Buffered Shareholder Yield** and a prepared historical S&P 500 snapshot. A snapshot already prepared for Coverage-Capped with the same end date has the required annual inputs. Earlier snapshots may show only the parent strategies in the filing coverage list. The combined strategy uses the same coverage measure.
 
 For the standard development split, start on January 3, 2017 and set the final test to start on January 2, 2024. Choose the final session covered by your inputs as the end date. Freeze the protocol and run development validation. The five trials cover the baseline, three forward windows and higher costs. Each starts without incumbents. Review any prior date exposure before choosing **Release final test once**. Release consumes the reserved test even if it fails. See [Validation](RESEARCH_VALIDATION.md) for date reservations.
 

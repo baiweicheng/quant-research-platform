@@ -31,7 +31,7 @@ from .domain import (
     strategy,
 )
 from .ingest import MAX_BYTES, TEMPLATE, parse_csv
-from .presentation import dataset_view, decision_view, result_view
+from .presentation import dataset_view, decision_view, result_label, result_view
 from .store import Store
 
 
@@ -192,8 +192,16 @@ def create_app(
             "strategies": [s for s in STRATEGIES if s["id"] not in ARCHIVED_STRATEGIES],
             "allocation_policy": allocation_limits(),
             "jobs": store.jobs(exclude_strategies=HIDDEN_STRATEGIES),
-            "runs": store.results("backtest", exclude_strategies=HIDDEN_STRATEGIES),
-            "reviews": store.results("review", exclude_strategies=HIDDEN_STRATEGIES),
+            "runs": [
+                result_label(row)
+                for row in store.results(
+                    "backtest", exclude_strategies=HIDDEN_STRATEGIES
+                )
+            ],
+            "reviews": [
+                result_label(row)
+                for row in store.results("review", exclude_strategies=HIDDEN_STRATEGIES)
+            ],
             "account": {
                 "connected": bool(snapshot),
                 "planning_capital": "100000",

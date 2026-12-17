@@ -9,7 +9,13 @@ import numpy as np
 
 from . import calendar, dated_sectors, membership
 from .annual_signal_data import issuer_at
-from .domain import COMBINED_YIELD, OLS_TRACKER, RankedStock, ResearchError
+from .domain import (
+    COMBINED_YIELD,
+    DRAWDOWN_BUFFER_IDS,
+    OLS_TRACKER,
+    RankedStock,
+    ResearchError,
+)
 from .portfolio import target_weights
 from .price_volume_strategies import midrank
 from .reference_signals import WeeklyMarket, original_pair, require_inputs
@@ -276,7 +282,7 @@ class AnchorStrategy(WeeklyMarket):
         n, ka, ks = 8, 0, 0
         if self.identifier == "anchor_satellite_buffer":
             n, ka, ks = 10, 16, 40
-        elif self.identifier in ("drawdown_state_buffer", COMBINED_YIELD):
+        elif self.identifier in DRAWDOWN_BUFFER_IDS:
             t = universe.t
             spy = self.close[t - 251 : t + 1, self.columns["SPY"]]
             if not np.isfinite(spy).all():

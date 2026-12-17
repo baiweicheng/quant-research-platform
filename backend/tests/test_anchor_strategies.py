@@ -38,7 +38,11 @@ def prepared(tmp_path_factory):
 def test_weekly_paper_scope_and_next_open(prepared, identifier):
     store, base, ready = prepared
     recipe = runnable_strategy(identifier)
-    if identifier in ("drawdown_state_buffer", "coverage_capped_shareholder_yield"):
+    if identifier in (
+        "drawdown_state_buffer",
+        "coverage_capped_shareholder_yield",
+        COMBINED_YIELD,
+    ):
         assert paper_strategy(identifier)["paper_sp500_only"]
     else:
         with pytest.raises(ResearchError, match="research only"):
@@ -104,7 +108,7 @@ def test_combined_uses_adjusted_ranks_for_entry_and_retention(
 ):
     store, _, ready = prepared
     recipe = runnable_strategy(COMBINED_YIELD)
-    assert recipe["research_only"] and recipe["requires_filing_signals"]
+    assert not recipe["research_only"] and recipe["requires_filing_signals"]
     dataset = research_dataset(store, ready["id"], recipe, end=END)
     model = AnchorStrategy(dataset, COMBINED_YIELD)
     day = date(2024, 4, 12)
@@ -190,3 +194,15 @@ def test_buffer_boundaries_sector_cap_and_ridge_solution():
     np.testing.assert_allclose(w, 0.97 / 20, rtol=0.001)
     with pytest.raises(ResearchError):
         eliminate(np.zeros_like(x), y)
+
+
+def test_saved_combined_label_preserves_frozen_recipe():
+    from aperture.presentation import result_label, result_view
+
+    saved = {"strategy": {"id": COMBINED_YIELD, "name": "Original", "version": "1.0.0"}}
+    for displayed in (result_label(saved), result_view(saved, "/results/old")):
+        assert displayed["strategy"] == {
+            **saved["strategy"],
+            "name": "Buffered Shareholder Yield",
+        }
+    assert saved["strategy"]["name"] == "Original"

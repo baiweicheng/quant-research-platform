@@ -237,7 +237,7 @@ export default function Research({
             }
           >
             <div className="table-scroll">
-              <table>
+              <table className="saved-backtests">
                 <thead>
                   <tr>
                     <th>Compare</th>
