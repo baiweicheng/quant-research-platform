@@ -169,6 +169,14 @@ class Universe:
             and np.isfinite(self.prices[i])
             and self.sectors[s] != "Unknown"
         ]
+        unavailable = roster - set(self.eligible)
+        self.exclusions = [
+            {
+                "symbol": s,
+                "reason": "Missing market history, dated label or verified listing.",
+            }
+            for s in sorted(unavailable)
+        ]
         self.audit = {
             "roster": len(roster),
             "eligible": len(roster),
@@ -222,12 +230,29 @@ class Universe:
                 & np.isfinite(dps)
             )
             set_eligible = set(self.eligible)
+            self.audit["filings"] = int(
+                (np.isfinite(income) & np.isfinite(eps) & np.isfinite(growth)).sum()
+            )
             self.audit["complete_filings"] = sum(
                 bool(ok) and s in set_eligible for s, ok in zip(self.names, complete)
             )
+            for i, symbol in enumerate(self.names):
+                if symbol in set_eligible and not complete[i]:
+                    reason = (
+                        "Unverified ordinary payouts or missing price history."
+                        if not np.isfinite(dps[i])
+                        else "Incomplete annual filing inputs."
+                    )
+                    self.exclusions.append({"symbol": symbol, "reason": reason})
+            self.eligible = [
+                s for s, ok in zip(self.names, complete) if ok and s in set_eligible
+            ]
             if adjusted:
                 sy *= np.minimum(1, eps / dps)
-        size = (percentile(cap) + midrank(self.liquidity)) / 2
+        # An excluded listing must not move another listing's rank.
+        members = set(self.eligible)
+        valid = np.array([s in members for s in self.names], dtype=bool)
+        size = (percentile(cap[valid]) + midrank(self.liquidity[valid])) / 2
         for field, values in {
             "income": income,
             "eps": eps,
@@ -237,7 +262,9 @@ class Universe:
         }.items():
             self.audit[field] = int(np.isfinite(values).sum())
         self.audit.update(reasons)
-        return dict(zip(self.names, size)), dict(zip(self.names, percentile(sy)))
+        return dict(zip(self.eligible, size, strict=True)), dict(
+            zip(self.eligible, percentile(sy[valid]), strict=True)
+        )
 
     def tracker_inputs(self):
         m, t = self.market, self.t
@@ -278,6 +305,11 @@ class AnchorStrategy(WeeklyMarket):
             raise ResearchError(
                 "No complete annual size and yield inputs. Refresh annual filing signals in Data."
             )
+        audit = universe.audit
+        if audit["complete_filings"] * 100 < audit["roster"] * 95:
+            raise ResearchError(
+                f"{day}: only {audit['complete_filings']}/{audit['roster']} members have joint market, filing and ordinary payout inputs. At least 95% required. Update the dataset before retrying."
+            )
         ordered = sorted(universe.eligible, key=lambda s: -size[s])
         n, ka, ks = 8, 0, 0
         if self.identifier == "anchor_satellite_buffer":
@@ -294,7 +326,14 @@ class AnchorStrategy(WeeklyMarket):
         pool = [s for s in ordered[n:150] if s not in anchors]
         pool.sort(key=lambda s: -sy[s])
         satellites = sleeve(pool, self.satellites, ks, 20 - n, universe.sectors)
-        universe.audit.update(anchors=anchors, satellites=satellites, ka=ka, ks=ks)
+        universe.audit.update(
+            anchors=anchors,
+            satellites=satellites,
+            ka=ka,
+            ks=ks,
+            size_ranks={s: i for i, s in enumerate(ordered, 1)},
+            yield_ranks={s: i for i, s in enumerate(pool, 1)},
+        )
         scales = dict.fromkeys(anchors, 1.24) | dict.fromkeys(satellites, 0.64)
         return anchors + satellites + [s for s in ordered if s not in scales], scales
 
@@ -351,13 +390,19 @@ class AnchorStrategy(WeeklyMarket):
             weight_scales={s: Decimal(str(scales.get(s, 1))) for s in order},
         )
         if self.identifier != OLS_TRACKER:
-            if audit["complete_filings"] * 100 < audit["covered"] * 95:
-                notes.append(
-                    "Fewer than 95% of eligible listings have complete annual inputs on some dates. Missing size or yield components use the specified 35th percentile."
-                )
+            for field in ("size_ranks", "yield_ranks"):
+                audit[field] = {
+                    s: rank for s, rank in audit[field].items() if s in targets
+                }
             self.anchors = set(audit["anchors"]) & targets.keys()
             self.satellites = set(audit["satellites"]) & targets.keys()
-        return [r for r in ranked if r.symbol in targets], [], targets, notes, audit
+        return (
+            [r for r in ranked if r.symbol in targets],
+            universe.exclusions,
+            targets,
+            notes,
+            audit,
+        )
 
     def weekly_review(self, latest, policy):
         require_inputs(self.dataset, latest, self.identifier)

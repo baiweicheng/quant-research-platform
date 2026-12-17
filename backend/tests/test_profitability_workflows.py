@@ -39,7 +39,10 @@ def test_readonly_paper_prepare_acquires_corrected_profitability(tmp_path, monke
         {"TMO": "Health Care", "CNC": "Health Care"},
         "Deterministic test prices",
         "fixture-prices",
-        {"provider": "alpaca"},
+        {
+            "provider": "alpaca",
+            "identity_resolution": {s: {"listing_id": "asset-" + s} for s in bars},
+        },
     )
     store.save_dataset(ds, b"price fixture", [])
     companies = {

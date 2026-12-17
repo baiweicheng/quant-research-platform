@@ -310,6 +310,9 @@ class Store:
                     "bars": [
                         {
                             **vars(bar),
+                            "ordinary_dividend": str(bar.ordinary_dividend)
+                            if bar.ordinary_dividend is not None
+                            else None,
                             "session": str(bar.session),
                             "pay_date": str(bar.pay_date) if bar.pay_date else None,
                             "available_at": bar.available_at.isoformat()
@@ -451,6 +454,8 @@ class Store:
                 if key not in item:
                     continue
                 item[key] = decimal(item[key])
+            if item.get("ordinary_dividend") is not None:
+                item["ordinary_dividend"] = decimal(item["ordinary_dividend"])
             bar = Bar(**item)
             bars.setdefault(bar.symbol, []).append(bar)
         fundamentals = {}

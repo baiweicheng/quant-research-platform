@@ -89,14 +89,16 @@ class PayoutStability(WeeklyIncomeResearch):
             if len(pool) == LIQUID_POOL:
                 break
 
-        usable = 0
+        unavailable = []
         scores = {}
         for name in sorted(pool):
             column = self.index[name]
             if not self.closes[row, column] > 0:
+                unavailable.append(name)
                 continue
             valid, signal = self._signals(row, column)
-            usable += valid
+            if not valid:
+                unavailable.append(name)
             if signal is not None:
                 scores[name] = signal
         payout_ranks = percentile_ranks({name: v[0] for name, v in scores.items()})
@@ -154,7 +156,8 @@ class PayoutStability(WeeklyIncomeResearch):
             {
                 **audit,
                 "pool": len(pool),
-                "usable": usable,
+                "usable": len(pool) - len(unavailable),
+                "pool_unavailable": unavailable,
                 "dividend_pattern_eligible": len(scores),
             },
         )

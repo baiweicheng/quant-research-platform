@@ -1,7 +1,7 @@
 """Supported security cessations and the price paths a portfolio can need."""
 
-from datetime import date, timedelta
 from dataclasses import replace
+from datetime import date, timedelta
 
 from . import calendar
 from .domain import ZERO, decimal
@@ -51,6 +51,21 @@ def complete_consideration(event):
         return False
     if event["kind"] == "cash_mergers":
         return cash > ZERO or zero_recovery(event)
+    if event["kind"] == "stock_and_cash_mergers":
+        # Includes old snapshots whose normalizer defaulted missing cash to 0.
+        native = event.get("source_record")
+        if (
+            native is not None
+            and not (
+                event.get("reviewed_evidence") or event.get("reviewed_market_timing")
+            )
+            and (
+                native.get("cash_rate") in (None, "")
+                or decimal(native["cash_rate"]) != cash
+            )
+        ):
+            return False
+        return bool(stock) and cash > ZERO
     return bool(stock)
 
 

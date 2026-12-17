@@ -24,6 +24,34 @@ def is_market_batch(cfg):
 
 
 DELIVERY_MARGIN = timedelta(seconds=10)
+
+
+def lead_time(count):
+    # Shared 0.36s request pacer, six calls per additional order plus a
+    # full account check, network headroom and the final delivery margin.
+    return DELIVERY_MARGIN + timedelta(seconds=30 + 6 * count)
+
+
+def batch_status(p, saved):
+    own = {o["client_id"]: o for o in saved if o["plan_id"] == p["id"]}
+    counts = {"accepted": 0, "filled": 0, "unresolved": 0, "unsent": 0, "ended": 0}
+    for instruction in p["staged_orders"]:
+        state = own.get(instruction["client_order_id"], {}).get("state")
+        key = (
+            "unsent"
+            if state in (None, "not_sent")
+            else "filled"
+            if state == "filled"
+            else "accepted"
+            if state in ACCEPTED
+            else "ended"
+            if state in TERMINAL
+            else "unresolved"
+        )
+        counts[key] += 1
+    return counts
+
+
 ACCEPTED = {
     "accepted",
     "new",
@@ -49,7 +77,10 @@ def instructions(identifier, cfg, snapshot, changes, targets):
         (
             min(
                 decimal(snapshot.get("buying_power", "0")),
-                decimal(snapshot["cash"]) + sale_reference - reserve,
+                decimal(snapshot["cash"])
+                - decimal(snapshot.get("recent_funding_reserve", "0"))
+                + sale_reference
+                - reserve,
             )
             if margin
             else min(decimal(snapshot["cash"]), decimal(snapshot["spendable_cash"]))
@@ -139,12 +170,45 @@ def empty_batch_state(deferred):
     return "complete", "No trades needed. No orders were sent to Alpaca."
 
 
-def fill_check(store, broker, *, performance=True):
+def fill_check(store, broker, *, performance=True, recover_interrupted=False):
     from .paper import account_orders, plans, reconcile
 
     snapshot = reconcile(store, broker, performance=performance)
     batches = plans(store)
     saved = account_orders(store, snapshot["account_key"], batches=batches)
+    if recover_interrupted and store.is_live:
+        # Caller holds the Live session lock. No active submitter can still
+        # own a scheduled/staging plan. Never continue an interrupted POST.
+        from .paper import UTC, pending_plans, set_state
+        from .paper import datetime as wall_clock
+
+        pending_plans(store, batches, wall_clock.now(UTC))
+        for p in batches:
+            if (
+                p["account_key"] == snapshot["account_key"]
+                and is_market_batch(p["config"])
+                and p["state"] in {"scheduled", "staging", "waiting_reconciliation"}
+            ):
+                counts = batch_status(p, saved)
+                if counts["accepted"] and not (
+                    counts["unsent"] or counts["unresolved"] or counts["ended"]
+                ):
+                    set_state(
+                        store,
+                        p["id"],
+                        "broker_staged",
+                        "All instructions reconciled at the broker. Check outstanding fills.",
+                        expected_state=p["state"],
+                    )
+                if counts["unsent"] or counts["unresolved"]:
+                    set_state(
+                        store,
+                        p["id"],
+                        "blocked",
+                        "Staging interrupted. Reconcile all orders and review remaining trades separately. No automatic retry.",
+                        expected_state=p["state"],
+                    )
+        batches = plans(store)
     update_fill_check(store, snapshot, saved, batches)
     return snapshot
 
@@ -344,6 +408,7 @@ def _execute(store, p, broker, at):
         reconcile,
         require_runnable_plan,
         set_state,
+        verify_asset,
     )
 
     require_runnable_plan(p)
@@ -357,13 +422,16 @@ def _execute(store, p, broker, at):
     from .paper import UTC
     from .paper import datetime as wall_clock
 
+    time_required = lead_time(len(intended)) if not count else DELIVERY_MARGIN
     expired = (
         "The staging deadline has passed. Existing accepted orders remain at Alpaca. "
         "Reconcile and prepare a fresh review for remaining instructions."
     )
+    if not count:
+        expired = "Too little time to stage the entire batch before the open. No orders sent. Prepare a fresh review."
     if (
         count < len(intended)
-        and max(at, wall_clock.now(UTC)) + DELIVERY_MARGIN >= deadline
+        and max(at, wall_clock.now(UTC)) + time_required >= deadline
     ):
         set_state(store, p["id"], "expired", expired, expected_state=p["state"])
         return
@@ -396,13 +464,17 @@ def _execute(store, p, broker, at):
         from .live import validate_batch
 
         validate_batch(store, p, snap)
+        # A renamed buy must not strand the sell side. Recheck each asset
+        # again at its turn in case it changes while the batch is in flight.
+        for instruction in intended[1:]:
+            verify_asset(p, broker, instruction["symbol"])
     own = orders(store, p["id"])
     known = {o["client_id"] for o in own}
     if any(o.get("client_order_id") not in known for o in snap["open_orders"]):
         raise ResearchError(
             "An external open order changed the account. Reconcile before staging."
         )
-    if any(o["state"] in {"unknown", "submitting"} for o in own):
+    if any(o["state"] in {"unknown", "submitting", "replacement_pending"} for o in own):
         raise ResearchError(
             "A submission outcome is uncertain. Reconcile by client ID; no blind retry or duplicate order is allowed."
         )
@@ -446,7 +518,7 @@ def _execute(store, p, broker, at):
                 "Waiting for explicit broker acceptance before reporting the batch staged."
             )
         return
-    if max(at, wall_clock.now(UTC)) + DELIVERY_MARGIN >= deadline:
+    if max(at, wall_clock.now(UTC)) + time_required >= deadline:
         set_state(
             store,
             p["id"],
@@ -456,7 +528,14 @@ def _execute(store, p, broker, at):
         )
         return
     request = remaining[0]
-    broker.asset(request["symbol"])
+    verify_asset(p, broker, request["symbol"])
+    for position in snap["positions"]:
+        if not position.get("asset_id") or position["asset_id"] != p.get(
+            "asset_ids", {}
+        ).get(position["symbol"]):
+            raise ResearchError(
+                "Held listing identity changed. Refresh and prepare again."
+            )
     if request["side"] == "buy":
         # Freeze spending independently of sells. Reserve every unfilled order.
         paid = {
@@ -576,7 +655,7 @@ def _execute(store, p, broker, at):
             def before_send():
                 check_permission()
                 broker_now = stamp + timedelta(seconds=time.monotonic() - clock_start)
-                if max(wall_clock.now(UTC), broker_now) + DELIVERY_MARGIN >= deadline:
+                if max(wall_clock.now(UTC), broker_now) + time_required >= deadline:
                     raise SubmissionNotSent(expired)
                 if clock["is_open"] or opening != deadline or stamp >= opening:
                     raise SubmissionNotSent(
@@ -600,7 +679,18 @@ def _execute(store, p, broker, at):
                     (request["client_order_id"],),
                 )
             raise error.__cause__
-        save_receipt((response or {}).get("status", "unknown"), response)
+        if response and (
+            response.get("asset_id") not in (None, p["asset_ids"][request["symbol"]])
+            or response.get("symbol") != request["symbol"]
+            or response.get("client_order_id") != request["client_order_id"]
+            or response.get("side") != request["side"]
+        ):
+            save_receipt("unknown", None)
+            raise ResearchError(
+                "Order identity mismatch. Reconcile directly with the broker."
+            )
+        state = (response or {}).get("status", "unknown")
+        save_receipt("replacement_pending" if state == "replaced" else state, response)
     if status == "unknown":
         raise ResearchError(
             "Submission outcome is uncertain. Reconcile the saved client ID before doing anything else; no duplicate retry will be sent."

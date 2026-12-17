@@ -287,7 +287,7 @@ def test_resolved_prior_expiry_does_not_leave_a_later_completed_batch_in_attenti
 def test_sales_do_not_fund_simultaneous_buys_or_assumed_sector_capacity(
     staged, monkeypatch
 ):
-    store, broker, _ = staged
+    _store, broker, _ = staged
     broker.cash, broker.held = D(5000), {"AAPL": D(950)}
     monkeypatch.setattr(
         "aperture.paper.rank", lambda *a: ([RankedStock("MSFT", 1, "Technology")], [])
@@ -696,6 +696,8 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
                 200,
                 json={
                     "class": "us_equity",
+                    "symbol": path.split("/")[-1],
+                    "id": "asset-" + path.split("/")[-1],
                     "status": "active",
                     "tradable": True,
                     "fractionable": True,
@@ -712,6 +714,13 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
         extended = replace(
             original,
             id="basket-prices",
+            metadata={
+                **original.metadata,
+                "identity_resolution": {
+                    **original.metadata["identity_resolution"],
+                    **{s: {"listing_id": "asset-" + s} for s in symbols},
+                },
+            },
             digest="basket-prices",
             bars={
                 **original.bars,
@@ -741,6 +750,7 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
 
         def replace_batch(sells, buys):
             p = prepared((store, fixture, configuration(store)))
+            p["asset_ids"].update({s: "asset-" + s for s in symbols})
             p["staged_orders"] = [
                 {
                     "client_order_id": f"{p['id']}-{i}",

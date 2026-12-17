@@ -53,6 +53,7 @@ export type PaperSnapshot = AccountCash & {
   buying_power?: string;
   margin_debit?: string;
   unsettled_sales: string;
+  recent_funding_reserve?: string;
   issues: string[];
   positions: {
     symbol: string;
@@ -97,6 +98,12 @@ type Plan = {
   source_digest: string;
   decision_session: string;
   execute_session: string;
+  stage_before?: string;
+  deadline_passed?: boolean;
+  batch_status?: Record<
+    "accepted" | "filled" | "unresolved" | "unsent" | "ended",
+    number
+  >;
   recovery_of?: string;
   reference_session?: string;
   catch_up?: { original_execution_session: string; reference_session: string };
@@ -248,16 +255,47 @@ export function usePaper() {
     refetchInterval: 2500,
   });
   const checked = query.data?.fill_check?.checked_at;
+  const pendingLive =
+    env === "live" &&
+    !!query.data?.connected &&
+    (query.data.orders.some((o) => !terminalOrderStates.includes(o.state)) ||
+      query.data.plans.some(
+        (p) =>
+          p.deadline_passed ||
+          [
+            "scheduled",
+            "staging",
+            "broker_staged",
+            "waiting_reconciliation",
+          ].includes(p.state),
+      ) ||
+      ["pending", "requested", "attention"].includes(
+        query.data.cancellation?.status ?? "",
+      ));
+  const refresh = useQuery({
+    queryKey: ["live-order-reconciliation", query.data?.snapshot?.account_key],
+    queryFn: () => api("/live/reconcile", {}),
+    enabled: pendingLive,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: true,
+    retry: false,
+  });
   const launchCheck = useQuery({
     queryKey: [`${env}-launch-fill-check`],
     queryFn: () => api(`/${env}/actions/sync`, {}),
     enabled:
+      !pendingLive &&
       !!query.data?.orders.some((o) => o.state !== "planned") &&
       (!checked || Date.now() - new Date(checked).getTime() >= 60000),
     staleTime: Infinity,
     retry: false,
   });
-  return { ...query, launchError: launchCheck.error };
+  return {
+    ...query,
+    launchError: launchCheck.error,
+    pendingLive,
+    refreshError: pendingLive ? refresh.error : null,
+  };
 }
 export function useDailyPaperPerformance(
   accountKey?: string,
@@ -530,6 +568,123 @@ function PaperStatusBadge({
       <Icon size={14} aria-hidden="true" />
       {children}
     </Badge>
+  );
+}
+
+type YieldAudit = {
+  roster: number;
+  labeled: number;
+  covered: number;
+  filings?: number;
+  complete_filings: number;
+  anchors: string[];
+  satellites: string[];
+  size_ranks?: Record<string, number>;
+  yield_ranks?: Record<string, number>;
+  ka: number;
+  ks: number;
+};
+
+function isYieldAudit(value: unknown): value is YieldAudit {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "anchors" in value &&
+    Array.isArray(value.anchors) &&
+    "satellites" in value &&
+    Array.isArray(value.satellites)
+  );
+}
+
+function YieldReview({ plan, audit }: { plan: Plan; audit: YieldAudit }) {
+  const exclusions = plan.excluded ?? [];
+  const orders = new Map(plan.staged_orders?.map((o) => [o.symbol, o]));
+  const names = new Set([
+    ...plan.targets.map((t) => t.symbol),
+    ...orders.keys(),
+    ...plan.account.positions.map((p) => p.symbol),
+  ]);
+  return (
+    <div className="card-body">
+      <p>
+        <strong>
+          {audit.complete_filings} of {audit.roster} members with complete
+          inputs
+        </strong>{" "}
+        · {audit.labeled} labeled · {audit.covered} with market data{" "}
+        {audit.filings != null && <> · {audit.filings} with annual inputs</>}
+      </p>
+      <p>
+        Target cash {percent(Number(plan.cash_weight))}.{" "}
+        {audit.ka
+          ? `Retention cutoffs are size rank ${audit.ka} and yield rank ${audit.ks}.`
+          : "Both baskets are selected afresh."}
+      </p>
+      <div
+        className="table-scroll"
+        role="region"
+        aria-label="Reviewed holdings and orders"
+        tabIndex={0}
+      >
+        <table>
+          <thead>
+            <tr>
+              <th>Stock</th>
+              <th>Basket</th>
+              <th>Size rank</th>
+              <th>Yield rank</th>
+              <th>Target</th>
+              <th>Instruction</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from(names, (symbol) => {
+              const target = plan.targets.find((t) => t.symbol === symbol);
+              const order = orders.get(symbol);
+              return (
+                <tr key={symbol}>
+                  <td>
+                    {symbol}
+                    <small>{target?.sector}</small>
+                  </td>
+                  <td>
+                    {audit.anchors.includes(symbol)
+                      ? "Anchor"
+                      : audit.satellites.includes(symbol)
+                        ? "Satellite"
+                        : target
+                          ? "Substitute"
+                          : "Exit"}
+                  </td>
+                  <td>{audit.size_ranks?.[symbol] ?? "—"}</td>
+                  <td>{audit.yield_ranks?.[symbol] ?? "—"}</td>
+                  <td>{percent(Number(target?.weight ?? 0))}</td>
+                  <td>
+                    {order
+                      ? order.side === "buy"
+                        ? `Buy ${money(order.notional!)}`
+                        : `Sell ${order.qty} shares`
+                      : "No order"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <h4>Exclusions</h4>
+      {exclusions.length ? (
+        <ul>
+          {exclusions.map((e, i) => (
+            <li key={i}>
+              <strong>{e.symbol}</strong> · {e.reason}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No exclusions recorded.</p>
+      )}
+    </div>
   );
 }
 
@@ -886,6 +1041,39 @@ export default function PaperWorkspace({ state }: { state: State }) {
       </div>
       {live && <LiveConnection connected={!!data?.connected} />}
       <MarginStatus {...cash} />
+      {snap && (
+        <Notice
+          error={
+            !!query.refreshError ||
+            !Number.isFinite(Date.parse(snap.checked_at)) ||
+            Date.now() - Date.parse(snap.checked_at) > 90000
+          }
+        >
+          <strong>
+            {query.refreshError ||
+            !Number.isFinite(Date.parse(snap.checked_at)) ||
+            Date.now() - Date.parse(snap.checked_at) > 90000
+              ? "Orders and positions may be stale."
+              : "Broker snapshot."}
+          </strong>{" "}
+          Orders and positions checked{" "}
+          {new Date(snap.checked_at).toLocaleString()}. Cash checked{" "}
+          {new Date(
+            cash.balance?.checked_at ?? snap.checked_at,
+          ).toLocaleString()}
+          .
+          {query.pendingLive &&
+            " Checking outstanding Live orders every 30 seconds while this view is open."}
+          {query.refreshError &&
+            " Refresh failed. Verify outstanding orders directly at Alpaca."}
+          {Number(snap.recent_funding_reserve) > 0 && (
+            <>
+              {" "}
+              Funding held in reserve: {money(snap.recent_funding_reserve!)}.
+            </>
+          )}
+        </Notice>
+      )}
       {query.error && <Notice error>{query.error.message}</Notice>}
       {query.launchError && (
         <Notice error>
@@ -1603,6 +1791,32 @@ export default function PaperWorkspace({ state }: { state: State }) {
                     closing prices. Aim to rebalance at month-end.
                   </Notice>
                 )}
+                {p.batch_status && p.state !== "prepared" && (
+                  <Notice
+                    error={
+                      !!p.batch_status.unresolved || !!p.batch_status.unsent
+                    }
+                  >
+                    {p.batch_status.accepted} accepted and open ·{" "}
+                    {p.batch_status.filled} filled · {p.batch_status.unsent}{" "}
+                    unsent · {p.batch_status.unresolved} unresolved ·{" "}
+                    {p.batch_status.ended} other terminal outcomes
+                  </Notice>
+                )}
+                {p.stage_before && p.state === "prepared" && (
+                  <Notice error={!!p.deadline_passed}>
+                    {p.deadline_passed
+                      ? "Staging window closed. The cutoff was"
+                      : "Start staging before"}{" "}
+                    <strong>
+                      {new Date(p.stage_before).toLocaleString(undefined, {
+                        timeZoneName: "short",
+                      })}
+                    </strong>{" "}
+                    for this batch. Unexpected delays can still interrupt
+                    submissions.
+                  </Notice>
+                )}
                 <PaperPlanDetails key={p.id} plan={p} />
                 {canUsePlan && p.state === "prepared" && (
                   <div className="validation-actions">
@@ -1639,6 +1853,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
                         (live &&
                           (confirmation !== `STAGE LIVE ${p.id.slice(0, 8)}` ||
                             !!p.deferred_buys?.length)) ||
+                        !!p.deadline_passed ||
                         !ack ||
                         !data?.approval ||
                         !!cfg.paused ||
@@ -1702,24 +1917,28 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 {!p.hidden_strategy && (
                   <details className="details">
                     <summary>Signals, filings & excluded stocks</summary>
-                    <SignalAudit
-                      strategyId={p.strategy.variant_of ?? p.strategy.id}
-                      fundamental={[
-                        "quality",
-                        "quality_value",
-                        "value_momentum",
-                      ].includes(p.strategy.id)}
-                      decisions={[
-                        {
-                          session: p.decision_session,
-                          execute_session: p.execute_session,
-                          eligible: p.signals?.length ?? 0,
-                          factor_coverage: p.factor_coverage,
-                          signals: p.signals,
-                          exclusions: p.excluded,
-                        },
-                      ]}
-                    />
+                    {isYieldAudit(p.factor_coverage) ? (
+                      <YieldReview audit={p.factor_coverage} plan={p} />
+                    ) : (
+                      <SignalAudit
+                        strategyId={p.strategy.variant_of ?? p.strategy.id}
+                        fundamental={[
+                          "quality",
+                          "quality_value",
+                          "value_momentum",
+                        ].includes(p.strategy.id)}
+                        decisions={[
+                          {
+                            session: p.decision_session,
+                            execute_session: p.execute_session,
+                            eligible: p.signals?.length ?? 0,
+                            factor_coverage: p.factor_coverage,
+                            signals: p.signals,
+                            exclusions: p.excluded,
+                          },
+                        ]}
+                      />
+                    )}
                   </details>
                 )}
                 <button

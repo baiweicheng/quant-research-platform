@@ -6,10 +6,11 @@ from decimal import Decimal
 
 import numpy as np
 
-from .domain import RankedStock
+from .domain import RankedStock, ResearchError
 from .earnings_tracker import filing_components
 from .liquid_income import LiquidIncomeResearch, midrank_percentiles
 from .liquidity_volatility import LiquidityVolatilityRotation
+from .membership import eligible
 from .payout_stability import PayoutStability
 from .portfolio import blend_sleeve_targets, target_weights
 from .sectors import sectors_on
@@ -21,6 +22,42 @@ SHARES = {
     "payout": Decimal(".325"),
 }
 HOLD_BAND = Decimal(".0015")
+
+
+def check_sleeves(results, roster):
+    """Losses and genuine nonpayers are observed. Missing data never funds another sleeve."""
+    empty = []
+    # The three sleeves share the same base price and income screen.
+    # Pool-specific missing data can affect different names in each sleeve.
+    missing = set()
+    base = roster
+    for name, (_, _, targets, _, audit) in results.items():
+        stats = audit["factors"]["periodic_net_income"]
+        complete = stats["positive"] + stats["nonpositive"]
+        base = min(base, complete)
+        missing.update(audit.get("pool_unavailable", ()))
+        pool = audit.get("pool", 0)
+        usable = audit.get("usable", pool)
+        complete -= pool - usable
+        audit.update(roster=roster, complete=complete, target_count=len(targets))
+        if (
+            not roster
+            or 100 * complete < 95 * roster
+            or 100 * usable < 95 * pool
+            or (not targets and complete < roster)
+        ):
+            raise ResearchError(
+                f"Earnings-Weighted Diversification: {name} has {complete}/{roster} complete inputs "
+                f"and {usable}/{pool} usable pool members. Require 95% coverage and no missing inputs for an empty sleeve."
+            )
+        if not targets:
+            empty.append(name)
+    joint = base - len(missing)
+    if joint * 100 < 95 * roster:
+        raise ResearchError(
+            f"Earnings-Weighted Diversification: {joint}/{roster} members have complete inputs across all sleeves. Require 95% joint coverage."
+        )
+    return empty, joint
 
 
 class EarningsWeightedDiversification(LiquidIncomeResearch):
@@ -46,6 +83,7 @@ class EarningsWeightedDiversification(LiquidIncomeResearch):
                 usable.append((symbol, volume, cik, report))
                 earnings.append(size)
 
+        unavailable = sorted({s for s, _ in pool} - {row[0] for row in usable})
         scores = midrank_percentiles(earnings)
         incumbents = self.previous["earnings_size"]
         scores += 0.10 * np.isin([row[0] for row in usable], incumbents)
@@ -73,7 +111,12 @@ class EarningsWeightedDiversification(LiquidIncomeResearch):
             skipped,
             targets,
             notes,
-            {**audit, "pool": len(pool), "usable": len(usable)},
+            {
+                **audit,
+                "pool": len(pool),
+                "usable": len(usable),
+                "pool_unavailable": unavailable,
+            },
         )
 
     def decision(self, day, policy, incumbents=(), *, current_weights=None):
@@ -82,6 +125,26 @@ class EarningsWeightedDiversification(LiquidIncomeResearch):
         base_policy = replace(policy, positions=25)
         for name, model in self.models.items():
             results[name] = model.decision(day, base_policy, self.previous[name])
+        roster = self.dataset.metadata.get("trading_roster")
+        if roster is None:
+            roster = eligible(self.dataset, day) - {"SPY"}
+        empty, joint = check_sleeves(results, len(roster))
+        notes = [
+            f"{name} sleeve: {note}"
+            for name, result in results.items()
+            for note in result[3]
+        ]
+        if empty:
+            # Retain the unused share of the investment budget even when
+            # truncation to 20 names would otherwise redistribute it.
+            unused = sum(SHARES[name] for name in empty)
+            policy = replace(
+                policy,
+                cash_reserve=policy.cash_reserve + (1 - policy.cash_reserve) * unused,
+            )
+            notes.append(
+                f"No eligible targets for {', '.join(empty)} with complete data. Its budget stays in cash."
+            )
         for name, result in results.items():
             self.previous[name] = tuple(result[2])
 
@@ -90,11 +153,12 @@ class EarningsWeightedDiversification(LiquidIncomeResearch):
         )
         return (
             ranked,
-            [],
+            earnings[1],
             targets,
-            [],
+            notes,
             {
                 **earnings[4],
+                "joint_complete": joint,
                 "sleeves": {name: result[4] for name, result in results.items()},
                 "retained_weights": retained,
             },

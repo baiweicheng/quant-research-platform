@@ -125,7 +125,7 @@ def test_combined_uses_adjusted_ranks_for_entry_and_retention(
         eligible=names,
         scores=lambda day, adjusted: (size, adjusted_yield if adjusted else size),
         sectors={s: str(i % 8) for i, s in enumerate(names)},
-        audit={"complete_filings": len(names)},
+        audit={"complete_filings": len(names), "roster": len(names)},
     )
     model.sleeves(universe, day)
     assert universe.audit["anchors"] == names[:8]

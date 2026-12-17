@@ -1,7 +1,7 @@
 """Local API: bounded inputs, persisted research and account-scoped brokerage operations."""
 
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -736,6 +736,34 @@ def trading_routes(app, store):
             finally:
                 broker.close()
         return {}
+
+    if store.is_live:
+
+        @router.post("/reconcile")
+        def reconcile_live():
+            """Refresh unresolved orders without dispatching a worker or staging."""
+            from .staged import fill_check
+
+            require_connection()
+            with live.exclusive(store):
+                previous = store.preference("paper_snapshot") or {}
+                if (
+                    previous.get("checked_at")
+                    and (
+                        datetime.now(UTC)
+                        - datetime.fromisoformat(previous["checked_at"])
+                    ).total_seconds()
+                    < 20
+                ):
+                    return {"checked_at": previous["checked_at"]}
+                broker = live.broker_for(store)
+                try:
+                    snap = fill_check(
+                        store, broker, performance=False, recover_interrupted=True
+                    )
+                    return {"checked_at": snap["checked_at"]}
+                finally:
+                    broker.close()
 
     @router.post("/cash")
     def paper_cash(response: Response):

@@ -137,6 +137,7 @@ def _update_market(store, requested, base, progress, provider, *, complete):
         "dated-research-inputs-v6-dated-issuers",
         "dated-research-inputs-v7-native-date-reconciliation",
         "dated-research-inputs-v8-reviewed-separations",
+        "dated-research-inputs-v9-reviewed-security-events",
         RESEARCH_VERSION,
     }:
         from .bundles import download

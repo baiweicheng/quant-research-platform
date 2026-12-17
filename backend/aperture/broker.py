@@ -27,6 +27,53 @@ TERMINAL = {
     "not_sent",
     "closed_unconfirmed",
 }
+FUNDING_TYPES = {"CSD", "CSW", "JNLC"}
+
+
+def funding_date(row):
+    """Activity dates are exchange dates. Timestamp-only records need an offset."""
+    if row.get("date"):
+        return date.fromisoformat(row["date"][:10])
+    stamp = datetime.fromisoformat(row["transaction_time"])
+    if not stamp.tzinfo:
+        raise ValueError("Missing funding timezone")
+    return stamp.astimezone(NY).date()
+
+
+def funding_activity(rows, at):
+    seen = {}
+    reserve = ZERO
+    for row in rows:
+        kind = row.get("activity_type")
+        if kind not in FUNDING_TYPES:
+            continue
+        key = row.get("id")
+        if not key or (key in seen and seen[key] != row):
+            raise ResearchError(
+                "Missing or conflicting funding activity ID. Verify broker cash."
+            )
+        if key in seen:
+            continue
+        seen[key] = row
+        amount = decimal(row.get("net_amount", "NaN"))
+        if (kind == "CSD" and amount < ZERO) or (kind == "CSW" and amount > ZERO):
+            raise ResearchError(
+                "Inconsistent funding activity sign. Verify broker cash."
+            )
+        try:
+            funded = funding_date(row)
+            following = calendar.sessions(
+                funded + timedelta(days=1), funded + timedelta(days=14)
+            )[0]
+        except (IndexError, KeyError, TypeError, ValueError) as error:
+            raise ResearchError(
+                "Cannot establish funding session. Verify broker cash."
+            ) from error
+        if amount > ZERO and at < calendar.open_time(following):
+            reserve += amount
+    return reserve, list(seen.values())
+
+
 CORPORATE_ACTIVITY = {"MA", "NC", "REORG", "SC", "SSO", "SSP"}
 CASH_ADJUSTMENT_ACTIVITY = {
     "CGD",
@@ -279,8 +326,11 @@ class Broker:
                     "The account changed during reconciliation. Refresh after pending activity settles."
                 )
             after_positions = self.read("/v2/positions")
-            if sorted((p.get("symbol"), p.get("qty")) for p in positions) != sorted(
-                (p.get("symbol"), p.get("qty")) for p in after_positions
+            if sorted(
+                (p.get("symbol"), p.get("qty"), p.get("asset_id")) for p in positions
+            ) != sorted(
+                (p.get("symbol"), p.get("qty"), p.get("asset_id"))
+                for p in after_positions
             ):
                 raise ReconciliationPending(
                     "Positions changed during reconciliation; waiting for a stable account read."
@@ -321,6 +371,7 @@ class Broker:
                         "avg_entry_price",
                         "unrealized_pl",
                         "asset_class",
+                        "asset_id",
                         "side",
                     )
                 }
@@ -341,20 +392,10 @@ class Broker:
                 ) from None
             if day < settle:
                 unsettled += decimal(a["qty"]) * decimal(a["price"])
-        # Cash deposits/journals are external funding, not an asset-transfer error.
-        # Reserve positive same-session funding until the next exchange session.
-        funding_reserve = ZERO
-        for a in activities:
-            if a.get("activity_type") not in ("CSD", "JNLC"):
-                continue
-            amount = decimal(a.get("net_amount", "NaN"))
-            if amount <= ZERO:
-                continue
-            funded = date.fromisoformat(
-                str(a.get("date") or a.get("transaction_time"))[:10]
-            )
-            if funded >= day:
-                funding_reserve += amount
+        funding_reserve, flows = funding_activity(activities, at)
+        activities = [
+            a for a in activities if a.get("activity_type") not in FUNDING_TYPES
+        ] + flows
         # Preserve both measures. The explicitly approved funding policy decides
         # whether paper margin may fund orders; cash-only plans still ignore it.
         nonmargin = decimal(account.get("non_marginable_buying_power", cash))
@@ -422,7 +463,10 @@ class Broker:
                 }
                 for a in activities
                 if a.get("activity_type")
-                in CORPORATE_ACTIVITY | CASH_ADJUSTMENT_ACTIVITY | {"FILL"}
+                in CORPORATE_ACTIVITY
+                | CASH_ADJUSTMENT_ACTIVITY
+                | FUNDING_TYPES
+                | {"FILL"}
             ],
             "account_type": "Paper account; funding follows the approved platform policy",
             "settlement_policy": "Conservative T+1 sale-proceeds exclusion; broker restrictions can be stricter.",
@@ -478,6 +522,9 @@ class Broker:
             and day in calendar.sessions(day, day)
             and calendar.open_time(day) <= at < calendar.close_time(day)
         )
+
+    def order_by_id(self, order_id):
+        return self.read("/v2/orders/" + quote(order_id, safe=""), missing=True)
 
     def find_order(self, client_id):
         return self.read(

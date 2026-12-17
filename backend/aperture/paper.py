@@ -566,7 +566,7 @@ def account_orders(store, account_key, *, outstanding=False, batches=None):
 
 def remaining_instructions(p, saved_orders):
     own = [o for o in saved_orders if o["plan_id"] == p["id"]]
-    if not own or any(o["state"] not in TERMINAL for o in own):
+    if any(o["state"] not in TERMINAL for o in own):
         return []
     filled = {o["client_id"] for o in own if o["state"] == "filled"}
     return [r for r in p.get("staged_orders", ()) if r["client_order_id"] not in filled]
@@ -735,6 +735,15 @@ def public_state(store):
                 f"SELECT * FROM {store.environment}_events ORDER BY id DESC LIMIT 100"
             )
         ]
+    from .staged import batch_status
+
+    for batch in saved_plans:
+        if batch.get("stage_before") and batch["state"] == "prepared":
+            batch["deadline_passed"] = datetime.now(UTC) >= datetime.fromisoformat(
+                batch["stage_before"]
+            )
+        if batch.get("staged_orders"):
+            batch["batch_status"] = batch_status(batch, saved_orders)
     return {
         "config": cfg,
         "frequency": frequency,
@@ -808,7 +817,38 @@ def signature(snap):
     )
 
 
-def record_order_observation(store, order, receipt, *, absent_at=None):
+def replacement_outcome(broker, receipt, open_orders):
+    """Follow broker links read-only. A linked order never grants permission to cancel it."""
+    chain = []
+    current = receipt
+    seen = {receipt["id"]}
+    while current.get("status") == "replaced" or current.get("replaced_by"):
+        successor = current.get("replaced_by")
+        if not successor or successor in seen or len(chain) >= 12:
+            return chain, False
+        seen.add(successor)
+        child = next((o for o in open_orders if o.get("id") == successor), None)
+        if child is None:
+            child = broker.order_by_id(successor)
+        if (
+            not child
+            or child.get("id") != successor
+            or child.get("replaces") != current["id"]
+            or child.get("side") != receipt.get("side")
+            or child.get("symbol") != receipt.get("symbol")
+            or (
+                receipt.get("asset_id") and child.get("asset_id") != receipt["asset_id"]
+            )
+        ):
+            return chain, False
+        chain.append(child)
+        current = child
+    return chain, current.get("status") in {"filled", "canceled", "expired", "rejected"}
+
+
+def record_order_observation(
+    store, order, receipt, *, absent_at=None, replacements=None
+):
     body = {"request": order["request"], "broker": receipt or order.get("broker")}
     if receipt is not None:
         if (
@@ -820,7 +860,13 @@ def record_order_observation(store, order, receipt, *, absent_at=None):
             raise ResearchError(
                 "Broker order identity does not match the saved plan. Submission stopped."
             )
+        if (order.get("broker") or {}).get("id") not in (None, receipt["id"]):
+            raise ResearchError("Broker order ID changed. Reconcile at Alpaca.")
         state = receipt.get("status", "unknown")
+        if state == "replaced" or receipt.get("replaced_by"):
+            chain, resolved = replacements or ([], False)
+            body["replacements"] = chain
+            state = "replaced" if resolved else "replacement_pending"
     else:
         state = "unknown" if order["state"] != "submitting" else "submitting"
         if absent_at:
@@ -858,11 +904,30 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
         after = datetime.fromisoformat(earliest) - timedelta(days=1)
         for receipt in broker.order_list("all", after=after.isoformat()):
             receipts.setdefault(receipt.get("client_order_id"), receipt)
+    frozen = (
+        {p["id"]: p.get("asset_ids", {}) for p in plans(store)} if outstanding else {}
+    )
     for order in outstanding:
         receipt = receipts.get(order["client_id"])
         if receipt is None:
             receipt = broker.find_order(order["client_id"])
-        record_order_observation(store, order, receipt, absent_at=observed_at)
+        expected_asset = frozen[order["plan_id"]].get(order["symbol"])
+        if (
+            receipt
+            and expected_asset
+            and receipt.get("asset_id") not in (None, expected_asset)
+        ):
+            raise ResearchError(
+                "Broker receipt listing identity differs from the reviewed asset."
+            )
+        replacements = None
+        if receipt and (
+            receipt.get("status") == "replaced" or receipt.get("replaced_by")
+        ):
+            replacements = replacement_outcome(broker, receipt, open_orders)
+        record_order_observation(
+            store, order, receipt, absent_at=observed_at, replacements=replacements
+        )
 
 
 def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
@@ -887,6 +952,24 @@ def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
         snap["open_orders"],
         observed_at=None if staging else datetime.now(UTC),
     )
+    # Every active snapshot must still refer to the frozen listing, even
+    # after the last order has left the broker's open list.
+    latest = next(
+        (p for p in plans(store) if p["account_key"] == snap["account_key"]), None
+    )
+    if (
+        latest
+        and latest.get("asset_ids")
+        and latest["state"] not in {"complete", "superseded"}
+    ):
+        ids = latest["asset_ids"]
+        if any(
+            r["symbol"] in ids and r.get("asset_id") != ids[r["symbol"]]
+            for r in snap["positions"]
+        ):
+            snap["issues"].append(
+                "Held listing identity differs from the reviewed asset. Resolve at Alpaca."
+            )
     if not staging:
         prior_snapshot = store.preference("paper_snapshot") or {}
         if prior_snapshot.get("account_key") != snap["account_key"]:
@@ -1242,6 +1325,7 @@ def prepare(store, job, progress, broker):
                 metadata={
                     **signal_data.metadata,
                     "research_exclusions": sorted(excluded_names),
+                    "trading_roster": sorted(set(cfg["symbols"]) - exit_only - {"SPY"}),
                 },
             )
         policy = policy_from(cfg["policy"])
@@ -1306,12 +1390,9 @@ def prepare(store, job, progress, broker):
             )
             if anchor:
                 factor_audit["annual_filings"] = filing_evidence
-                if (
-                    factor_audit["complete_filings"] * 100
-                    < factor_audit["covered"] * 95
-                ):
+                if factor_audit["complete_filings"] * 100 < factor_audit["roster"] * 95:
                     raise ResearchError(
-                        "Fewer than 95% of eligible stocks have complete annual inputs. Check SEC and market data before preparing again."
+                        "Fewer than 95% of all roster members have complete joint inputs. Check SEC and market data before preparing again."
                     )
                 if buffered:
                     sleeve_targets = {
@@ -1434,9 +1515,30 @@ def prepare(store, job, progress, broker):
         )
         for symbol in coverage_exclusions:
             targets.pop(symbol, None)
+    asset_ids = {}
+    identities = ds.metadata.get("identity_resolution", {})
     for symbol in sorted(targets.keys() | held.keys()):
         try:
-            broker.asset(symbol)
+            asset = broker.asset(symbol)
+            identifier = asset.get("id")
+            listing = identities.get(symbol, {}).get("listing_id")
+            if (
+                not identifier
+                or asset.get("symbol") != symbol
+                or listing != identifier
+                or (
+                    previous and previous.get("asset_ids", {}).get(symbol) != identifier
+                )
+                or any(
+                    r.get("asset_id") != identifier
+                    for r in snap["positions"]
+                    if r["symbol"] == symbol
+                )
+            ):
+                raise ResearchError(
+                    f"{symbol}: missing or changed listing identity. Check the dataset and broker before preparing."
+                )
+            asset_ids[symbol] = identifier
         except AssetIneligible as error:
             if not weekly or symbol in held or recovery_orders is not None:
                 raise ResearchError(
@@ -1515,6 +1617,7 @@ def prepare(store, job, progress, broker):
         "engine_version": __version__,
         "account_key": snap["account_key"],
         "account_signature": signature(snap),
+        "asset_ids": asset_ids,
         "account": snap,
         "dataset_id": ds.id,
         "dataset_name": ds.name,
@@ -1563,7 +1666,7 @@ def prepare(store, job, progress, broker):
             "Prices, positions, cash, approval and caps are rechecked before every submission; a changed plan requires a fresh review.",
         ],
     }
-    from .staged import empty_batch_state, instructions
+    from .staged import empty_batch_state, instructions, lead_time
 
     state = "prepared"
     message = "Read-only review prepared. Approval does not follow from research."
@@ -1573,6 +1676,10 @@ def prepare(store, job, progress, broker):
         body["staged_orders"], body["deferred_buys"] = instructions(
             identifier, cfg, snap, changes, body["targets"]
         )
+        body["stage_before"] = (
+            calendar.open_time(date.fromisoformat(body["execute_session"]))
+            - lead_time(len(body["staged_orders"]))
+        ).isoformat()
         if not body["staged_orders"]:
             state, message = empty_batch_state(body["deferred_buys"])
             completion = message
@@ -1683,6 +1790,14 @@ def schedule(store, identifier):
         return plan(store, identifier)
 
     deadline = execution_deadline(cfg, date.fromisoformat(p["execute_session"]))
+    if (
+        is_market_batch(cfg)
+        and p.get("stage_before")
+        and datetime.fromisoformat(p["stage_before"]) <= datetime.now(UTC) < deadline
+    ):
+        message = "Too little time to stage the entire batch before the open. No orders sent. Prepare a fresh review."
+        set_state(store, identifier, "expired", message, expected_state="prepared")
+        raise ResearchError(message)
     if datetime.now(UTC) >= deadline:
         if frequency := p["strategy"].get("frequency"):
             period_end = "month-end" if frequency == "monthly" else "week-end"
@@ -1790,8 +1905,32 @@ def update_cancellation(store, account_key):
     outstanding = {
         o["client_id"] for o in account_orders(store, account_key, outstanding=True)
     }
-    if not outstanding.intersection(status["client_ids"]):
+    pending = [
+        o
+        for o in account_orders(store, account_key)
+        if o["client_id"] in status["client_ids"]
+        and o["state"] == "replacement_pending"
+    ]
+    if pending:
+        links = ", ".join(
+            str((o.get("broker") or {}).get("replaced_by") or o["client_id"])
+            for o in pending
+        )
+        store.set_preference(
+            "paper_cancellation",
+            {
+                **status,
+                "status": "attention",
+                "message": f"Replacement unresolved ({links}). Check linked orders and fills at Alpaca, then refresh. Cancellation is not confirmed.",
+            },
+        )
+    elif not outstanding.intersection(status["client_ids"]):
         message = "The broker order check is complete. Inspect terminal outcomes and any fills below."
+        if any(
+            o["state"] == "replaced" and o["client_id"] in status["client_ids"]
+            for o in account_orders(store, account_key)
+        ):
+            message += " Linked replacements are terminal. Verify all replacement fills at Alpaca before another review."
         store.set_preference(
             "paper_cancellation", {**status, "status": "confirmed", "message": message}
         )
@@ -1830,7 +1969,7 @@ def cancel_pending(store, broker, *, expected_account=None):
                 if receipt is None:
                     continue
                 record_order_observation(store, order, receipt)
-                if receipt.get("status") in TERMINAL:
+                if receipt.get("status") in TERMINAL or receipt.get("replaced_by"):
                     continue
                 attempted.add(client_id)
                 broker.cancel(receipt["id"])
@@ -1991,6 +2130,15 @@ def close_uncertain_order(store, broker, client_id):
         )
         update_cancellation(store, snap["account_key"])
         return next(o for o in orders(store, p["id"]) if o["client_id"] == client_id)
+
+
+def verify_asset(p, broker, symbol):
+    asset = broker.asset(symbol)
+    expected = p.get("asset_ids", {}).get(symbol)
+    if not expected or asset.get("id") != expected or asset.get("symbol") != symbol:
+        raise ResearchError(
+            f"{symbol}: broker listing identity changed or is missing. Prepare a fresh review."
+        )
 
 
 def expected_positions(p, local_orders):
@@ -2155,7 +2303,7 @@ def execute_plan(store, p, broker, at=None):
     quote_waits = []
     c = None
     for candidate in remaining:
-        broker.asset(candidate["symbol"])
+        verify_asset(p, broker, candidate["symbol"])
         try:
             price = broker.price(candidate["symbol"], candidate["side"], at)
         except ReconciliationPending as error:

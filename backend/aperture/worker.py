@@ -409,7 +409,9 @@ def trading_job(store, job, update):
         if action == "sync":
             from .staged import fill_check
 
-            fill_check(store, broker, performance=True)
+            fill_check(
+                store, broker, performance=True, recover_interrupted=store.is_live
+            )
             performance = store.preference("paper_performance") or {}
             performance_message = performance.get("refresh_issue")
             body = {
@@ -474,10 +476,16 @@ def process_one(store: Store, *, cancellation=False) -> bool:
 
 def reconcile_on_startup(store, broker=None):
     """Read broker-held fills before work, even if approval is paused/revoked."""
-    from .paper import Broker, orders
+    from .paper import Broker, orders, plans
     from .staged import fill_check
 
-    if not orders(store):
+    if not orders(store) and not (
+        store.is_live
+        and any(
+            p["state"] in {"prepared", "scheduled", "staging", "waiting_reconciliation"}
+            for p in plans(store)
+        )
+    ):
         return False
     owned = broker is None
     try:
@@ -488,7 +496,13 @@ def reconcile_on_startup(store, broker=None):
             "paper_fill_check",
             {"status": "checking", "checked_at": None, "counts": {}, "issues": []},
         )
-        fill_check(store, broker)
+        if store.is_live:
+            from .live import exclusive
+
+            with exclusive(store):
+                fill_check(store, broker, recover_interrupted=True)
+        else:
+            fill_check(store, broker)
         return True
     except Exception as error:  # noqa: BLE001 - startup reconciliation must fail closed
         LOG.warning(

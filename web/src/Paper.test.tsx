@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import PaperWorkspace, { TradingEnvironment } from "./Paper";
+import { SignalAudit } from "./Fundamentals";
 import type { State } from "./types";
 const state = {
   allocation_policy: {
@@ -644,4 +645,147 @@ it("keeps Live credentials out of the query cache and excludes Paper actions and
   expect(fetch.mock.calls.some(([path]) => path.startsWith("/api/paper"))).toBe(
     false,
   );
+});
+
+it("shows the frozen yield plan and refreshes unresolved Live orders independently of cash", async () => {
+  const strategy = {
+    ...state.strategies[0],
+    id: "drawdown_buffer_coverage_capped_yield",
+    name: "Buffered Shareholder Yield",
+    version: "1.1.0",
+  };
+  const plan = {
+    ...savedPlan("audit", "broker_staged"),
+    strategy,
+    targets: [
+      { symbol: "ABC", weight: ".06", sector: "Energy" },
+      { symbol: "DEF", weight: ".04", sector: "Utilities" },
+    ],
+    factor_coverage: {
+      roster: 500,
+      covered: 490,
+      labeled: 495,
+      filings: 485,
+      complete_filings: 480,
+      anchors: ["ABC"],
+      satellites: ["DEF"],
+      size_ranks: { ABC: 1, DEF: 45 },
+      yield_ranks: { DEF: 8 },
+      ka: 14,
+      ks: 36,
+    },
+    excluded: [{ symbol: "ZZZ", reason: "Incomplete annual filing inputs." }],
+    staged_orders: [{ symbol: "ABC", side: "buy", notional: "500" }],
+    batch_status: {
+      accepted: 1,
+      filled: 0,
+      unsent: 0,
+      unresolved: 0,
+      ended: 0,
+    },
+  };
+  const stale = { ...snapshot, checked_at: "2020-01-02T16:00:00Z" };
+  const data = {
+    plans: [plan],
+    orders: [],
+    events: [],
+    connected: true,
+    snapshot: stale,
+    config: {
+      ...cfg,
+      strategy_id: strategy.id,
+      strategy_version: strategy.version,
+    },
+  };
+  const fetch = vi.fn().mockImplementation(async (path: string) => ({
+    ok: true,
+    json: async () =>
+      path === "/api/live"
+        ? data
+        : path === "/api/live/cash"
+          ? snapshot
+          : path === "/api/providers"
+            ? { watchlist: { symbols: [], start: "2022-01-03" } }
+            : {},
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TradingEnvironment value="live">
+        <PaperWorkspace state={{ ...state, strategies: [strategy] }} />
+      </TradingEnvironment>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByText("Signals, filings & excluded stocks"),
+  );
+  expect(screen.getByText(/480 of 500 members/)).toBeVisible();
+  expect(screen.getByText(/Incomplete annual filing inputs/)).toBeVisible();
+  const audit = within(
+    screen.getByRole("region", { name: "Reviewed holdings and orders" }),
+  );
+  expect(audit.getByText("Satellite")).toBeVisible();
+  expect(audit.getByText("Buy $500.00")).toBeVisible();
+  expect(audit.getByText("No order")).toBeVisible();
+  expect(screen.getByText("Orders and positions may be stale.")).toBeVisible();
+  expect(
+    fetch.mock.calls.some(([path]) => path === "/api/live/reconcile"),
+  ).toBe(true);
+  expect(
+    fetch.mock.calls.some(
+      ([path]) => path.startsWith("/api/paper") || path.includes("approve"),
+    ),
+  ).toBe(false);
+});
+
+it("separates missing sleeve data from observed payout ineligibility", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SignalAudit
+        strategyId="diversified_earnings_size"
+        decisions={[
+          {
+            session: "2023-01-06",
+            execute_session: "2023-01-09",
+            eligible: 20,
+            signals: [],
+            factor_coverage: {
+              roster: 50,
+              members: 50,
+              assessed: 50,
+              joint_complete: 49,
+              factors: {
+                periodic_net_income: {
+                  positive: 50,
+                  nonpositive: 0,
+                  unavailable: 0,
+                },
+              },
+              sleeves: {
+                earnings_size: {
+                  complete: 49,
+                  target_count: 30,
+                  pool_unavailable: ["XYZ"],
+                },
+                liquidity: { complete: 50, target_count: 22 },
+                payout: {
+                  complete: 50,
+                  target_count: 0,
+                  usable: 50,
+                  dividend_pattern_eligible: 0,
+                },
+              },
+            },
+          },
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  expect(
+    screen.getByText(/49 of 50 members with complete inputs/),
+  ).toBeVisible();
+  expect(screen.getByText(/Missing pool inputs for XYZ/)).toBeVisible();
+  expect(
+    screen.getByText(/Budget held in cash.*50 did not meet the payout rule/),
+  ).toBeVisible();
 });

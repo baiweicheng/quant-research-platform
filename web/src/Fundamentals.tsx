@@ -559,6 +559,31 @@ export function SignalAudit({
               </p>
             ),
           )}
+          {decision.factor_coverage.joint_complete != null && (
+            <>
+              <strong>
+                {decision.factor_coverage.joint_complete} of{" "}
+                {decision.factor_coverage.roster} members with complete inputs
+                across all sleeves
+              </strong>
+              {earningsWeightedSleeves.map(({ key, label }) => {
+                const sleeve = decision.factor_coverage?.sleeves?.[key];
+                if (!sleeve) return null;
+                return (
+                  <p key={key}>
+                    {label} · {sleeve.complete} complete · {sleeve.target_count}{" "}
+                    targets
+                    {sleeve.target_count === 0 && " · Budget held in cash"}
+                    {sleeve.dividend_pattern_eligible != null &&
+                      sleeve.usable != null &&
+                      ` · ${sleeve.usable - sleeve.dividend_pattern_eligible} did not meet the payout rule`}
+                    {!!sleeve.pool_unavailable?.length &&
+                      ` · Missing pool inputs for ${sleeve.pool_unavailable.join(", ")}`}
+                  </p>
+                );
+              })}
+            </>
+          )}
           {volatilityBudget && (
             <p>
               Estimated annual volatility{" "}
@@ -882,7 +907,10 @@ export function SignalAudit({
         </table>
       </div>
       <div className="card-body">
-        <details className="details" hidden={!!sleeves}>
+        <details
+          className="details"
+          hidden={!!sleeves && decision.factor_coverage?.joint_complete == null}
+        >
           <summary>
             Excluded stocks ({decision.exclusions?.length ?? 0})
           </summary>

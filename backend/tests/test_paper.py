@@ -99,6 +99,7 @@ class FakeBroker:
                 "unrealized_pl": "0",
                 "side": "long",
                 "asset_class": "us_equity",
+                "asset_id": "asset-" + s,
             }
             for s, q in self.held.items()
             if q
@@ -138,10 +139,15 @@ class FakeBroker:
         return self.account_key, self.snapshot()["open_orders"]
 
     def asset(self, symbol):
-        return {"fractionable": True}
+        return {"fractionable": True, "id": "asset-" + symbol, "symbol": symbol}
 
     def price(self, *args):
         return self.price_value
+
+    def order_by_id(self, identifier):
+        return next(
+            (deepcopy(o) for o in self.book.values() if o["id"] == identifier), None
+        )
 
     def find_order(self, client_id):
         return deepcopy(self.book.get(client_id))
@@ -243,7 +249,12 @@ def paper(tmp_path, monkeypatch):
         {"AAPL": "Technology", "MSFT": "Technology"},
         "Fixture provider",
         "fixture-digest",
-        {"provider": "alpaca"},
+        {
+            "provider": "alpaca",
+            "identity_resolution": {
+                s: {"listing_id": "asset-" + s} for s in ("AAPL", "MSFT", "SPY")
+            },
+        },
     )
     summary = store.save_dataset(ds, b"fixture", [])
     monkeypatch.setattr("aperture.bundles.download", lambda *args, **kw: summary)
@@ -721,6 +732,7 @@ def test_weekly_paper_review_uses_model_weights_and_pinned_filings(
         annual_income=annual,
         metadata={
             **source.metadata,
+            "identity_resolution": {s: {"listing_id": "asset-" + s} for s in bars},
             "fundamentals": {"observation_ids": observations},
         },
     )
@@ -1207,7 +1219,7 @@ def test_catch_up_ranks_historical_sp500_and_rechecks_current_eligibility(
             id="combined-catch-up",
             digest="combined",
             metadata={
-                "provider": "alpaca",
+                **store.dataset("prices").metadata,
                 "membership": {
                     "kind": "combined",
                     "current": current,
@@ -1879,7 +1891,13 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
                 id=key,
                 digest=key,
                 bars=bars,
-                metadata={"membership": current, "provider": "alpaca"},
+                metadata={
+                    "membership": current,
+                    "provider": "alpaca",
+                    "identity_resolution": {
+                        s: {"listing_id": "asset-" + s} for s in bars
+                    },
+                },
             ),
             key.encode(),
             [],

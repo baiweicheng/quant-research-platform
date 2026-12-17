@@ -158,6 +158,18 @@ export type Decision = {
   factor_coverage?: {
     members: number;
     assessed?: number;
+    roster?: number;
+    joint_complete?: number;
+    sleeves?: Record<
+      string,
+      {
+        complete: number;
+        target_count: number;
+        pool_unavailable?: string[];
+        usable?: number;
+        dividend_pattern_eligible?: number;
+      }
+    >;
     dated_identity_and_sector?: number;
     market_log_return_126?: number;
     market_trend_gap_252?: number;

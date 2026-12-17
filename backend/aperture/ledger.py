@@ -1,9 +1,9 @@
 """A deterministic simulation ledger, independent from signal calculation."""
 
 from datetime import date
-from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
-from .domain import Bar, CENT, ONE, SHARE, ZERO, Policy, Portfolio, ResearchError
+from .domain import CENT, ONE, SHARE, ZERO, Bar, Policy, Portfolio, ResearchError
 
 
 def apply_actions(
@@ -61,6 +61,10 @@ def reinvest_research_income(portfolio, day, bars):
     """Closing-price research convention, never cash available at that day's open."""
     for symbol, amount in portfolio.research_income:
         if portfolio.positions.get(symbol, ZERO) > ZERO and symbol in bars:
+            if bars[symbol].volume <= 0 and amount:
+                raise ResearchError(
+                    f"{symbol}: cannot reinvest income at a zero-volume close on {day}."
+                )
             shares = (amount / bars[symbol].close).quantize(SHARE, rounding=ROUND_DOWN)
             portfolio.positions[symbol] += shares
             portfolio.cash += amount - shares * bars[symbol].close
@@ -244,8 +248,18 @@ def rebalance(
         len(targets) + len(portfolio.positions)
     )
     sizing_value = max(ZERO, equity - buffer)
+    # A stale mark may value a holding, but it cannot finance another buy.
+    # Validate the entire basket before mutating cash or positions.
+    for symbol in sorted(targets.keys() | portfolio.positions.keys()):
+        if bars[symbol].volume <= 0 and (
+            targets.get(symbol, ZERO) * sizing_value
+            != portfolio.positions.get(symbol, ZERO) * openings[symbol]
+        ):
+            raise ResearchError(
+                f"{symbol}: zero-volume session on {day}. No executable opening price for this rebalance."
+            )
     trades: list[dict] = []
-    for symbol, quantity in sorted(list(portfolio.positions.items())):
+    for symbol, quantity in sorted(portfolio.positions.items()):
         price = openings[symbol]
         desired = targets.get(symbol, ZERO) * sizing_value
         excess = quantity * price - desired

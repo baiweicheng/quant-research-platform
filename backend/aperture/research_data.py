@@ -5,23 +5,40 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date, timedelta, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import calendar, membership
-from .domain import Bar, Dataset, ResearchError, ZERO, decimal
-from .store import now
-from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
 from .action_evidence import (
-    verified_continuation,
-    supplement_splits,
     VERSION as ACTION_EVIDENCE_VERSION,
 )
+from .action_evidence import (
+    supplement_splits,
+    verified_continuation,
+)
+from .domain import ZERO, Bar, Dataset, ResearchError, decimal
+from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
+from .store import now
 
-VERSION = "dated-research-inputs-v9-reviewed-security-events"
+VERSION = "dated-research-inputs-v10-ordinary-dividends"
 MISSING_DIRECTORY = "Historical listing identity is unavailable in the captured directory; a raw-symbol fallback is not issuer verification."
 MULTIPLE_DIRECTORY = "Multiple historical listing identities require dated issuer/share-basis verification."
+
+
+def ordinary_amount(bar, event, amount):
+    """Accumulate only verified ordinary USD payouts. Unknown is sticky."""
+    prior = bar.ordinary_dividend
+    if prior is None:
+        if bar.research_dividend or bar.dividend:
+            return None
+        prior = ZERO
+    subtype = event.get("sub_type")
+    if event.get("special") is True or subtype in ("interest", "return_of_capital"):
+        return prior
+    if event.get("special") is not False or subtype:
+        return None
+    return prior + amount
 
 
 def unreconciled_mergers(events):
@@ -200,7 +217,7 @@ def _parse_pages(pages, symbols, first, last):
                 raise ResearchError("Unexpected symbol in dated research prices.")
             for row in rows:
                 day = (
-                    datetime.fromisoformat(row["t"].replace("Z", "+00:00"))
+                    datetime.fromisoformat(row["t"])
                     .astimezone(ZoneInfo("America/New_York"))
                     .date()
                 )
@@ -227,8 +244,8 @@ def _parse_pages(pages, symbols, first, last):
 
 def download(store, payload, progress, provider=None, base=None):
     """Acquire raw prices with dated symbol mapping and complete event evidence."""
-    from .providers import Provider, batch_pages
     from .config import PAPER_URL
+    from .providers import Provider, batch_pages
 
     api = provider or Provider(store)
     first, last = (
@@ -451,8 +468,8 @@ def download(store, payload, progress, provider=None, base=None):
                         last_membership[symbol] = days[-1]
         primary_symbols = set(names)
         from .security_identity import (
-            supplement_listing_directory,
             reconcile_current_listings,
+            supplement_listing_directory,
         )
 
         current_members = {
@@ -487,7 +504,8 @@ def download(store, payload, progress, provider=None, base=None):
                 }
             )
 
-        from .historical_mergers import candidates as merger_candidates, apply_missing
+        from .historical_mergers import apply_missing
+        from .historical_mergers import candidates as merger_candidates
 
         supplements = merger_candidates(
             names, listing_candidates, list(events.values()), first, last, api
@@ -597,6 +615,14 @@ def download(store, payload, progress, provider=None, base=None):
                         else 0
                     ),
                 )
+                if kind == "stock_and_cash_mergers":
+                    # Never infer the cash leg from a generic rate or a default.
+                    if event.get("cash_rate") in (None, ""):
+                        record.pop("cash")
+                    else:
+                        record["cash"] = str(
+                            decimal(event["cash_rate"], "Merger cash rate")
+                        )
                 if target == symbol and event.get("acquiree_symbol") != event.get(
                     "acquirer_symbol"
                 ):
@@ -605,7 +631,7 @@ def download(store, payload, progress, provider=None, base=None):
                         day,
                         "A renamed predecessor has merger consideration requiring a separate verified price/share basis.",
                     )
-                if decimal(record["cash"]) and (
+                if decimal(record.get("cash", 0)) and (
                     not record["pay_date"] or record["pay_date"] < str(day)
                 ):
                     issue(
@@ -723,7 +749,9 @@ def download(store, payload, progress, provider=None, base=None):
                     last,
                 )
             elif symbol != "SPY" and any(
-                re.search(r"\b(ETF|ETN|Fund|iShares|SPDR)\b", r.get("name", ""), re.I)
+                re.search(
+                    r"\b(ETF|ETN|Fund|iShares|SPDR)\b", r.get("name", ""), re.IGNORECASE
+                )
                 for r in rows
             ):
                 issue(
@@ -751,10 +779,10 @@ def download(store, payload, progress, provider=None, base=None):
         groups = defaultdict(list)
         frozen_quotes = set()
         from .security_identity import (
-            freeze_historical_quotes,
-            known_gaps,
             BNY_GAP,
             DOW_GAP,
+            freeze_historical_quotes,
+            known_gaps,
         )
 
         identity = {}
@@ -1097,6 +1125,7 @@ def download(store, payload, progress, provider=None, base=None):
                     valid_pay = False
                 bars[symbol][day] = replace(
                     bar,
+                    ordinary_dividend=ordinary_amount(bar, event, amount),
                     research_dividend=bar.research_dividend + amount,
                     dividend=bar.dividend + amount if valid_pay else bar.dividend,
                     pay_date=date.fromisoformat(pay) if valid_pay else bar.pay_date,

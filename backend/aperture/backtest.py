@@ -449,6 +449,10 @@ def run(
             spy = all_by_day["SPY"][day]
             apply_actions(benchmark, day, {"SPY": spy}, dividend_model)
             if day >= first_fill_day and benchmark.cash >= ONE:
+                if spy.volume <= 0:
+                    raise ResearchError(
+                        f"SPY: zero-volume session on {day}. No executable benchmark opening price."
+                    )
                 volumes = pretrade_volumes(day, {"SPY"})
                 fill = buy(
                     benchmark,

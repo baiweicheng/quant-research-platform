@@ -65,6 +65,7 @@ ISSUERS = {
         "required_price_contracts": [
             "dated-research-inputs-v8-reviewed-separations",
             "dated-research-inputs-v9-reviewed-security-events",
+            "dated-research-inputs-v10-ordinary-dividends",
         ],
     },
     "ATVI": {
@@ -238,6 +239,7 @@ ISSUERS = {
         "required_price_contracts": [
             "dated-research-inputs-v8-reviewed-separations",
             "dated-research-inputs-v9-reviewed-security-events",
+            "dated-research-inputs-v10-ordinary-dividends",
         ],
     },
     "ESRX": {

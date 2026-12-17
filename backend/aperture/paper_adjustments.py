@@ -2,7 +2,14 @@
 
 from datetime import date, datetime
 
-from .broker import CORPORATE_ACTIVITY, NY, TERMINAL
+from .broker import (
+    CORPORATE_ACTIVITY,
+    FUNDING_TYPES,
+    NY,
+    TERMINAL,
+    funding_activity,
+    funding_date,
+)
 from .domain import ONE, ZERO, ResearchError, decimal
 from .store import now
 
@@ -37,6 +44,12 @@ def differences(store, p, own, snapshot):
 
     actual = {r["symbol"]: decimal(r["qty"]) for r in snapshot["positions"]}
     expected = expected_positions(p, own)
+    for r in snapshot["positions"]:
+        expected_id = p.get("asset_ids", {}).get(r["symbol"])
+        if expected_id and r.get("asset_id") != expected_id:
+            raise ResearchError(
+                "Held listing identity differs from the approved review."
+            )
     resolution = reviews(store, snapshot["account_key"])["plans"].get(p["id"], {})
     share_adjustments = resolution.get("positions", {})
     deltas = {}
@@ -120,14 +133,37 @@ def _proposed_review(store, snapshot, saved, batches):
                     review_plan, {}
                 )
                 used_ids = used.get("activity_ids", ())
+                # A date-only flow on the baseline day is ambiguous. Never
+                # explain a difference with a movement already in starting cash.
+                observed = datetime.fromisoformat(snapshot["checked_at"]).astimezone(NY)
+                _, flows = funding_activity(rows, observed)
+                prior = {a.get("id") for a in p["account"].get("broker_activities", ())}
+                prior.update(reviews(store, snapshot["account_key"])["activities"])
+                deposits = []
+                for flow in flows:
+                    if flow["id"] in prior or flow["id"] in used_ids:
+                        continue
+                    day = funding_date(flow)
+                    if flow.get("transaction_time"):
+                        stamp = datetime.fromisoformat(flow["transaction_time"])
+                        if (
+                            not stamp.tzinfo
+                            or stamp.astimezone(NY).date() != day
+                            or not baseline < stamp <= observed
+                        ):
+                            continue
+                    elif not baseline.date() < day <= observed.date():
+                        continue
+                    deposits.append({**flow, "date": str(day)})
                 evidence = [
                     a
                     for a in rows
-                    if a["activity_type"] != "FILL"
+                    if a["activity_type"] not in FUNDING_TYPES | {"FILL"}
                     and a.get("id") not in used_ids
                     and a.get("date")
                     and date.fromisoformat(a["date"][:10]) >= baseline.date()
                 ]
+                evidence.extend(deposits)
                 corporate = [
                     a for a in evidence if a["activity_type"] in CORPORATE_ACTIVITY
                 ]

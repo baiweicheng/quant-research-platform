@@ -53,6 +53,8 @@ class Bar:
     available_at: datetime | None = None
     research_dividend: Decimal = ZERO
     research_distribution: Decimal = ZERO
+    # None on a paid bar means its ordinary portion was never classified.
+    ordinary_dividend: Decimal | None = None
 
     def __post_init__(self):
         prices = (self.open, self.high, self.low, self.close)
@@ -83,6 +85,13 @@ class Bar:
             raise ResearchError(
                 "Research distributions must be finite and nonnegative."
             )
+        if self.ordinary_dividend is not None and (
+            not self.ordinary_dividend.is_finite()
+            or not ZERO
+            <= self.ordinary_dividend
+            <= (self.research_dividend or self.dividend)
+        ):
+            raise ResearchError("Invalid ordinary dividend amount.")
         if self.dividend > ZERO and (
             self.pay_date is None or self.pay_date < self.session
         ):
@@ -727,7 +736,7 @@ STRATEGIES = [
     {
         "id": "diversified_earnings_size",
         "name": "Earnings-Weighted Diversification",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "category": "Technical + fundamental",
         "description": "Combine earnings-weighted stocks with trading liquidity and dividend stability.",
         "definition": "Each week, allocate 35% to a basket weighted by the square root of annualized filed net income. Allocate 32.5% each to the existing liquidity rotation and payout stability rules. The earnings sleeve ranks the 100 most liquid profitable issuers by earnings size and proposes up to 30 stocks. The combined portfolio merges share classes by issuer. Keep continuing weights within 15 basis points of target when limits allow and trade at the next open.",
@@ -903,7 +912,7 @@ STRATEGIES.extend(
     {
         "id": identifier,
         "name": name,
-        "version": "1.0.0",
+        "version": "1.1.0" if identifier in ANCHOR_FILING_IDS else "1.0.0",
         "category": "Technical"
         if identifier == OLS_TRACKER
         else "Technical + fundamental",

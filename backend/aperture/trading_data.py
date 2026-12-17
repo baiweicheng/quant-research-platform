@@ -17,7 +17,11 @@ def shared_download(store, payload, progress):
     with store.path.with_suffix(".trading-data.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Match the actual request, never an account, a strategy, or just a date.
-        query = dict(payload, symbols=sorted(set(payload.get("symbols", []))))
+        from .research_data import VERSION
+
+        query = dict(
+            payload, normalizer=VERSION, symbols=sorted(set(payload.get("symbols", [])))
+        )
         for kind in ("current", "historical"):
             if payload.get("universe") == "sp500" or (
                 kind == "current" and payload.get("universe") == "sp500_current"

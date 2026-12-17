@@ -252,7 +252,9 @@ def loss_recovery(relative, percentile):
 def ordinary_cash(bar, basis):
     # Native input represents an observed zero explicitly. The separate
     # spin-off field is part of total return but excluded from this measure.
-    payout = bar.research_dividend if bar.research_dividend else bar.dividend
+    if not (bar.research_dividend or bar.dividend):
+        return 0.0
+    payout = bar.ordinary_dividend
     return float(payout) * basis if payout is not None else np.nan
 
 
@@ -597,7 +599,7 @@ def filing_coverage(dataset):
                     coverage[identifier],
                     day,
                     inputs.audit["complete_filings"],
-                    len(inputs.eligible),
+                    inputs.audit["roster"],
                 )
         eligible = len(model.cohort(day)[0])
         for identifier, key, *_ in REFERENCE_SIGNAL_RECIPES:
