@@ -25,7 +25,7 @@ from aperture.paper import (
     tick,
 )
 from aperture.staged import VERSION, execute, fill_check
-from aperture.store import Store, encode
+from aperture.store import Store
 from aperture.worker import process_one, reconcile_on_startup
 from fastapi.testclient import TestClient
 from test_paper import FakeBroker, allow, paper, prepared  # noqa: F401
@@ -648,7 +648,7 @@ def test_cancellation_serviced_while_research_is_running(
             research_release.set()
 
 
-def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_requests(
+def test_first_20_and_multileg_with_history_use_a_bounded_number_of_http_requests(
     staged, monkeypatch
 ):
     from aperture.staged import approve_and_stage
@@ -709,11 +709,15 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         broker = Broker(client, Settings("fixture", "fixture"))
         monkeypatch.setattr(broker.pace, "acquire", lambda: None)
-        symbols = [f"T{i:02d}" for i in range(25)]
+        symbols = [f"T{i:02d}" for i in range(20)]
         original = store.dataset("staged-prices")
         extended = replace(
             original,
             id="basket-prices",
+            sectors={
+                **original.sectors,
+                **{s: f"Sector{i % 5}" for i, s in enumerate(symbols)},
+            },
             metadata={
                 **original.metadata,
                 "identity_resolution": {
@@ -748,35 +752,21 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
             },
         )
 
-        def replace_batch(sells, buys):
-            p = prepared((store, fixture, configuration(store)))
-            p["asset_ids"].update({s: "asset-" + s for s in symbols})
-            p["staged_orders"] = [
-                {
-                    "client_order_id": f"{p['id']}-{i}",
-                    "type": "market",
-                    "time_in_force": "day",
-                    "side": side,
-                    "symbol": symbol,
-                    "extended_hours": False,
-                    **amount,
-                }
-                for i, (side, symbol, amount) in enumerate(
-                    [("sell", s, {"qty": str(fixture.held[s])}) for s in sells]
-                    + [("buy", s, {"notional": "10"}) for s in buys]
-                )
-            ]
-            with store.connect() as db:
-                db.execute(
-                    "UPDATE paper_plans SET body=? WHERE id=?", (encode(p), p["id"])
-                )
-            return p["id"]
+        def make_batch(basket):
+            monkeypatch.setattr(
+                "aperture.paper.rank",
+                lambda *args, **kw: (
+                    [RankedStock(s, 1, extended.sectors[s], {}) for s in basket],
+                    [],
+                ),
+            )
+            return prepared((store, fixture, configuration(store)))["id"]
 
-        first = replace_batch([], symbols)
+        first = make_batch(symbols)
         allow(store)
         requests.clear()
         assert approve_and_stage(store, first, broker)["state"] == "broker_staged"
-        assert len(requests) == 161 and requests.count(("POST", "/orders")) == 25
+        assert len(requests) == 131 and requests.count(("POST", "/orders")) == 20
         fixture.fill_all(D(100))
         requests.clear()
         fill_check(Store(store.path), broker, performance=False)
@@ -784,11 +774,11 @@ def test_first_25_and_multileg_with_history_use_a_bounded_number_of_http_request
         assert len(requests) == 8  # Seven snapshot requests and one batch receipt read.
         # Retain terminal history but use the original two names for preparation
         # of the next plan, then freeze a buy/sell rebalance to test broker I/O.
-        second = replace_batch(symbols[:15], ["AAPL", "MSFT"])
+        second = make_batch(["AAPL", "MSFT"])
         requests.clear()
         assert approve_and_stage(store, second, broker)["state"] == "broker_staged"
-        assert requests.count(("POST", "/orders")) == 17
-        assert len(requests) == 113 and not any(
+        assert requests.count(("POST", "/orders")) == 22
+        assert len(requests) == 143 and not any(
             "by_client" in path for _, path in requests
         )
 

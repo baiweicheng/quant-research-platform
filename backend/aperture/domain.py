@@ -217,6 +217,24 @@ def check_target_count(targets: Sized, policy: Policy) -> None:
         )
 
 
+def validate_targets(targets, sectors, policy):
+    """Last independent check on the combined portfolio, after all sleeves."""
+    check_target_count(targets, policy)
+    totals = {}
+    for symbol, raw in targets.items():
+        weight = decimal(raw, "Target weight")
+        if not symbol or symbol == "SPY" or not ZERO < weight <= policy.max_weight:
+            raise ResearchError(
+                f"Invalid stock target or position limit exceeded for {symbol}."
+            )
+        sector = sectors.get(symbol) or "Unknown"
+        totals[sector] = totals.get(sector, ZERO) + weight
+        if totals[sector] > policy.sector_cap:
+            raise ResearchError(f"Target sector limit exceeded for {sector}.")
+    if sum(totals.values(), ZERO) > ONE - policy.cash_reserve:
+        raise ResearchError("Target allocation breaches the cash reserve.")
+
+
 @dataclass(frozen=True)
 class RankedStock:
     symbol: str

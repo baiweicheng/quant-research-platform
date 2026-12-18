@@ -30,7 +30,7 @@ Paper preparation saves a decision snapshot each time a review is prepared, norm
 
 Daily account values, positions, cash and fills are separate account records. With a connected Paper account, opening or returning to Aperture checks whether the broker valuations and SPY coverage reach the latest completed exchange session. The background refresh reuses current local data and, when needed, retrieves SPY only. SPY retains the split and cash-dividend accounting used by Paper Performance. The as-of date identifies the last benchmark close on the chart. The percentage-point comparison requires both series through the same date. This dedicated cache creates no dataset snapshot.
 
-Weekly automatic preparation needs matching approval and the running app. Broker-held accepted orders remain at the broker, and reopening reconciles fills. Membership changes still require roster adoption and new matching approval.
+Weekly automatic preparation needs matching approval and the running app. Broker-held accepted orders remain at the broker, and reopening reconciles fills. Weekly S&P 500 reviews follow the verified decision-date membership automatically. The concrete roster remains frozen in each review.
 
 ## Research accounting and incomplete inputs
 

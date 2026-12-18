@@ -1867,6 +1867,7 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
         "captured_at": broker.at.isoformat(),
     }
     monkeypatch.setattr(membership, "fresh", lambda *args, **kwargs: current)
+    monkeypatch.setattr(membership, "weekly_current", lambda *_: current)
     monkeypatch.setattr(annual_signal_data, "Provider", lambda _: FictionalProvider())
     settings = {
         **old["policy"],

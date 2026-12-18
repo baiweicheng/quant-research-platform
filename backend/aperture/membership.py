@@ -342,6 +342,51 @@ def historical_names(snapshot, day):
     return set(snapshot["rosters"][index]["symbols"])
 
 
+def weekly_current(store, day, previous_id):
+    """Reconcile the completed decision session against dated primary events."""
+    from .membership_sources import VERSION
+
+    history = fresh(store, "historical")
+    if history.get("history_version") != VERSION:
+        history = refresh(store, "historical")
+    expected = historical_names(history, day)
+    current = fresh(store, "current")
+    prior = store.membership("current", previous_id) if previous_id else None
+    rows = {m["symbol"]: m for m in (prior or {}).get("members", [])}
+    rows.update((m["symbol"], m) for m in current["members"])
+    observed = {m["symbol"] for m in current["members"]}
+    future = [e for e in history.get("upcoming", []) if e["effective"] > str(day)]
+    # The live public table can switch before the effective session. It
+    # must agree with the dated roster or a complete announced transition.
+    possible = set(expected)
+    for effective in sorted({e["effective"] for e in future}):
+        if possible == observed:
+            break
+        group = [e for e in future if e["effective"] == effective]
+        possible.difference_update(
+            e["symbol"] for e in group if e["action"] == "Deletion"
+        )
+        possible.update(e["symbol"] for e in group if e["action"] == "Addition")
+    if (
+        observed != possible
+        or expected - rows.keys()
+        or current["coverage_end"] != str(day)
+    ):
+        raise ResearchError(
+            "S&P 500 sources disagree on the completed session or lack member details. Retry preparation after the roster refresh. No orders submitted."
+        )
+    return {
+        **current,
+        "members": [rows[s] for s in sorted(expected)],
+        "member_count": len(expected),
+        # Retain the source of any pre-transition rows for a second review
+        # during the same weekend, even if the public table has moved on.
+        "weekly_previous_id": previous_id if expected - observed else current["id"],
+        "weekly_history_id": history["id"],
+        "upcoming": future,
+    }
+
+
 def resolve(store, payload, start, end):
     # Legacy internal paper requests deliberately retain their explicitly
     # approved, frozen list. Membership refresh cannot widen an approval.
@@ -372,7 +417,11 @@ def resolve(store, payload, start, end):
     if mode not in ("sp500_current", "sp500_historical"):
         raise ResearchError("Choose an S&P 500 universe or an explicit custom list.")
     kind = "historical" if mode == "sp500_historical" else "current"
-    snapshot = fresh(store, kind)
+    snapshot = (
+        weekly_current(store, end, payload["weekly_previous_id"])
+        if kind == "current" and "weekly_previous_id" in payload
+        else fresh(store, kind)
+    )
     audit = {**snapshot, "mode": mode, "additional_symbols": extra}
     if kind == "historical":
         # Validate both boundaries before any stock downloads. Include the
@@ -478,7 +527,7 @@ def validate_coverage(dataset, start, end, dividend_model=None, excluded_names=N
         audit = audit["historical"]
     historical_names(audit, start)
     historical_names(audit, end)
-    from .lifecycles import terminal_events, event_session
+    from .lifecycles import event_session, terminal_events
 
     ceased = {s: event_session(e) for s, e in terminal_events(dataset).items()}
     by_day = {s: {b.session for b in bars} for s, bars in dataset.bars.items()}

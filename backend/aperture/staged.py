@@ -161,6 +161,142 @@ def instructions(identifier, cfg, snapshot, changes, targets):
     return orders, deferred
 
 
+def require_service(store):
+    if store.is_live and not store.worker_health()["worker_ready"]:
+        raise ResearchError(
+            "Live cancellation worker unavailable. Restart Aperture and check orders directly at Alpaca."
+        )
+
+
+def validate_orders(plan, cfg, snapshot=None, sent=()):
+    """Reconcile frozen instructions with the approved policy, targets and holdings."""
+    from .domain import SHARE, allocation_limits, validate_targets
+    from .paper import policy_from
+
+    policy = policy_from(cfg["policy"])
+    error = "Order batch disagrees with the approved portfolio. Prepare a fresh review."
+    if allocation_limits(policy) != allocation_limits() or any(
+        cfg.get(key) != plan["config"].get(key)
+        for key in (
+            "environment",
+            "policy",
+            "symbols",
+            "exit_symbols",
+            "funding_policy",
+            "execution_version",
+            "strategy_id",
+            "strategy_version",
+        )
+    ):
+        raise ResearchError(error)
+
+    def keyed(rows):
+        result = {r["symbol"]: r for r in rows}
+        if len(result) != len(rows):
+            raise ResearchError("Duplicate symbol in the order review.")
+        return result
+
+    targets = keyed(plan["targets"])
+    weights = {s: decimal(t["weight"]) for s, t in targets.items()}
+    validate_targets(weights, {s: t["sector"] for s, t in targets.items()}, policy)
+    if weights.keys() - (set(cfg["symbols"]) - set(cfg.get("exit_symbols", []))):
+        raise ResearchError(error)
+    account = plan["account"]
+    equity = decimal(account["equity"])
+    positions = keyed(account["positions"])
+    changes = keyed(plan["changes"])
+    orders = keyed(plan["staged_orders"])
+    if (
+        equity <= ZERO
+        or orders.keys() - changes.keys()
+        or positions.keys() - set(cfg["symbols"])
+        or changes.keys() - (positions.keys() | targets.keys())
+    ):
+        raise ResearchError(error)
+    fresh = keyed(snapshot["positions"]) if snapshot else positions
+    if snapshot:
+        # Check the whole remaining buy side before any sales. Apply only
+        # planned reductions, never assuming that unrelated holdings will exit.
+        sectors = {s: t["sector"] or "Unknown" for s, t in targets.items()}
+        sectors.update({s: c["sector"] or "Unknown" for s, c in changes.items()})
+        exposure = {}
+        buying = set()
+        for symbol in fresh.keys() | orders.keys():
+            sector = sectors.get(symbol, "Unknown")
+            value = decimal(fresh.get(symbol, {}).get("market_value", 0))
+            order = orders.get(symbol)
+            if order and order["side"] == "sell":
+                value = max(ZERO, value - decimal(changes[symbol]["max_notional"]))
+            elif order and order["client_order_id"] not in sent:
+                value += decimal(order.get("notional"))
+                buying.add(sector)
+            exposure[sector] = exposure.get(sector, ZERO) + value
+        if not sent and any(
+            exposure[k] > decimal(snapshot["equity"]) * policy.sector_cap
+            for k in buying
+        ):
+            raise ResearchError(
+                "Purchases would exceed the sector limit at current account values."
+            )
+    for s, c in changes.items():
+        price = decimal(c["reference_price"])
+        qty = decimal(c["quantity"])
+        weight = weights.get(s, ZERO)
+        held = decimal(positions.get(s, {}).get("qty", 0))
+        if (
+            price <= ZERO
+            or qty <= ZERO
+            or held < ZERO
+            or decimal(c["target_weight"]) != weight
+            or (s in targets and c["sector"] != targets[s]["sector"])
+        ):
+            raise ResearchError(error)
+        delta = (equity * weight * decimal(".999") / price).quantize(
+            SHARE, rounding="ROUND_DOWN"
+        ) - held
+        if (
+            abs(delta) != qty
+            or (qty * price).quantize(CENT) != decimal(c["max_notional"])
+            or c["side"] != ("sell" if delta < ZERO else "buy")
+        ):
+            raise ResearchError(error)
+        order = orders.get(s)
+        if c["side"] == "sell" and (
+            not order or qty > held or decimal(order.get("qty")) != qty
+        ):
+            raise ResearchError(error)
+        if not order:
+            continue
+        if order["side"] != c["side"] or not plan["asset_ids"].get(s):
+            raise ResearchError(error)
+        remaining = order["client_order_id"] not in sent
+        if c["side"] == "sell":
+            if remaining and qty > decimal(fresh.get(s, {}).get("qty", 0)):
+                raise ResearchError(
+                    "Sale exceeds current holdings. Reconcile before staging."
+                )
+        else:
+            amount = decimal(order.get("notional"))
+            if (
+                amount < ONE
+                or amount > decimal(c["max_notional"])
+                or amount > equity * weight
+            ):
+                raise ResearchError(error)
+            if remaining and snapshot:
+                current = decimal(fresh.get(s, {}).get("market_value", 0))
+                if amount + current > decimal(snapshot["equity"]) * weight:
+                    raise ResearchError(
+                        "Purchase would exceed the target at current account values. Prepare a fresh review."
+                    )
+    # Rebuild the exact sequence, funding haircuts, client IDs and order shapes.
+    expected, deferred = instructions(
+        plan["id"], cfg, account, plan["changes"], plan["targets"]
+    )
+    if expected != plan["staged_orders"] or deferred != plan.get("deferred_buys", []):
+        raise ResearchError(error)
+
+
 def empty_batch_state(deferred):
     if deferred:
         return (
@@ -352,6 +488,7 @@ def approve_and_stage(store, identifier, broker=None):
     """Stage the approved batch or report that broker reconciliation is pending."""
     from .paper import UTC, Broker, datetime, plan, schedule, set_state
 
+    require_service(store)
     p = schedule(store, identifier)
     if not is_market_batch(p["config"]) or p["state"] in (
         "complete",
@@ -460,6 +597,9 @@ def _execute(store, p, broker, at):
         raise ResearchError(
             "Resolve paper account identity/issues before staging orders."
         )
+    own = orders(store, p["id"])
+    known = {o["client_id"] for o in own}
+    validate_orders(p, cfg, snap, known)
     if store.is_live and not count:
         from .live import validate_batch
 
@@ -468,8 +608,6 @@ def _execute(store, p, broker, at):
         # again at its turn in case it changes while the batch is in flight.
         for instruction in intended[1:]:
             verify_asset(p, broker, instruction["symbol"])
-    own = orders(store, p["id"])
-    known = {o["client_id"] for o in own}
     if any(o.get("client_order_id") not in known for o in snap["open_orders"]):
         raise ResearchError(
             "An external open order changed the account. Reconcile before staging."
@@ -599,6 +737,10 @@ def _execute(store, p, broker, at):
             )
 
     def check_permission():
+        try:
+            require_service(store)
+        except ResearchError as error:
+            raise SubmissionNotSent(str(error)) from error
         if configuration(store) != cfg or not approval(store, cfg, snap):
             raise SubmissionNotSent(
                 "Paper settings or approval changed before submission."

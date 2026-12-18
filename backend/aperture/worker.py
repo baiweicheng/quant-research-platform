@@ -3,8 +3,9 @@
 import argparse
 import fcntl
 import logging
+import sqlite3
 import time
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from threading import Thread
 
@@ -15,9 +16,9 @@ from .domain import (
     Policy,
     ResearchError,
     backtest_policy,
-    check_target_count,
     decimal,
     runnable_strategy,
+    validate_targets,
 )
 from .ingest import practice_dataset
 from .periodic_income import research_dataset
@@ -319,7 +320,7 @@ def execute(store: Store, job: dict):
                 policy,
                 weight_by_liquidity=uses_liquidity_weights(recipe, ranked),
             )
-        check_target_count(targets, policy)
+        validate_targets(targets, {s.symbol: s.sector for s in ranked}, policy)
         ranked_by_symbol = {stock.symbol: stock for stock in ranked}
         if identifier in {"quality_value", "value_momentum"} and dataset.metadata.get(
             "fundamentals", {}
@@ -526,8 +527,12 @@ def reconcile_on_startup(store, broker=None):
 
 
 def service_cancellations(store):
+    next_pulse = 0
     while True:
         try:
+            if time.monotonic() >= next_pulse:
+                store.worker_pulse()
+                next_pulse = time.monotonic() + 4
             if process_one(store, cancellation=True):
                 continue
         except Exception:
@@ -563,10 +568,6 @@ def main():
             if time.monotonic() - last_tick >= 5:
                 from .paper import tick
 
-                store.set_preference(
-                    "worker_seen",
-                    datetime.now(UTC).isoformat(),
-                )
                 try:
                     tick(store)
                 except Exception:
@@ -579,8 +580,14 @@ def main():
                         "The paper worker encountered an unexpected error. Stop execution and inspect the local log before resuming.",
                     )
                 last_tick = time.monotonic()
-            if not process_one(store):
-                time.sleep(0.5)
+            try:
+                if not process_one(store):
+                    time.sleep(0.5)
+            except sqlite3.OperationalError:
+                LOG.exception(
+                    "Worker database unavailable during claim or status update"
+                )
+                time.sleep(1)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ Historical sectors are Unknown rather than backfilled from today's GICS classifi
 
 ## Paper boundaries
 
-Paper settings retain a concrete frozen symbol list and account/strategy/policy fingerprint. The same three universe choices are available, with S&P only as default. Weekly preparation refreshes membership and backfills additions from the saved history start. Changes pause plan creation for explicit roster adoption and new matching approval. Held departures remain exit-only and cannot enter buy ranks. Refreshes never silently widen an approved paper universe. Asset tradability is checked independently by paper planning/submission; historical ingestion of an inactive listing cannot authorize an order.
+Weekly Paper and Live reviews follow the S&P 500 effective at the completed decision session. Each review freezes its symbols and records changes automatically. An approval covers the account, strategy version, policy, index mandate and any explicit supplements. Changing a custom list still needs matching approval. Held departures remain exit-only unless explicitly included as supplements. Prices and filing history for additions are captured with the weekly trading window. Asset tradability is checked independently by paper planning/submission; historical ingestion of an inactive listing cannot authorize an order.
 
 No strategies are activated and no orders are submitted by membership refresh or market downloads.
 

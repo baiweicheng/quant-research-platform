@@ -32,9 +32,9 @@ from .domain import (
     Policy,
     Portfolio,
     ResearchError,
-    check_target_count,
     decimal,
     strategy,
+    validate_targets,
 )
 from .earnings_weighted_diversification import (
     STRATEGY_ID as EARNINGS_WEIGHTED_DIVERSIFICATION,
@@ -542,7 +542,7 @@ def run(
                     policy,
                     weight_by_liquidity=uses_liquidity_weights(recipe, ranked),
                 )
-            check_target_count(targets, policy)
+            validate_targets(targets, {s.symbol: s.sector for s in ranked}, policy)
             if decision_scope:
                 active = eligible(dataset, day) & decision_scope
                 for entry in excluded:

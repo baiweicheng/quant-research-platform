@@ -25,6 +25,7 @@ HEADERS = {"x-aperture-client": "1"}
 @pytest.fixture
 def pair(staged, monkeypatch):  # noqa: F811
     store, paper_broker, cfg = staged
+    store.live().worker_pulse()
     real = QueuedBroker()
     real.account_key = "isolated-live"
     real.cash = Decimal(30000)

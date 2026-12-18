@@ -36,6 +36,19 @@ def _open_browser_when_ready(server: uvicorn.Server, url: str):
     )
 
 
+def _watch_worker(worker, stopping):
+    while not stopping.wait(0.5):
+        code = worker.poll()
+        if code is None or stopping.is_set():
+            continue
+        print(
+            f"Aperture worker exited ({code}). Check broker orders directly at Alpaca. Restart Aperture to restore background work.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+
+
 def main():
     parser = argparse.ArgumentParser(description="Aperture local research workspace")
     parser.add_argument("--port", type=int, default=8000)
@@ -48,11 +61,15 @@ def main():
     args = parser.parse_args()
     previous_term = signal.signal(signal.SIGTERM, _terminate)
     worker = None
+    stopping = threading.Event()
     try:
         worker = subprocess.Popen(
             [sys.executable, "-m", "aperture.worker", "--db", args.db],
             start_new_session=True,
         )
+        threading.Thread(
+            target=_watch_worker, args=(worker, stopping), daemon=True
+        ).start()
         server = uvicorn.Server(
             uvicorn.Config(create_app(args.db), host="127.0.0.1", port=args.port)
         )
@@ -67,6 +84,7 @@ def main():
         return
     finally:
         try:
+            stopping.set()
             if worker:
                 worker.terminate()
                 try:

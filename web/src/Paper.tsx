@@ -209,6 +209,20 @@ type PaperState = {
   performance?: Performance | null;
   last_error?: string | null;
   worker_seen?: string | null;
+  worker_ready?: boolean;
+  worker_busy?: boolean;
+  roster_notice?: {
+    session: string;
+    added: string[];
+    removed: string[];
+    exit_symbols: string[];
+    upcoming: {
+      effective: string;
+      action: string;
+      symbol: string;
+      source: string;
+    }[];
+  } | null;
   automatic_status: string;
   fill_check?: {
     status: string;
@@ -1008,6 +1022,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
     setConfirmation("");
   }, [p?.id, p?.state]);
   const workerFresh =
+    data?.worker_ready !== false &&
     !!data?.worker_seen &&
     Date.now() - new Date(data.worker_seen).getTime() < 20000;
   const executionIssue = archivedStrategy
@@ -1133,6 +1148,37 @@ export default function PaperWorkspace({ state }: { state: State }) {
           ].join(" · ")}
         </Notice>
       )}
+      {live && data?.connected && !workerFresh && (
+        <Notice error>
+          Live submission is unavailable while the cancellation worker is
+          offline or delayed. Check open orders and fills directly at Alpaca.
+          Restart Aperture if needed.
+        </Notice>
+      )}
+      {data?.roster_notice && (
+        <Notice>
+          <strong>S&amp;P 500 · {data.roster_notice.session}</strong>
+          {(data.roster_notice.added.length > 0 ||
+            data.roster_notice.removed.length > 0) && (
+            <p>
+              Membership updated automatically. Added{" "}
+              {data.roster_notice.added.join(", ") || "none"}. Removed{" "}
+              {data.roster_notice.removed.join(", ") || "none"}.
+            </p>
+          )}
+          {data.roster_notice.exit_symbols.length > 0 && (
+            <p>
+              Held for exit only — {data.roster_notice.exit_symbols.join(", ")}.
+            </p>
+          )}
+          {data.roster_notice.upcoming.map((e) => (
+            <div key={e.effective + e.action + e.symbol}>
+              Upcoming {e.effective} ·{" "}
+              {e.action === "Addition" ? "Adding" : "Removing"} {e.symbol}
+            </div>
+          ))}
+        </Notice>
+      )}
       {data?.membership_update && (
         <Notice>
           <strong>S&P 500 membership changed.</strong> Added:{" "}
@@ -1255,7 +1301,11 @@ export default function PaperWorkspace({ state }: { state: State }) {
           aria-label={`${label} status`}
         >
           <PaperStatusBadge attention={!workerFresh}>
-            {workerFresh ? "Worker online" : "Worker unavailable or delayed"}
+            {workerFresh
+              ? data?.worker_busy
+                ? "Worker busy"
+                : "Worker online"
+              : "Worker unavailable or delayed"}
           </PaperStatusBadge>
           <PaperStatusBadge attention={!!executionIssue}>
             {executionIssue ??
@@ -1366,8 +1416,9 @@ export default function PaperWorkspace({ state }: { state: State }) {
           <div>
             <h2 id="paper-policy-title">Strategy & operating policy</h2>
             <p>
-              Changes require a new matching {env} approval. Use a dedicated
-              long-only stock account.
+              Strategy and policy changes require matching {env} approval.
+              Weekly S&amp;P 500 membership updates apply automatically. Use a
+              dedicated long-only stock account.
             </p>
           </div>
           {cfg && (
@@ -1636,7 +1687,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
             </div>
             <p className="field-hint">
               Cancellation applies to Aperture orders. Fills may occur before
-              the broker confirms cancellation.
+              the broker confirms cancellation. Check open orders and fills
+              directly at Alpaca if confirmation is delayed.
             </p>
           </div>
         )}
@@ -1878,7 +1930,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
                       className="button"
                       disabled={
                         (live &&
-                          (confirmation !== `STAGE LIVE ${p.id.slice(0, 8)}` ||
+                          (!workerFresh ||
+                            confirmation !== `STAGE LIVE ${p.id.slice(0, 8)}` ||
                             !!p.deferred_buys?.length)) ||
                         !!p.deadline_passed ||
                         !ack ||

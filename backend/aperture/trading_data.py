@@ -23,8 +23,10 @@ def shared_download(store, payload, progress):
             payload, normalizer=VERSION, symbols=sorted(set(payload.get("symbols", [])))
         )
         for kind in ("current", "historical"):
-            if payload.get("universe") == "sp500" or (
-                kind == "current" and payload.get("universe") == "sp500_current"
+            if (
+                "weekly_previous_id" in payload
+                or payload.get("universe") == "sp500"
+                or (kind == "current" and payload.get("universe") == "sp500_current")
             ):
                 query[kind] = (store.membership(kind) or {}).get("id")
         fingerprint = hashlib.sha256(

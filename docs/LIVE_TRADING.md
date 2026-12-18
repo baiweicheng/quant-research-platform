@@ -38,7 +38,13 @@ A definitive HTTP rejection stops staging and retains the broker response status
 
 ## Account history and roster changes
 
-Live uses the [same performance checks as Paper](PAPER_TRADING.md) with its own account records. Aperture uses [broker equity](https://docs.alpaca.markets/us/reference/getaccountportfoliohistory-1) for valuation and [account activity codes](https://docs.alpaca.markets/us/reference/getaccountactivitiesbyactivitytype-1) to distinguish external funding from internal corporate actions. Check dated gaps and any refresh warning before interpreting returns. A rejected roster update leaves settings, pause status and pending changes intact. A successful update preserves the pause.
+Live uses the [same performance checks as Paper](PAPER_TRADING.md) with its own account records. Aperture uses [broker equity](https://docs.alpaca.markets/us/reference/getaccountportfoliohistory-1) for valuation and [account activity codes](https://docs.alpaca.markets/us/reference/getaccountactivitiesbyactivitytype-1) to distinguish external funding from internal corporate actions. Check dated gaps and any refresh warning before interpreting returns. Weekly preparation applies S&P 500 additions and removals automatically. The approval follows the index and any explicitly selected supplements. Each account keeps its own settings, approvals, pause, held departures and change notice. Every Live batch still requires your confirmation.
+
+The roster effective at the weekly decision close controls selection, even when preparing on Monday before the open. An announced Monday change first applies to the next weekly decision on or after Monday. The portfolio reports upcoming changes separately. The platform compares public constituent metadata and the dated roster reconstructed from the archive and S&P announcements. If sources disagree or member information is unavailable, preparation stops. Retry after the sources refresh. The previous roster remains intact. Held departures outside the selected universe stay available only for sale. Unexpected holdings still require reconciliation.
+
+## Final checks in 0.24.0
+
+The service validates the combined targets, checks each planned change against holdings and reference prices and checks order amounts and identities again before sending. Keep the app running. Live submission requires a recent response from the local cancellation worker. Trading jobs take priority over queued research, but a running download finishes first. A failed cancellation can leave active orders. Check open orders and fills directly at Alpaca if the worker is unavailable or confirmation is delayed.
 
 ## Funding and execution limits
 

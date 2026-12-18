@@ -2,9 +2,11 @@
 
 Engine 0.6.0 narrows the price history required for exploratory backtests and adds reviewed missing merger terms. The normal Download and Update workflows apply the data supplements automatically. Original snapshots and saved results remain frozen.
 
-## Verified corporate actions (input contract v12)
+## Verified corporate actions (input contract v13)
 
-Use **Data → Update dataset** for a v11 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.
+Use **Data → Update dataset** for a v12 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.
+
+Action requests include merger recipients, distribution and separation dependencies, ticker aliases and previously captured listings. An action on a secondary security can trigger revalidation without making that security eligible for selection. Different record IDs with matching payment terms and repeated or absent CUSIPs require evidence of entitlement. An ambiguous group blocks the affected input. The older market importer used for SPY comparison also checks for these collisions. Repeating the same unchanged record ID still counts once.
 
 Subsequent updates compare the full set of native action records through the preceding snapshot’s end date, including dated rename evidence. The comparison ignores page and row order. Unchanged history allows the normal ten-day price overlap. A missing comparison or a change to a historical record triggers a full recheck of raw and split-adjusted prices, including expired listings. This costs more time but lets the update verify share units across missing sessions and rebuild related securities together. A failed price acquisition leaves the older snapshot available.
 

@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -653,6 +654,18 @@ class Store:
                 None,
             ),
         )
+        if kind in ("paper_cancel", "live_cancel"):
+            status = {
+                "status": "pending",
+                "client_ids": [],
+                "account_key": payload.get("account_key"),
+                "request_id": identifier,
+                "message": "Cancellation queued. Check open orders and fills directly at Alpaca.",
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO preferences VALUES (?,?)",
+                (kind.removesuffix("_cancel") + "_cancellation", json.dumps(status)),
+            )
         return dict(
             db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone()
         )
@@ -679,6 +692,27 @@ class Store:
                 jobs.append(job)
             return jobs
 
+    def worker_health(self):
+        """The environment's cancel thread pulses independently of long jobs."""
+        pulse = self.preference("paper_worker_pulse") or {}
+        seen = pulse.get("at")
+        ready = False
+        if seen and pulse.get("pid"):
+            try:
+                age = (datetime.now(UTC) - datetime.fromisoformat(seen)).total_seconds()
+                os.kill(pulse["pid"], 0)
+                ready = 0 <= age < 20
+            except (OSError, TypeError, ValueError, OverflowError):
+                pass
+        with self.connect() as db:
+            job = db.execute(
+                "SELECT kind,updated_at FROM jobs WHERE state='running' AND kind NOT IN ('live_cancel','paper_cancel') LIMIT 1"
+            ).fetchone()
+        return {"worker_seen": seen, "worker_ready": ready, "worker_busy": bool(job)}
+
+    def worker_pulse(self):
+        self.set_preference("paper_worker_pulse", {"at": now(), "pid": os.getpid()})
+
     def pending_cancellation(self) -> bool:
         with self.connect() as db:
             return (
@@ -694,7 +728,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT * FROM jobs WHERE state='queued' AND ((?=0 AND kind NOT IN ('paper_cancel','live_cancel')) OR (?=1 AND kind=?))
-                   ORDER BY created_at LIMIT 1""",
+                   ORDER BY CASE WHEN kind IN ('live_sync','paper_sync','live_prepare','paper_prepare') THEN 0 ELSE 1 END,
+                   created_at,rowid LIMIT 1""",
                 (cancellation, cancellation, self.scoped_key("paper_cancel")),
             ).fetchone()
             if row:
@@ -718,6 +753,29 @@ class Store:
                 "UPDATE jobs SET state='failed',message=?,updated_at=? WHERE id=?",
                 (message, now(), identifier),
             )
+
+            job = db.execute(
+                "SELECT kind,payload FROM jobs WHERE id=?", (identifier,)
+            ).fetchone()
+            if job and job["kind"] in ("paper_cancel", "live_cancel"):
+                key = job["kind"].removesuffix("_cancel") + "_cancellation"
+                row = db.execute(
+                    "SELECT value FROM preferences WHERE key=?", (key,)
+                ).fetchone()
+                status = (json.loads(row[0]) if row else None) or {}
+                if status.get("status") != "attention":
+                    status = {
+                        "status": "attention",
+                        "account_key": json.loads(job["payload"]).get("account_key"),
+                        "request_id": identifier,
+                        "message": "Cancellation failed. Check orders and fills directly at Alpaca before retrying.",
+                        "client_ids": [],
+                        "unverified_request": True,
+                    }
+                    db.execute(
+                        "INSERT OR REPLACE INTO preferences VALUES (?,?)",
+                        (key, json.dumps(status)),
+                    )
 
     def recover(self):
         # Called only while holding the worker's exclusive OS lock.

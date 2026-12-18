@@ -826,3 +826,38 @@ it("identifies the missed broker session and shows corporate actions from saved 
   await userEvent.click(screen.getByText("Sources, cash flows & comparison"));
   expect(screen.getByText(/MA on 2023-01-05/)).toBeVisible();
 });
+
+it("reports automatic weekly changes without an adoption action", async () => {
+  mount({
+    config: cfg,
+    snapshot,
+    plans: [],
+    orders: [],
+    events: [],
+    worker_ready: true,
+    worker_busy: true,
+    worker_seen: new Date().toISOString(),
+    roster_notice: {
+      session: "2026-12-18",
+      added: ["NEW"],
+      removed: ["OLD"],
+      exit_symbols: ["OLD"],
+      upcoming: [
+        { effective: "2026-12-21", action: "Addition", symbol: "NEXT" },
+      ],
+    },
+  });
+  expect(
+    await screen.findByText(
+      /Membership updated automatically. Added NEW. Removed OLD/,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Held for exit only.*OLD/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Upcoming.*2026-12-21.*Adding NEXT/),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Worker busy")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Use updated roster in settings" }),
+  ).toBeNull();
+});

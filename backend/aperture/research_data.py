@@ -22,7 +22,7 @@ from .lifecycles import native_ratio
 from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
 from .store import now
 
-VERSION = "dated-research-inputs-v12-action-refresh"
+VERSION = "dated-research-inputs-v13-dependency-actions"
 MISSING_DIRECTORY = "Historical listing identity is unavailable in the captured directory; a raw-symbol fallback is not issuer verification."
 MULTIPLE_DIRECTORY = "Multiple historical listing identities require dated issuer/share-basis verification."
 
@@ -77,7 +77,56 @@ def payout_class(event):
     return "unknown"
 
 
-def distributions(rows, set_aside, conflicts):
+def dividend_signature(symbol, day, event):
+    return (
+        symbol,
+        day,
+        decimal(event["rate"]),
+        event.get("record_date"),
+        event.get("payable_date"),
+    )
+
+
+def screen_dividends(records, set_aside, block):
+    """Preserve reviewed exceptions. Never guess how many equal payments exist."""
+    from .reviewed_events import single_special_dividend
+
+    verified = {}
+    for signature, group in records.items():
+        cusips = {e.get("cusip") for e in group}
+        if (
+            len(group) == 1
+            or single_special_dividend(signature, group)
+            or (len(cusips) == len(group) and all(cusips))
+        ):
+            verified[signature] = group
+            continue
+        symbol, day = signature[:2]
+        reason = f"{symbol} has ambiguous duplicate dividend terms on {day}. Verify distinct payments before using this input."
+        for e in group:
+            set_aside[e["id"]] = {
+                "status": "unresolved",
+                "symbol": symbol,
+                "raw_symbol": e["symbol"],
+                "kind": e["kind"],
+                "date": str(day),
+                "basis": reason,
+            }
+        block(symbol, day, reason)
+    return verified
+
+
+def distributions(rows, set_aside, conflicts, block=None):
+    """Never count ambiguous terms, even when called without an issue ledger."""
+
+    def reject(symbol, day, reason):
+        raise ResearchError(reason)
+
+    verified = screen_dividends(rows, set_aside, block or reject)
+    yield from _verified_distributions(verified, set_aside, conflicts)
+
+
+def _verified_distributions(rows, set_aside, conflicts):
     """One entitlement across CUSIPs, with agreement required for yield."""
     from .reviewed_events import single_special_dividend
 
@@ -415,6 +464,92 @@ def action_digest(events, end):
     return hashlib.sha256(json.dumps(history, sort_keys=True).encode()).hexdigest()
 
 
+def action_history(api, names, first, last, base):
+    from . import reviewed_events, separations
+    from .historical_mergers import MERGERS
+    from .providers import batch_pages
+
+    pages, events, queried = [], {}, set()
+    required = set(names)
+    if base:
+        required.update(base.bars)
+    # Limit graph expansion and request each raw label at most once.
+    for _ in range(20):
+        required.update(separations.dependencies(required, first, last))
+        required.update(reviewed_events.dependencies(required, first, last))
+        required.update(
+            r["target"]
+            for s, r in MERGERS.items()
+            if s in required
+            and r["target"]
+            and str(first) <= r["effective"] <= str(last)
+        )
+        for rename in RENAMES:
+            if rename["old_symbol"] in required:
+                required.add(rename["new_symbol"])
+        required.update(
+            a["quote"]
+            for a in ALIASES
+            if a["symbol"] in required and str(first) <= a["until"]
+        )
+        symbols = set(membership.symbols(s.removesuffix(".OLD") for s in required))
+        pending = symbols - queried
+        if not pending:
+            return pages, events, queried
+        queried.update(pending)
+        batch = batch_pages(
+            api,
+            "/v1/corporate-actions",
+            {
+                "symbols": ",".join(sorted(pending)),
+                "start": str(first - timedelta(days=90)),
+                "end": str(last + timedelta(days=90)),
+                "limit": 1000,
+                "data_quality": "all",
+            },
+            "corporate_actions",
+        )
+        pages.extend(batch)
+        for page in batch:
+            for kind, items in page.get("corporate_actions", {}).items():
+                for item in items:
+                    key = item.get("id")
+                    if not key:
+                        raise ResearchError(
+                            "Corporate action is missing its source identifier."
+                        )
+                    record = {"kind": kind, **item}
+                    if key in events and events[key] != record:
+                        raise ResearchError(
+                            "Conflicting corporate-action records; no snapshot was published."
+                        )
+                    events[key] = record
+        for event in events.values():
+            kind = event["kind"]
+            day = (
+                event.get("effective_date")
+                or event.get("ex_date")
+                or event.get("process_date")
+                or ""
+            )
+            if (
+                kind == "name_changes"
+                and event.get("old_cusip")
+                and event.get("old_cusip") == event.get("new_cusip")
+            ):
+                required.update((event["old_symbol"], event["new_symbol"]))
+            elif str(first) <= day <= str(last):
+                if kind in ("stock_mergers", "stock_and_cash_mergers"):
+                    symbol = event.get("acquirer_symbol")
+                elif kind == "spin_offs":
+                    symbol = (event.get("new_symbol") or "").removesuffix(".WI")
+                else:
+                    continue
+                if symbol and re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,11}", symbol):
+                    required.add(symbol)
+    raise ResearchError("Corporate action dependencies exceed the supported depth.")
+
+
 def download(store, payload, progress, provider=None, base=None):
     """Acquire raw prices with dated symbol mapping and complete event evidence."""
     from .config import PAPER_URL
@@ -430,41 +565,9 @@ def download(store, payload, progress, provider=None, base=None):
     try:
         names, audit, sectors = membership.resolve(store, payload, first, last)
         progress(3, "Reading dated identities and corporate-action evidence")
-        # Reviewed earlier tickers of indexed securities carry their own
-        # dividends and actions; request them with the indexed labels.
-        alias_quotes = {
-            a["quote"]
-            for a in ALIASES
-            if first <= date.fromisoformat(a["until"])
-            and (a["symbol"] in names or a["quote"] in names)
-        }
-        action_pages = batch_pages(
-            api,
-            "/v1/corporate-actions",
-            {
-                "symbols": ",".join(membership.symbols(set(names) | alias_quotes)),
-                "start": str(first - timedelta(days=90)),
-                "end": str(last + timedelta(days=90)),
-                "limit": 1000,
-                "data_quality": "all",
-            },
-            "corporate_actions",
-        )
-        events = {}
-        for page in action_pages:
-            for kind, items in page.get("corporate_actions", {}).items():
-                for item in items:
-                    key = item.get("id")
-                    if not key:
-                        raise ResearchError(
-                            "Corporate action is missing its source identifier."
-                        )
-                    item = {"kind": kind, **item}
-                    if key in events and events[key] != item:
-                        raise ResearchError(
-                            "Conflicting corporate-action records; no snapshot was published."
-                        )
-                    events[key] = item
+        # Gather the entire action universe before building the dated identity
+        # map and comparing digests. Secondary symbols never become primary ranks.
+        action_pages, events, queried = action_history(api, names, first, last, base)
         # A changed or withdrawn action can affect earlier split-adjusted
         # quotes, aliases, successors and frozen listings. Rebuild from the
         # same pages as a clean capture, retaining lineage and identity guards.
@@ -749,6 +852,20 @@ def download(store, payload, progress, provider=None, base=None):
             raw_symbol = symbol
             symbol = canonical(symbol, day)
             if symbol not in names:
+                # Unmodeled conversions on non-primary paths must block a
+                # held recipient, even if no primary asset traded that day.
+                if raw_symbol in queried and kind not in (
+                    "cash_dividends",
+                    "forward_splits",
+                    "reverse_splits",
+                    "stock_dividends",
+                ):
+                    issue(
+                        symbol,
+                        day,
+                        f"Unverified {kind} on a dependent listing.",
+                        "action",
+                    )
                 continue
             if excluded_native(event, raw_symbol, day, symbol):
                 continue
@@ -858,8 +975,16 @@ def download(store, payload, progress, provider=None, base=None):
             ):
                 issue(symbol, day, f"Unsupported {kind.replace('_', ' ')}.")
         names = membership.symbols(
-            set(names) | dependencies | (set(base.bars) if base else set())
+            set(names)
+            | dependencies
+            | (set(previous_snapshot.bars) if previous_snapshot else set())
         )
+        uncovered = {s.removesuffix(".OLD") for s in names} - queried
+        if uncovered:
+            raise ResearchError(
+                "Missing action coverage for " + ", ".join(sorted(uncovered))
+            )
+        issues = [i for i in issues if i["symbol"] in names]
         listing_lookups.update(
             supplement_listing_directory(
                 api, listing_candidates, set(names) - listing_lookups.keys()
@@ -1142,7 +1267,7 @@ def download(store, payload, progress, provider=None, base=None):
             # The original ticker's corporate actions were requested with the
             # indexed labels and mapped to this security through ``until``;
             # its split-adjusted quotes enter the same cross-check below.
-            if quote_name in alias_quotes:
+            if quote_name in queried:
                 identity[symbol]["original_actions_reconciled"] = True
                 identity[symbol]["original_action_query"] = quote_name
         # New Ingersoll Rand (formerly GDI) is a different equity from the
@@ -1285,13 +1410,7 @@ def download(store, payload, progress, provider=None, base=None):
                         "Dividend has unsupported currency or due-bill terms.",
                     )
                     continue
-                signature = (
-                    symbol,
-                    day,
-                    decimal(event["rate"]),
-                    event.get("record_date"),
-                    event.get("payable_date"),
-                )
+                signature = dividend_signature(symbol, day, event)
                 dividend_records[signature].append(event)
                 continue
             action = split_action(symbol, day, event)
@@ -1310,7 +1429,8 @@ def download(store, payload, progress, provider=None, base=None):
                 )
             else:
                 bars[symbol][day] = replace(bar, split=bar.split * ratio)
-        for symbol, day, event in distributions(
+        dividend_records = screen_dividends(dividend_records, set_aside, issue)
+        for symbol, day, event in _verified_distributions(
             dividend_records, set_aside, dividend_conflicts
         ):
             bar = bars[symbol][day]
@@ -1492,7 +1612,9 @@ def download(store, payload, progress, provider=None, base=None):
             prior_payouts = carry("prior_payouts", prior_payouts)
             dividend_conflicts = carry("dividend_conflicts", dividend_conflicts)
             for key, value in base.metadata.get("set_aside_vendor_records", {}).items():
-                if value.get("status") == "duplicate" and value["date"] < str(overlap):
+                if value.get("status") in {"duplicate", "unresolved"} and (
+                    value["date"] < str(overlap) or value["symbol"] in frozen_quotes
+                ):
                     set_aside[key] = value
             old_marks = {
                 d: dict(m)
@@ -1684,6 +1806,7 @@ def download(store, payload, progress, provider=None, base=None):
             "parent_digest": previous_snapshot.digest if previous_snapshot else None,
             "query": payload,
             "membership": audit,
+            "action_symbols": sorted(queried),
             "events_digest": store.capture_source(
                 json.dumps(action_pages, sort_keys=True).encode()
             ),
@@ -1709,6 +1832,7 @@ def download(store, payload, progress, provider=None, base=None):
             "feed": "sip",
             "price_basis": "as_traded",
             "normalizer_version": VERSION,
+            "action_symbols": sorted(queried),
             "action_digest": action_digest(events, str(last)),
             "action_evidence_version": ACTION_EVIDENCE_VERSION,
             "default_dividend_model": "ex_date",
@@ -1733,7 +1857,7 @@ def download(store, payload, progress, provider=None, base=None):
             "retrieved_at": now(),
             "observation_ids": list(api.observations),
             "download": {"symbols": names, "start": str(first), "end": str(last)},
-            "dependency_symbols": sorted(dependencies - primary_symbols),
+            "dependency_symbols": sorted(set(names) - primary_symbols),
             "bundle_role": "prices",
             "update": {
                 "parent_dataset_id": previous_snapshot.id,

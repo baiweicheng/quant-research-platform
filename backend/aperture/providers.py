@@ -1,11 +1,11 @@
 """Bounded, captured provider reads. No credential is persisted with a request."""
 
+import base64
 import hashlib
 import json
-import time
-import base64
-import threading
 import logging
+import threading
+import time
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -15,11 +15,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import calendar
+from . import calendar, membership
 from .config import DATA_URL, PAPER_URL, Settings, settings
-from .domain import Bar, Dataset, ResearchError, ZERO, decimal
+from .domain import ZERO, Bar, Dataset, ResearchError, decimal
 from .ingest import WARNING
-from . import membership
 from .store import Store, now
 
 SECTORS = {
@@ -650,6 +649,35 @@ def download_market(
                 aliases[event["old_symbol"]] = aliases[event["new_symbol"]]
         from dataclasses import replace
 
+        from .research_data import distributions, dividend_signature
+
+        records = {}
+        for event in events.values():
+            if event["kind"] != "cash_dividends":
+                continue
+            symbol = aliases.get(event.get("symbol"))
+            effective = (
+                event.get("ex_date")
+                or event.get("effective_date")
+                or event.get("process_date")
+            )
+            if (
+                not effective
+                or symbol not in available_symbols
+                or not str(start) <= effective <= str(end)
+            ):
+                continue
+            key = dividend_signature(symbol, date.fromisoformat(effective), event)
+            records.setdefault(key, []).append(event)
+        payments = distributions(
+            records,
+            {},
+            [],
+            block=lambda symbol, day, reason: reject_symbol(
+                symbol, reason, keep_prices=True
+            ),
+        )
+        accepted = {e["id"] for _, _, e in payments}
         applied = []
         for event in events.values():
             kind = event["kind"]
@@ -716,6 +744,8 @@ def download_market(
                         f"{symbol} dividend on {day} has a pay date before its ex-date. Cash timing requires resolution.",
                         keep_prices=True,
                     )
+                    continue
+                if event["id"] not in accepted:
                     continue
                 if bar.dividend and bar.pay_date != pay:
                     reject_symbol(

@@ -404,7 +404,8 @@ def test_reviewed_special_dividend_process_dates_are_one_payment():
                 and "sec.gov" in aside["two"]["basis"]
             )
     different = (signature[0], signature[1], D(".81"), *signature[3:])
-    assert len(list(distributions({different: [row, second]}, {}, []))) == 2
+    with pytest.raises(ResearchError, match="ambiguous duplicate"):
+        list(distributions({different: [row, second]}, {}, []))
 
 
 def test_changed_evidence_keeps_identity_guard_and_is_atomic(vendor):  # noqa: F811
@@ -439,3 +440,93 @@ def test_changed_evidence_keeps_identity_guard_and_is_atomic(vendor):  # noqa: F
     with pytest.raises(ResearchError, match="historical adjusted"):
         capture(vendor, "cash_dividends", terms, base=base)
     assert len(store.datasets()) == n and store.dataset(base.id).bars == base.bars
+
+
+@pytest.mark.parametrize("cusip", ["123456789", None])
+def test_equal_dividend_terms_with_distinct_ids_block_ambiguous_income(vendor, cusip):  # noqa: F811
+    original = {
+        "id": "one",
+        "symbol": "ABC",
+        "ex_date": str(DAY),
+        "record_date": "2017-01-16",
+        "payable_date": "2017-01-24",
+        "process_date": str(DAY),
+        "rate": "0.80",
+        "cusip": cusip,
+        "special": False,
+    }
+    for group, blocked, amount in [
+        ([original, original], False, ".80"),
+        ([original, dict(original, id="two", process_date="2017-01-24")], True, "0"),
+        ([original, dict(original, id="two", rate=".40")], False, "1.20"),
+    ]:
+        ds = capture(vendor, "cash_dividends", group)
+        bar = next(b for b in ds.bars["ABC"] if b.session == DAY)
+        assert bar.dividend == bar.research_dividend == D(amount)
+        for mode in ("signals", "ex_date", "pay_date"):
+            assert bool(blocked_inputs(ds, {"ABC"}, DAY, DAY, mode)) == blocked
+        if blocked:
+            assert "ambiguous duplicate" in ds.metadata["unavailable_symbols"]["ABC"]
+
+
+def test_recipient_dividend_history_is_queried_and_revalidated(vendor, monkeypatch):  # noqa: F811
+    store, api, state = vendor
+    original = api.pages
+    dividend = {
+        "id": "income",
+        "symbol": "NEW",
+        "ex_date": "2017-01-17",
+        "process_date": "2017-01-17",
+        "payable_date": "2017-01-24",
+        "rate": ".80",
+        "special": False,
+    }
+
+    def pages(path, query, key):
+        if key == "corporate_actions":
+            symbols = query["symbols"].split(",")
+            state["events"] = {}
+            if "ABC" in symbols and not state.get("withdrawn"):
+                state["events"]["stock_mergers"] = [
+                    {
+                        "id": "swap",
+                        "acquirer_symbol": "NEW",
+                        "acquiree_symbol": "ABC",
+                        "acquirer_rate": "1",
+                        "acquiree_rate": "1",
+                        "effective_date": str(DAY),
+                        "process_date": str(DAY),
+                    }
+                ]
+            if "NEW" in symbols:
+                state["events"]["cash_dividends"] = [dividend]
+        return original(path, query, key)
+
+    monkeypatch.setattr(api, "pages", pages)
+
+    def read(base=None):
+        result = download(
+            store, payload(str(state["latest"])), lambda *_: None, api, base=base
+        )
+        ds = store.dataset(result["id"])
+        assert "NEW" in ds.metadata["action_symbols"] and ds.metadata[
+            "dependency_symbols"
+        ] == ["NEW"]
+        b = next(b for b in ds.bars["NEW"] if str(b.session) == "2017-01-17")
+        assert b.dividend == b.research_dividend == D(dividend["rate"])
+        return ds
+
+    ds = read()
+    state["latest"] = date(2017, 2, 17)
+    dividend["rate"] = "1.25"
+    updated = read(ds)
+    assert updated.metadata["update"]["action_history_rebuilt"]
+    assert updated.bars == read().bars
+
+    # Even if the conversion is withdrawn, retained quotes remain covered
+    # and cannot widen the primary universe.
+    state["withdrawn"] = True
+    dividend["rate"] = "1.50"
+    carried = read(updated)
+    assert carried.metadata["update"]["action_history_rebuilt"]
+    assert "NEW" not in carried.metadata["custom_symbols"]

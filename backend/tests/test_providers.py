@@ -2,7 +2,6 @@ from datetime import date
 
 import httpx
 import pytest
-
 from aperture.config import DATA_URL, Settings, settings
 from aperture.domain import ResearchError
 from aperture.providers import (
@@ -290,8 +289,8 @@ def test_cent_rounded_adjusted_prices_do_not_create_false_splits(market):
 def test_api_configuration_is_redacted_and_download_payloads_have_no_keys(
     tmp_path, monkeypatch
 ):
-    from fastapi.testclient import TestClient
     from aperture.api import create_app
+    from fastapi.testclient import TestClient
 
     env = tmp_path / "config.env"
     monkeypatch.setenv("APERTURE_ENV_FILE", str(env))
@@ -443,3 +442,18 @@ def test_filing_gateway_failures_back_off_and_capture_only_success(
         assert db.execute("SELECT count(*) FROM observations").fetchone()[0] == int(
             recover
         )
+
+
+@pytest.mark.parametrize("other", ["111111111", "222222222", None])
+def test_legacy_dividend_entitlements(market, other):
+    store, provider, events, _ = market
+    original = events["cash_dividends"][0]
+    original["cusip"] = "111111111"
+    events["cash_dividends"].append(dict(original, id="another", cusip=other))
+    if other != "222222222":
+        with pytest.raises(ResearchError, match="ambiguous duplicate dividend"):
+            download_market(store, request(), lambda *_: None, provider)
+        assert not store.datasets()
+    else:
+        result = download_market(store, request(), lambda *_: None, provider)
+        assert store.dataset(result["id"]).bars["ABC"][3].dividend == 0.5

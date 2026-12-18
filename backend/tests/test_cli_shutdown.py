@@ -37,3 +37,12 @@ def test_launcher_restores_signal_and_waits_for_its_worker(monkeypatch, failure)
         cli.main()
     assert calls == ["terminate", "wait"]
     assert signal.getsignal(signal.SIGTERM) is previous
+
+
+def test_monitor_reports_unexpected_exit_once(capsys):
+    replies = iter([None, 7])
+    cli._watch_worker(
+        SimpleNamespace(poll=lambda: next(replies)),
+        SimpleNamespace(wait=lambda seconds: False, is_set=lambda: False),
+    )
+    assert "worker exited (7)" in capsys.readouterr().err

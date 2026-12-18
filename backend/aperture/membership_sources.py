@@ -19,7 +19,7 @@ RENAME_URL = "https://ir.skydance.com/news-releases/news-release-details/paramou
 # Reviewed issuer evidence. This changes membership ticker labels only; it does
 # not splice price series, infer security identity, or account for the merger.
 SYMBOL_CHANGES = [("2026-10-06", "PSKY", "SKYD", RENAME_URL)]
-VERSION = "primary-events-v2"
+VERSION = "primary-events-v3"
 
 # The whole observed roster matched these dated replacements against the
 # independently published SPY and IVV equity holdings. Apply them only to
@@ -238,6 +238,7 @@ def extend(rosters, captured, fetch):
         )
 
     events = []
+    upcoming = []
     for url in sorted(links):
         parsed = announcement_events(read(url), url)
         # A release explicitly about an S&P 500 change must have a supported
@@ -254,6 +255,7 @@ def extend(rosters, captured, fetch):
                 f"No supported effective-date table in S&P announcement: {url}"
             )
         events.extend(e for e in parsed if anchor < e["effective"] <= observed)
+        upcoming.extend(e for e in parsed if e["effective"] > observed)
     for day, old, new, url in SYMBOL_CHANGES:
         if anchor < day <= observed:
             events.extend(
@@ -281,7 +283,32 @@ def extend(rosters, captured, fetch):
             )
         result.append({"effective": day, "symbols": sorted(names)})
     current_names = {m["symbol"] for m in current}
+    # Some public tables switch ahead of the open. Accept only an exact
+    # announced transition, without moving its effective date into history.
+    # Monday before the open can still show Friday's verified close.
+    through_names = next(
+        (set(r["symbols"]) for r in reversed(result) if r["effective"] <= str(through)),
+        None,
+    )
+    ahead = set(names)
     if names != current_names:
+        for day in sorted({e["effective"] for e in upcoming}):
+            additions = {
+                e["symbol"]
+                for e in upcoming
+                if e["effective"] == day and e["action"] == "Addition"
+            }
+            deletions = {
+                e["symbol"]
+                for e in upcoming
+                if e["effective"] == day and e["action"] == "Deletion"
+            }
+            if additions & ahead or deletions - ahead or additions & deletions:
+                break
+            ahead = (ahead - deletions) | additions
+            if ahead == current_names:
+                break
+    if ahead != current_names and through_names != current_names:
         raise ResearchError(
             "Dated S&P changes do not reconcile with the observed current roster. "
             f"History-only: {', '.join(sorted(names - current_names)) or 'none'}; "
@@ -292,6 +319,10 @@ def extend(rosters, captured, fetch):
         result,
         {
             "history_version": VERSION,
+            "upcoming": sorted(
+                [*upcoming, *(e for e in events if e["effective"] > str(through))],
+                key=lambda e: (e["effective"], e["action"], e["symbol"]),
+            ),
             "coverage_end": str(through),
             "verified_through": str(through),
             "last_change": result[-1]["effective"],

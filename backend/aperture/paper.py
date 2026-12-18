@@ -32,10 +32,10 @@ from .domain import (
     Policy,
     ResearchError,
     allocation_limits,
-    check_target_count,
     decimal,
     paper_strategy,
     strategy,
+    validate_targets,
 )
 from .earnings_weighted_diversification import (
     STRATEGY_ID as EARNINGS_WEIGHTED_DIVERSIFICATION,
@@ -393,7 +393,18 @@ def save_configuration(store, data, *, reviewed=None):
         if data.get("execution") == "broker_market"
         else "cash_only",
     }
-    body["hash"] = digest(body)
+    if universe == "sp500" and recipe.get("frequency") == "weekly":
+        # The index mandate includes user-defined supplements. Subsequent
+        # captured constituent lists belong to the plan, not a new permission.
+        body["hash"] = digest(
+            {
+                k: v
+                for k, v in body.items()
+                if k not in {"membership_id", "symbols", "exit_symbols", "exit_sectors"}
+            }
+        )
+    else:
+        body["hash"] = digest(body)
     paused = False
     if reviewed:
         cfg, pending = reviewed
@@ -430,6 +441,7 @@ def save_configuration(store, data, *, reviewed=None):
             [
                 (store.scoped_key("paper_config"), json.dumps(body)),
                 (store.scoped_key("paper_membership_update"), "null"),
+                (store.scoped_key("paper_roster_notice"), "null"),
             ],
         )
         db.execute(
@@ -481,6 +493,10 @@ def apply_membership_update(store, reference=None):
     ):
         raise ResearchError(
             "Membership/settings changed. Prepare a fresh weekly membership review first."
+        )
+    if strategy(cfg["strategy_id"]).get("frequency") == "weekly":
+        raise ResearchError(
+            "Weekly membership updates are automatic. Prepare a new weekly review."
         )
     if pending["added"] and not pending["backfill_dataset_id"]:
         raise ResearchError(
@@ -550,6 +566,8 @@ def approve_strategy(store, data):
         "strategy_version": cfg["strategy_version"],
         "policy": cfg["policy"],
         "symbols": cfg["symbols"],
+        "universe": cfg["universe"],
+        "supplements": cfg.get("supplements", []),
         "rationale": data["rationale"].strip(),
         "allow_automatic": bool(data.get("allow_automatic")),
         "execution_version": cfg["execution_version"],
@@ -561,7 +579,7 @@ def approve_strategy(store, data):
         )
     event(
         store,
-        "Explicit paper strategy/version/policy approval recorded. Live trading remains unavailable.",
+        f"{store.environment.title()} strategy, version and policy approval recorded for this account only.",
     )
     return approval(store)
 
@@ -878,7 +896,7 @@ def public_state(store):
         "quote_waits": store.preference("paper_quote_waits"),
         "performance": performance,
         "last_error": store.preference("paper_error"),
-        "worker_seen": store.preference("worker_seen"),
+        **store.worker_health(),
         "automatic_status": (
             "Choose an available paper strategy in settings to prepare a new review."
             if archived_strategy
@@ -891,7 +909,7 @@ def public_state(store):
         "fill_check": fill_status,
         "cancellation": {
             "status": "pending",
-            "message": "Cancellation queued for the broker worker. Check for confirmed outcomes before closing Aperture.",
+            "message": "Cancellation queued. Check open orders and fills directly at Alpaca until confirmed.",
         }
         if store.pending_cancellation()
         else store.preference("paper_cancellation"),
@@ -904,8 +922,12 @@ def public_state(store):
         ]
         if snap
         else [],
+        "roster_notice": store.preference("paper_roster_notice")
+        if cfg and cfg.get("universe") == "sp500"
+        else None,
         "membership_update": {**change, "reference": digest(change)}
-        if (change := store.preference("paper_membership_update"))
+        if frequency != "weekly"
+        and (change := store.preference("paper_membership_update"))
         else None,
     }
 
@@ -1339,12 +1361,19 @@ def prepare(store, job, progress, broker):
         raise ResearchError(
             "The saved backfill start must allow 253 trading sessions through month-end for a catch-up."
         )
+    original_cfg = cfg
+    roster_change = None
     index = cfg.get("universe") == "sp500"
+    follows_index = index and recipe.get("frequency") == "weekly"
     if index:
         from . import membership
 
         progress(12, "Refreshing S&P membership and checking additions/removals")
-        current = membership.fresh(store, "current")
+        current = (
+            membership.weekly_current(store, latest, cfg.get("membership_id"))
+            if follows_index
+            else membership.fresh(store, "current")
+        )
         eligible_names = (
             {m["symbol"] for m in current["members"]}
             | set(cfg.get("supplements", []))
@@ -1361,7 +1390,38 @@ def prepare(store, job, progress, broker):
         }
         expected_exits = (old_exits | (set(removed) & held_symbols)) - eligible_names
         expected = eligible_names | expected_exits
-        if added or removed:
+        if follows_index:
+            # Freeze a concrete list for this review. Only roster-derived fields
+            # may change under the existing mandate and no approval is created.
+            expected_exits &= held_symbols
+            expected = eligible_names | expected_exits
+            prior = (
+                store.membership("current", cfg["membership_id"])
+                if cfg.get("membership_id")
+                else None
+            )
+            sectors = {
+                m["symbol"]: m["sector"] for m in (prior or {}).get("members", [])
+            }
+            cfg = {
+                **cfg,
+                "symbols": sorted(expected),
+                "exit_symbols": sorted(expected_exits),
+                "exit_sectors": {
+                    s: cfg.get("exit_sectors", {}).get(s, sectors.get(s, "Unknown"))
+                    for s in expected_exits
+                },
+                "membership_id": current.get("weekly_previous_id", current["id"]),
+            }
+            if added or removed or current.get("upcoming"):
+                roster_change = {
+                    "added": added,
+                    "removed": removed,
+                    "session": str(latest),
+                    "upcoming": current.get("upcoming", []),
+                    "exit_symbols": sorted(expected_exits),
+                }
+        elif added or removed:
             pending = {
                 "config_hash": cfg["hash"],
                 "membership_id": current["id"],
@@ -1401,13 +1461,19 @@ def prepare(store, job, progress, broker):
                 "completion_message": "Membership changed. New-member history was captured where available. Review additions/removals in Portfolio, update settings and obtain matching paper approval before a new plan. No orders submitted.",
                 "membership_update": pending,
             }
-        store.set_preference("paper_membership_update", None)
+        if not follows_index:
+            store.set_preference("paper_membership_update", None)
         if catch_up and not previous:
             membership.historical_names(membership.fresh(store, "historical"), decision)
     saved = shared_download(
         store,
         {
             "name": "Trading universe",
+            **(
+                {"weekly_previous_id": original_cfg.get("membership_id")}
+                if follows_index
+                else {}
+            ),
             "symbols": cfg["symbols"],
             "start": str(current_start),
             "end": str(latest),
@@ -1449,7 +1515,14 @@ def prepare(store, job, progress, broker):
             | set(cfg["supplements"])
             | {"SPY"}
         )
-        if current_symbols != old_eligible:
+        if current_symbols != (eligible_names if follows_index else old_eligible) or (
+            follows_index
+            and (
+                captured_current.get("id") != current["id"]
+                or captured_current.get("weekly_history_id")
+                != current.get("weekly_history_id")
+            )
+        ):
             raise ResearchError(
                 "S&P membership changed during paper preparation. Prepare a new membership review before placing paper orders."
             )
@@ -1764,7 +1837,9 @@ def prepare(store, job, progress, broker):
             raise ResearchError(
                 f"{recipe['name']} found no verified targets and required inputs are unavailable. Refresh market and SEC data and review coverage before preparing a rebalance."
             )
-    check_target_count(targets, policy_from(cfg["policy"]))
+    validate_targets(targets, ds.sectors, policy_from(cfg["policy"]))
+    if set(targets) - (set(cfg["symbols"]) - set(cfg.get("exit_symbols", []))):
+        raise ResearchError("A target is outside the eligible trading roster.")
     if buffered and sleeve_targets:
         sleeve_targets = {
             name: [s for s in symbols if s in targets]
@@ -1925,7 +2000,7 @@ def prepare(store, job, progress, broker):
         body["notes"] = [wording(note) for note in body["notes"]]
         message = wording(message)
         completion = wording(completion)
-    if cfg != configuration(store):
+    if original_cfg != configuration(store):
         raise ResearchError(
             "Paper settings changed during preparation. No plan was published."
         )
@@ -1940,6 +2015,40 @@ def prepare(store, job, progress, broker):
         )
     stamp = now()
     with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if configuration(store) != original_cfg or (
+            follows_index
+            and (
+                roster_account(store.preference("paper_snapshot") or {})
+                != roster_account(snap)
+                or any(p["state"] not in FINAL for p in plans(store))
+                or any(o["state"] not in TERMINAL | {"planned"} for o in orders(store))
+            )
+        ):
+            raise ResearchError(
+                "Settings, holdings or pending orders changed during preparation. Retry the review."
+            )
+        if follows_index:
+            body["roster_change"] = roster_change
+            db.executemany(
+                "INSERT OR REPLACE INTO preferences VALUES (?,?)",
+                [
+                    (store.scoped_key("paper_config"), json.dumps(cfg)),
+                    (store.scoped_key("paper_membership_update"), "null"),
+                    (
+                        store.scoped_key("paper_roster_notice"),
+                        json.dumps(roster_change),
+                    ),
+                ],
+            )
+            if roster_change and (added or removed):
+                db.execute(
+                    f"INSERT INTO {store.environment}_events(created_at,message) VALUES (?,?)",
+                    (
+                        stamp,
+                        f"S&P 500 updated automatically for {latest}. Added {', '.join(added) or 'none'}. Removed {', '.join(removed) or 'none'}.",
+                    ),
+                )
         db.execute(
             f"INSERT INTO {store.environment}_plans VALUES (?,?,?,?,?,?)",
             (
@@ -1979,8 +2088,10 @@ def schedule(store, identifier):
         plans(store), orders(store), p["account_key"], p["decision_session"]
     ):
         raise ResearchError("This account has already rebalanced for that month-end.")
-    from .staged import empty_batch_state, is_market_batch
+    from .staged import empty_batch_state, is_market_batch, validate_orders
 
+    if is_market_batch(cfg):
+        validate_orders(p, cfg)
     if store.is_live:
         from .live import validate_batch
 
@@ -2098,11 +2209,16 @@ def order_write_lock(store):
 
 def update_cancellation(store, account_key):
     status = store.preference("paper_cancellation") or {}
-    if status.get("account_key") != account_key or status.get("status") not in {
-        "requested",
-        "attention",
-        "confirmed",
-    }:
+    if (
+        status.get("unverified_request")
+        or status.get("account_key") != account_key
+        or status.get("status")
+        not in {
+            "requested",
+            "attention",
+            "confirmed",
+        }
+    ):
         return
     active = account_orders(store, account_key, outstanding=True)
     outstanding = {o["client_id"] for o in active}

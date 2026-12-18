@@ -10,9 +10,6 @@ from decimal import Decimal as D
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from hypothesis import given, strategies as st
-
 from aperture import calendar, membership, membership_sources
 from aperture.api import create_app
 from aperture.backtest import run
@@ -20,13 +17,16 @@ from aperture.bundles import download as download_bundle
 from aperture.config import Settings
 from aperture.dataset_updates import update
 from aperture.domain import Policy, ResearchError
-from aperture.fundamentals import attach, as_of
+from aperture.fundamentals import as_of, attach
 from aperture.providers import FilingUnavailable, Provider, download_market
-from aperture.store import Store, decode, encode
 from aperture.storage_maintenance import compact
+from aperture.store import Store, decode, encode
 from aperture.worker import process_one
-from test_fundamentals import source, ACC
+from fastapi.testclient import TestClient
 from filing_fixtures import INCOME_SUMMARY, income_report
+from hypothesis import given
+from hypothesis import strategies as st
+from test_fundamentals import ACC, source
 from test_membership import html
 
 
@@ -432,6 +432,14 @@ def test_primary_timeline_effective_dates_transient_members_and_verified_tail(
         meta["last_change"] == "2024-05-09" and meta["verified_through"] == "2024-05-13"
     )
     assert len(meta["events"]) == 4
+    assert {e["symbol"] for e in meta["upcoming"]} == {"FUTURE", "S000"}
+    # Both sides of an announced transition are possible over the weekend.
+    for stamp in ("2024-05-19T23:00:00+00:00", "2024-05-20T12:00:00+00:00"):
+        for public in (names, names[1:] + ["FUTURE"]):
+            bodies[membership.CURRENT_URL] = html(public)
+            rows, proof, _ = membership_sources.extend(rosters, stamp, fetch)
+            assert set(rows[-1]["symbols"]) == set(names)
+            assert len(proof["upcoming"]) == 2
     assert "S000" in membership.historical_names(audit, date(2024, 5, 13))
     bodies[membership.CURRENT_URL] = html(names[1:] + ["UNKNOWN"])
     with pytest.raises(ResearchError, match="do not reconcile"):

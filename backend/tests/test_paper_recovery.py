@@ -210,6 +210,9 @@ def test_weekly_preparation_uses_current_roster_and_reports_symbol_problems(
         return roster
 
     monkeypatch.setattr(membership, "fresh", fresh)
+    monkeypatch.setattr(
+        membership, "weekly_current", lambda store, *_: fresh(store, "current")
+    )
     session = weekly(staged, monkeypatch, universe="sp500")
     store, broker, _ = session
     source = store.dataset("staged-prices")
