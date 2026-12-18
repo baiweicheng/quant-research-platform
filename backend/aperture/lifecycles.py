@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 from . import calendar
-from .domain import ZERO, decimal
+from .domain import ZERO, ResearchError, decimal
 
 MERGERS = {"cash_mergers", "stock_mergers", "stock_and_cash_mergers"}
 
@@ -38,6 +38,43 @@ def zero_recovery(event):
     )
 
 
+def native_ratio(record):
+    """Both sides of a stock swap must be explicit positive quantities."""
+    if not isinstance(record, dict):
+        return None
+    try:
+        numerator = decimal(record.get("acquirer_rate"))
+        denominator = decimal(record.get("acquiree_rate"))
+        if numerator > ZERO and denominator > ZERO:
+            ratio = numerator / denominator
+            if ratio.is_finite() and ratio > ZERO:
+                return ratio
+    except (ResearchError, ArithmeticError):
+        pass
+    return None
+
+
+def reviewed_terms(event, stock, cash):
+    from .historical_mergers import MERGERS as missing
+    from .historical_timing import TIMING
+    from .reviewed_events import TERMINALS
+
+    symbol = event["source"]
+    proof = event.get("reviewed_evidence") or event.get("reviewed_market_timing") or {}
+    for catalog in (TERMINALS, missing, TIMING):
+        spec = catalog.get(symbol)
+        if not spec or not all(proof.get(k) == v for k, v in spec.items()):
+            continue
+        if catalog is TIMING and spec["event_id"] != event.get("id"):
+            continue
+        return (
+            spec["effective"] == event["effective"]
+            and recipients(spec) == stock
+            and decimal(spec["cash"]) == cash
+        )
+    return False
+
+
 def complete_consideration(event):
     """A conversion needs a verified recipient/ratio or cash amount.
 
@@ -45,28 +82,33 @@ def complete_consideration(event):
     """
     if event.get("unpriced_consideration"):
         return False
-    cash = decimal(event.get("cash", 0))
-    stock = recipients(event)
+    try:
+        cash = decimal(event.get("cash", 0))
+        stock = recipients(event)
+    except ResearchError:
+        return False
     if cash < ZERO or any(ratio <= ZERO or not symbol for symbol, ratio in stock):
         return False
     if event["kind"] == "cash_mergers":
         return cash > ZERO or zero_recovery(event)
-    if event["kind"] == "stock_and_cash_mergers":
-        # Includes old snapshots whose normalizer defaulted missing cash to 0.
-        native = event.get("source_record")
-        if (
-            native is not None
-            and not (
-                event.get("reviewed_evidence") or event.get("reviewed_market_timing")
-            )
-            and (
-                native.get("cash_rate") in (None, "")
-                or decimal(native["cash_rate"]) != cash
-            )
-        ):
-            return False
-        return bool(stock) and cash > ZERO
-    return bool(stock)
+    mixed = event["kind"] == "stock_and_cash_mergers"
+    if not stock or (mixed and cash <= ZERO) or (not mixed and cash):
+        return False
+    if (
+        event.get("reviewed_evidence") or event.get("reviewed_market_timing")
+    ) and reviewed_terms(event, stock, cash):
+        return True
+    native = event.get("source_record")
+    if (
+        not isinstance(native, dict)
+        or len(stock) != 1
+        or native_ratio(native) != stock[0][1]
+    ):
+        return False
+    try:
+        return not mixed or decimal(native.get("cash_rate")) == cash
+    except ResearchError:
+        return False
 
 
 def terminal_events(dataset):

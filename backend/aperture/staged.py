@@ -679,6 +679,11 @@ def _execute(store, p, broker, at):
                     (request["client_order_id"],),
                 )
             raise error.__cause__
+        # HTTP rejections are adapter outcomes, not order receipts. They
+        # carry no broker ID and cannot satisfy a receipt identity check.
+        if status == "rejected":
+            save_receipt("rejected", response)
+            raise ResearchError(response["reason"])
         if response and (
             response.get("asset_id") not in (None, p["asset_ids"][request["symbol"]])
             or response.get("symbol") != request["symbol"]
@@ -690,7 +695,12 @@ def _execute(store, p, broker, at):
                 "Order identity mismatch. Reconcile directly with the broker."
             )
         state = (response or {}).get("status", "unknown")
-        save_receipt("replacement_pending" if state == "replaced" else state, response)
+        save_receipt(
+            "replacement_pending"
+            if state == "replaced" or (response or {}).get("replaced_by")
+            else state,
+            response,
+        )
     if status == "unknown":
         raise ResearchError(
             "Submission outcome is uncertain. Reconcile the saved client ID before doing anything else; no duplicate retry will be sent."

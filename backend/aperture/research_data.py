@@ -18,12 +18,96 @@ from .action_evidence import (
     verified_continuation,
 )
 from .domain import ZERO, Bar, Dataset, ResearchError, decimal
+from .lifecycles import native_ratio
 from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
 from .store import now
 
-VERSION = "dated-research-inputs-v10-ordinary-dividends"
+VERSION = "dated-research-inputs-v11-verified-actions"
 MISSING_DIRECTORY = "Historical listing identity is unavailable in the captured directory; a raw-symbol fallback is not issuer verification."
 MULTIPLE_DIRECTORY = "Multiple historical listing identities require dated issuer/share-basis verification."
+
+
+def split_action(symbol, day, event):
+    """Keep the dated native evidence even on a session with no price."""
+    try:
+        new, old = (
+            (decimal(event.get("rate")), 1)
+            if event["kind"] == "stock_dividends"
+            else (decimal(event.get("new_rate")), decimal(event.get("old_rate")))
+        )
+        ratio = new / old if new > 0 and old > 0 else None
+    except (ResearchError, ArithmeticError):
+        ratio = None
+    # Dates alone use the same end-of-session convention as historical bars.
+    # Publication can only delay use, never advance it before effectiveness.
+    processed = max(day, date.fromisoformat(event.get("process_date") or str(day)))
+    session = calendar.sessions(processed, processed + timedelta(days=10))[0]
+    available = calendar.available_time(session) if event.get("process_date") else None
+    if "available_at" in event:
+        known = (
+            datetime.fromisoformat(event["available_at"])
+            if event["available_at"]
+            else None
+        )
+        available = (
+            max(calendar.available_time(session), known)
+            if known and known.tzinfo
+            else None
+        )
+    return {
+        "symbol": symbol,
+        "date": str(day),
+        "ratio": str(ratio) if ratio else None,
+        "available_at": available.isoformat() if available else None,
+        "source_record": event,
+    }
+
+
+def payout_class(event):
+    subtype = event.get("sub_type")
+    if event.get("special") is True or subtype in ("interest", "return_of_capital"):
+        return "excluded"
+    if event.get("special") is False and not subtype:
+        return "ordinary"
+    return "unknown"
+
+
+def distributions(rows, set_aside, conflicts):
+    """One entitlement across CUSIPs, with agreement required for yield."""
+    for (symbol, day, *_), group in rows.items():
+        if len({e["cusip"] for e in group if e.get("cusip")}) < 2:
+            for event in group:
+                yield symbol, day, event
+            continue
+        matched = sorted(
+            (e for e in group if e.get("cusip")), key=lambda e: (e["cusip"], e["id"])
+        )
+        primary = matched[0]
+        for event in matched[1:]:
+            set_aside[event["id"]] = {
+                "status": "duplicate",
+                "symbol": symbol,
+                "raw_symbol": event["symbol"],
+                "kind": event["kind"],
+                "date": str(day),
+                "duplicate_of": primary["id"],
+                "basis": "Matching distribution under multiple CUSIPs counted once.",
+            }
+        classes = {payout_class(e) for e in matched}
+        if len(classes) > 1 or "unknown" in classes:
+            conflicts.append(
+                {
+                    "symbol": symbol,
+                    "date": str(day),
+                    "ids": sorted(e["id"] for e in matched),
+                    "reason": "Conflicting or unknown ordinary distribution classification across CUSIPs.",
+                }
+            )
+            primary = {**primary, "special": None, "sub_type": None}
+        yield symbol, day, primary
+        for event in group:
+            if not event.get("cusip"):
+                yield symbol, day, event
 
 
 def ordinary_amount(bar, event, amount):
@@ -33,10 +117,10 @@ def ordinary_amount(bar, event, amount):
         if bar.research_dividend or bar.dividend:
             return None
         prior = ZERO
-    subtype = event.get("sub_type")
-    if event.get("special") is True or subtype in ("interest", "return_of_capital"):
+    classification = payout_class(event)
+    if classification == "excluded":
         return prior
-    if event.get("special") is not False or subtype:
+    if classification == "unknown":
         return None
     return prior + amount
 
@@ -81,6 +165,29 @@ def unreconciled_mergers(events):
     return issues
 
 
+def merger_issues(events):
+    """Derive the same dated blockers for fresh captures and legacy events."""
+    from .lifecycles import MERGERS, complete_consideration
+
+    for event in events:
+        if event.get("unpriced_consideration") or event["kind"] not in MERGERS:
+            continue
+        if not complete_consideration(event):
+            reason = "Merger consideration lacks a verified recipient/ratio or cash amount; zero recovery is not assumed."
+            if event["kind"] != "cash_mergers" and event.get("target"):
+                native = event.get("source_record") or {}
+                ratio = native_ratio(native)
+                if ratio is None or ratio != decimal(event.get("ratio", 0)):
+                    reason = "Stock merger requires positive verified acquirer_rate and acquiree_rate matching the recorded share ratio."
+            yield {
+                "symbol": event["source"],
+                "start": event["effective"],
+                "end": event["effective"],
+                "kind": "action",
+                "reason": reason,
+            }
+
+
 def input_issues(dataset):
     """Validation derived from captured evidence; never certify quote aliases alone.
 
@@ -108,21 +215,9 @@ def input_issues(dataset):
     for issue in unreconciled_mergers(dataset.metadata.get("corporate_actions", [])):
         if issue not in issues:
             issues.append(issue)
-    from .lifecycles import MERGERS, complete_consideration
-
-    for event in dataset.metadata.get("corporate_actions", []):
-        if event.get("unpriced_consideration") or event["kind"] not in MERGERS:
-            continue
-        if not complete_consideration(event):
-            issues.append(
-                {
-                    "symbol": event["source"],
-                    "start": event["effective"],
-                    "end": event["effective"],
-                    "kind": "action",
-                    "reason": "Merger consideration lacks a verified recipient/ratio or cash amount; zero recovery is not assumed.",
-                }
-            )
+    for finding in merger_issues(dataset.metadata.get("corporate_actions", [])):
+        if finding not in issues:
+            issues.append(finding)
     return issues
 
 
@@ -136,14 +231,17 @@ def indexed_issues(dataset):
 
 
 def blocked_inputs(dataset, names, start, end, mode="ex_date", *, issue_index=None):
+    legacy = set()
     if "input_issues" not in dataset.metadata:
-        return set(names) & dataset.metadata.get("unavailable_symbols", {}).keys()
+        legacy = set(names) & dataset.metadata.get("unavailable_symbols", {}).keys()
+        if not dataset.metadata.get("corporate_actions"):
+            return legacy
     issues = (
         (issue for symbol in names for issue in issue_index.get(symbol, ()))
         if issue_index is not None
         else input_issues(dataset)
     )
-    return {
+    return legacy | {
         issue["symbol"]
         for issue in issues
         if issue["symbol"] in names
@@ -493,7 +591,7 @@ def download(store, payload, progress, provider=None, base=None):
         spin_events = []
         issues = []
 
-        def issue(symbol, day, reason, kind="action", end=None):
+        def issue(symbol, day, reason, kind="action", end=None, *, share_basis=False):
             issues.append(
                 {
                     "symbol": symbol,
@@ -501,6 +599,7 @@ def download(store, payload, progress, provider=None, base=None):
                     "end": str(end or day),
                     "kind": kind,
                     "reason": reason,
+                    **({"share_basis": True} if share_basis else {}),
                 }
             )
 
@@ -605,16 +704,19 @@ def download(store, payload, progress, provider=None, base=None):
                         target = None
                 record.update(
                     target=target,
-                    ratio=str(
-                        decimal(event.get("acquirer_rate", 0))
-                        / decimal(event.get("acquiree_rate", 1))
-                    ),
+                    ratio="0",
                     cash=str(
                         event.get("cash_rate", event.get("rate", 0))
                         if kind != "stock_mergers"
                         else 0
                     ),
                 )
+                if kind != "cash_mergers":
+                    ratio = native_ratio(event)
+                    if ratio is None:
+                        record.pop("ratio")
+                    else:
+                        record["ratio"] = str(ratio)
                 if kind == "stock_and_cash_mergers":
                     # Never infer the cash leg from a generic rate or a default.
                     if event.get("cash_rate") in (None, ""):
@@ -1040,7 +1142,10 @@ def download(store, payload, progress, provider=None, base=None):
                 }
             )
         progress(60, "Normalizing ex-date income and contractual corporate actions")
-        dividend_records = {}
+        dividend_records = defaultdict(list)
+        dividend_conflicts = []
+        share_actions = []
+        missing_splits = defaultdict(dict)
         for event in events.values():
             kind = event["kind"]
             if kind not in (
@@ -1053,43 +1158,33 @@ def download(store, payload, progress, provider=None, base=None):
             raw_symbol = event.get("symbol")
             day = date.fromisoformat(event.get("ex_date") or event["process_date"])
             symbol = canonical(raw_symbol, day) if raw_symbol else None
-            if symbol not in bars or day not in bars[symbol]:
+            if (
+                symbol not in bars
+                or not first <= day <= last
+                or excluded_native(event, raw_symbol, day, symbol)
+            ):
                 continue
-            if excluded_native(event, raw_symbol, day, symbol):
+            if (
+                base
+                and base.bars.get(symbol)
+                and (day < query_start or symbol in frozen_quotes)
+            ):
                 continue
-            bar = bars[symbol][day]
+            bar = bars[symbol].get(day)
             if event["id"] in CONFLICTS:
                 issue(symbol, day, CONFLICTS[event["id"]])
+                if kind != "cash_dividends":
+                    share_actions.append(
+                        {
+                            **split_action(symbol, day, event),
+                            "ratio": None,
+                            "missing_bar": bar is None,
+                        }
+                    )
                 continue
             if kind == "cash_dividends":
-                # One distribution is sometimes listed under both an old and
-                # a new CUSIP around a redomicile or holding-company exchange.
-                # Identical terms on two securities IDs are one entitlement.
-                signature = (
-                    symbol,
-                    str(day),
-                    str(decimal(event["rate"]).normalize()),
-                    event.get("record_date"),
-                    event.get("payable_date"),
-                )
-                prior = dividend_records.get(signature)
-                if (
-                    prior
-                    and prior.get("cusip")
-                    and event.get("cusip")
-                    and prior["cusip"] != event["cusip"]
-                ):
-                    set_aside[event["id"]] = {
-                        "status": "duplicate",
-                        "symbol": symbol,
-                        "raw_symbol": raw_symbol,
-                        "kind": kind,
-                        "date": str(day),
-                        "duplicate_of": prior["id"],
-                        "basis": "The same cash distribution (amount, record and payable dates) is recorded under a second CUSIP; it is counted once.",
-                    }
+                if bar is None:
                     continue
-                dividend_records.setdefault(signature, event)
                 if (
                     event.get("currency") not in (None, "", "USD")
                     or event.get("due_bill_on_date")
@@ -1101,45 +1196,60 @@ def download(store, payload, progress, provider=None, base=None):
                         "Dividend has unsupported currency or due-bill terms.",
                     )
                     continue
-                amount = decimal(event["rate"])
-                pay = event.get("payable_date")
-                valid_pay = bool(pay and pay >= str(day))
-                if not valid_pay:
-                    issue(
-                        symbol,
-                        day,
-                        "Verified dividend payment date is unavailable.",
-                        "cash_payment",
-                    )
-                if (
-                    bar.dividend
-                    and valid_pay
-                    and bar.pay_date != date.fromisoformat(pay)
-                ):
-                    issue(
-                        symbol,
-                        day,
-                        "Separate same-day dividend payment dates require distinct entitlements.",
-                        "cash_payment",
-                    )
-                    valid_pay = False
-                bars[symbol][day] = replace(
-                    bar,
-                    ordinary_dividend=ordinary_amount(bar, event, amount),
-                    research_dividend=bar.research_dividend + amount,
-                    dividend=bar.dividend + amount if valid_pay else bar.dividend,
-                    pay_date=date.fromisoformat(pay) if valid_pay else bar.pay_date,
+                signature = (
+                    symbol,
+                    day,
+                    decimal(event["rate"]),
+                    event.get("record_date"),
+                    event.get("payable_date"),
+                )
+                dividend_records[signature].append(event)
+                continue
+            action = split_action(symbol, day, event)
+            action["missing_bar"] = bar is None
+            share_actions.append(action)
+            if not action["ratio"]:
+                issue(symbol, day, "Invalid split ratio.")
+                continue
+            ratio = decimal(action["ratio"])
+            if bar is None:
+                missing_splits[symbol].setdefault(day, []).append(action)
+                issue(
+                    symbol,
+                    day,
+                    "Split-day price is missing. Share terms alone cannot value the position.",
                 )
             else:
-                ratio = (
-                    decimal(event["rate"])
-                    if kind == "stock_dividends"
-                    else decimal(event["new_rate"]) / decimal(event["old_rate"])
+                bars[symbol][day] = replace(bar, split=bar.split * ratio)
+        for symbol, day, event in distributions(
+            dividend_records, set_aside, dividend_conflicts
+        ):
+            bar = bars[symbol][day]
+            amount = decimal(event["rate"])
+            pay = event.get("payable_date")
+            valid_pay = bool(pay and pay >= str(day))
+            if not valid_pay:
+                issue(
+                    symbol,
+                    day,
+                    "Verified dividend payment date is unavailable.",
+                    "cash_payment",
                 )
-                if ratio <= ZERO:
-                    issue(symbol, day, "Invalid split ratio.")
-                else:
-                    bars[symbol][day] = replace(bar, split=bar.split * ratio)
+            if bar.dividend and valid_pay and bar.pay_date != date.fromisoformat(pay):
+                issue(
+                    symbol,
+                    day,
+                    "Separate same-day dividend payment dates require distinct entitlements.",
+                    "cash_payment",
+                )
+                valid_pay = False
+            bars[symbol][day] = replace(
+                bar,
+                ordinary_dividend=ordinary_amount(bar, event, amount),
+                research_dividend=bar.research_dividend + amount,
+                dividend=bar.dividend + amount if valid_pay else bar.dividend,
+                pay_date=date.fromisoformat(pay) if valid_pay else bar.pay_date,
+            )
         normalized_events.extend(supplement_splits(bars, adjusted, identity, api))
         opening_income = {}
         for event in spin_events:
@@ -1166,19 +1276,43 @@ def download(store, payload, progress, provider=None, base=None):
                     f"Spin-off consideration {child} has no verified ex-date price.",
                 )
         for symbol, rows in bars.items():
+            gaps = missing_splits.get(symbol)
             for before, after in zip(sorted(rows), sorted(rows)[1:]):
                 a, b = rows[before], rows[after]
                 if before not in adjusted.get(symbol, {}) or after not in adjusted.get(
                     symbol, {}
                 ):
-                    issue(symbol, after, "Split-adjusted cross-check is missing.")
+                    issue(
+                        symbol,
+                        after,
+                        "Split-adjusted cross-check is missing.",
+                        share_basis=True,
+                    )
                     continue
                 pa, pb = adjusted[symbol][before].close, adjusted[symbol][after].close
                 half = Decimal("0.005")
                 if min(pa, pb) <= half:
-                    issue(symbol, after, "Adjusted-price precision is insufficient.")
+                    issue(
+                        symbol,
+                        after,
+                        "Adjusted-price precision is insufficient.",
+                        share_basis=True,
+                    )
                     continue
                 expected = b.close * b.split / a.close
+                # Compare across the gap without fabricating an executable quote.
+                skipped = (
+                    [
+                        action
+                        for day, actions in gaps.items()
+                        if before < day < after
+                        for action in actions
+                    ]
+                    if gaps
+                    else []
+                )
+                for action in skipped:
+                    expected *= decimal(action["ratio"])
                 if (
                     not (pb - half) / (pa + half) - Decimal("0.00000001")
                     <= expected
@@ -1187,8 +1321,12 @@ def download(store, payload, progress, provider=None, base=None):
                     issue(
                         symbol,
                         after,
-                        "Split terms conflict with the independent adjusted-price series.",
+                        reviewed_events.SPLIT_CONFLICT,
+                        share_basis=True,
                     )
+                elif skipped:
+                    for action in skipped:
+                        action["verified_at"] = b.available_at.isoformat()
         # A foreign flag without a currency is not permission to assume USD.
         # Compare the quoted distribution with the USD dividend-adjustment
         # series, allowing only its documented cent rounding uncertainty.
@@ -1246,6 +1384,23 @@ def download(store, payload, progress, provider=None, base=None):
             (i["symbol"], i["prior_issue"]["reason"]) for i in identity_revalidation
         }
         if base:
+
+            def carry(field, fresh):
+                def frozen(record):
+                    name = record["symbol"]
+                    return name in frozen_quotes or (
+                        base.bars.get(name) and record["date"] < str(overlap)
+                    )
+
+                return [r for r in base.metadata.get(field, []) if frozen(r)] + [
+                    r for r in fresh if not frozen(r)
+                ]
+
+            share_actions = carry("share_actions", share_actions)
+            dividend_conflicts = carry("dividend_conflicts", dividend_conflicts)
+            for key, value in base.metadata.get("set_aside_vendor_records", {}).items():
+                if value.get("status") == "duplicate" and value["date"] < str(overlap):
+                    set_aside[key] = value
             old_marks = {
                 d: dict(m)
                 for d, m in base.metadata.get("research_open_income", {}).items()
@@ -1400,7 +1555,10 @@ def download(store, payload, progress, provider=None, base=None):
             issue(*finding)
         issues = [i for i in issues if i["reason"] not in {BNY_GAP, DOW_GAP}]
         issues.extend(known_gaps(names, first, last))
-        for finding in unreconciled_mergers(normalized_events):
+        for finding in (
+            *merger_issues(normalized_events),
+            *unreconciled_mergers(normalized_events),
+        ):
             if finding not in issues:
                 issues.append(finding)
         expected_days = set(calendar.sessions(first, last))
@@ -1444,6 +1602,8 @@ def download(store, payload, progress, provider=None, base=None):
             "separation_price_checks": separation_checks,
             "reviewed_event_version": reviewed_events.VERSION,
             "set_aside_vendor_records": set_aside,
+            "share_actions": share_actions,
+            "dividend_conflicts": dividend_conflicts,
             "reviewed_quote_supplements": quote_supplements,
             "research_open_income": opening_income,
             "input_issues": issues,
@@ -1469,6 +1629,8 @@ def download(store, payload, progress, provider=None, base=None):
             "separation_price_checks": separation_checks,
             "reviewed_event_version": reviewed_events.VERSION,
             "set_aside_vendor_records": set_aside,
+            "share_actions": share_actions,
+            "dividend_conflicts": dividend_conflicts,
             "reviewed_quote_supplements": quote_supplements,
             "coverage": health,
             "membership": audit,

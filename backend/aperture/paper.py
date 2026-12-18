@@ -83,6 +83,61 @@ def initialize(store):
         CREATE TABLE IF NOT EXISTS {store.environment}_events (
             id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, message TEXT NOT NULL);
         """)
+        # Old receipts stored "replaced" as final without following the link.
+        # Repair locally even if the broker is unreachable at startup.
+        db.execute("BEGIN IMMEDIATE")
+        key = store.scoped_key("paper_cancellation")
+        row = db.execute("SELECT value FROM preferences WHERE key=?", (key,)).fetchone()
+        status = (json.loads(row[0]) if row else None) or {}
+        unresolved = []
+        for order in db.execute(f"""
+            SELECT o.client_id,o.body,o.state,o.symbol,o.side,p.body AS plan
+            FROM {store.environment}_orders o
+            JOIN {store.environment}_plans p ON p.id=o.plan_id
+            WHERE o.state IN ('replaced','replacement_pending')
+            OR json_extract(o.body,'$.broker.replaced_by') IS NOT NULL
+        """).fetchall():
+            body = json.loads(order["body"])
+            receipt = body.get("broker") or {}
+            plan = decode(order["plan"])
+            asset = plan.get("asset_ids", {}).get(order["symbol"])
+            if order["state"] != "replacement_pending":
+                chain = body.get("replacements") or []
+                if (
+                    receipt.get("id")
+                    and receipt.get("client_order_id") == order["client_id"]
+                    and receipt.get("symbol") == order["symbol"]
+                    and receipt.get("side") == order["side"]
+                    and (not asset or receipt.get("asset_id") in (None, asset))
+                    and isinstance(chain, list)
+                    and chain
+                    and all(isinstance(child, dict) for child in chain)
+                    and replacement_outcome(None, receipt, chain, asset)
+                    == (chain, True)
+                ):
+                    continue
+                db.execute(
+                    f"UPDATE {store.environment}_orders SET state='replacement_pending' WHERE client_id=?",
+                    (order["client_id"],),
+                )
+            if status and plan["account_key"] == status.get("account_key"):
+                unresolved.append(
+                    (
+                        order["client_id"],
+                        receipt.get("replaced_by") or order["client_id"],
+                    )
+                )
+        if unresolved:
+            status.update(
+                status="attention",
+                client_ids=sorted(
+                    set(status.get("client_ids", [])) | {cid for cid, _ in unresolved}
+                ),
+                message=replacement_warning([ref for _, ref in unresolved]),
+            )
+            db.execute(
+                "UPDATE preferences SET value=? WHERE key=?", (json.dumps(status), key)
+            )
 
 
 def event(store, message):
@@ -865,7 +920,11 @@ def signature(snap):
     )
 
 
-def replacement_outcome(broker, receipt, open_orders):
+def replacement_warning(links):
+    return f"Replacement unresolved ({', '.join(links)}). Check linked orders and fills at Alpaca, then refresh. Cancellation is not confirmed."
+
+
+def replacement_outcome(broker, receipt, open_orders, expected_asset=None):
     """Follow broker links read-only. A linked order never grants permission to cancel it."""
     chain = []
     current = receipt
@@ -876,7 +935,7 @@ def replacement_outcome(broker, receipt, open_orders):
             return chain, False
         seen.add(successor)
         child = next((o for o in open_orders if o.get("id") == successor), None)
-        if child is None:
+        if child is None and broker is not None:
             child = broker.order_by_id(successor)
         if (
             not child
@@ -884,6 +943,7 @@ def replacement_outcome(broker, receipt, open_orders):
             or child.get("replaces") != current["id"]
             or child.get("side") != receipt.get("side")
             or child.get("symbol") != receipt.get("symbol")
+            or (expected_asset and child.get("asset_id") not in (None, expected_asset))
             or (
                 receipt.get("asset_id") and child.get("asset_id") != receipt["asset_id"]
             )
@@ -898,6 +958,20 @@ def record_order_observation(
     store, order, receipt, *, absent_at=None, replacements=None
 ):
     body = {"request": order["request"], "broker": receipt or order.get("broker")}
+    prior = order.get("broker") or {}
+    if order["state"] == "replacement_pending":
+        # Neither a missing predecessor nor a contradictory receipt proves
+        # that the last known successor is terminal. Preserve the evidence.
+        if (
+            not receipt
+            or not receipt.get("replaced_by")
+            or (
+                prior.get("replaced_by")
+                and receipt["replaced_by"] != prior["replaced_by"]
+            )
+        ):
+            return
+        body["original_receipt"] = order.get("original_receipt") or prior
     if receipt is not None:
         if (
             receipt.get("client_order_id", order["client_id"]) != order["client_id"]
@@ -972,7 +1046,9 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
         if receipt and (
             receipt.get("status") == "replaced" or receipt.get("replaced_by")
         ):
-            replacements = replacement_outcome(broker, receipt, open_orders)
+            replacements = replacement_outcome(
+                broker, receipt, open_orders, expected_asset
+            )
         record_order_observation(
             store, order, receipt, absent_at=observed_at, replacements=replacements
         )
@@ -1000,6 +1076,13 @@ def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
         snap["open_orders"],
         observed_at=None if staging else datetime.now(UTC),
     )
+    unresolved = [
+        (o.get("broker") or {}).get("replaced_by") or o["client_id"]
+        for o in account_orders(store, snap["account_key"], outstanding=True)
+        if o["state"] == "replacement_pending"
+    ]
+    if unresolved:
+        snap["issues"] = [*snap["issues"], replacement_warning(unresolved)]
     # Every active snapshot must still refer to the frozen listing, even
     # after the last order has left the broker's open list.
     latest = next(
@@ -1961,16 +2044,16 @@ def update_cancellation(store, account_key):
         and o["state"] == "replacement_pending"
     ]
     if pending:
-        links = ", ".join(
+        links = [
             str((o.get("broker") or {}).get("replaced_by") or o["client_id"])
             for o in pending
-        )
+        ]
         store.set_preference(
             "paper_cancellation",
             {
                 **status,
                 "status": "attention",
-                "message": f"Replacement unresolved ({links}). Check linked orders and fills at Alpaca, then refresh. Cancellation is not confirmed.",
+                "message": replacement_warning(links),
             },
         )
     elif not outstanding.intersection(status["client_ids"]):
@@ -2009,7 +2092,7 @@ def cancel_pending(store, broker, *, expected_account=None):
         client_ids.update(own)
         visible = {receipt.get("client_order_id"): receipt for receipt in open_orders}
         for client_id, order in own.items():
-            if client_id in attempted:
+            if client_id in attempted or order["state"] == "replacement_pending":
                 continue
             try:
                 receipt = visible.get(client_id)
@@ -2458,13 +2541,16 @@ def execute_plan(store, p, broker, at=None):
                 f"""UPDATE {store.environment}_orders SET state=?,body=?,updated_at=?
                    WHERE client_id=? AND state='submitting'""",
                 (
-                    (response or {}).get("status", "unknown"),
+                    "replacement_pending"
+                    if (response or {}).get("status") == "replaced"
+                    or (response or {}).get("replaced_by")
+                    else (response or {}).get("status", "unknown"),
                     json.dumps({"request": payload, "broker": response}),
                     now(),
                     client_id,
                 ),
             )
-    if status == "not_sent":
+    if status in {"not_sent", "rejected"}:
         raise ResearchError(response["reason"])
     if status == "unknown":
         raise ResearchError(

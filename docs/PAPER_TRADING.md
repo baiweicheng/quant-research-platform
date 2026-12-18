@@ -4,6 +4,8 @@ This contract covers the Alpaca **Paper** tab for long US-listed stocks and elig
 
 Paper shares the [staging cutoff, listing checks, funding reserve and replacement safeguards](LIVE_TRADING.md#order-safety-in-0210) with Live. Pending Live checks cannot advance Paper execution. The automatic Paper workflow never schedules Live orders.
 
+The [replacement and rejection checks](LIVE_TRADING.md#replacement-orders-and-rejections-in-0230) apply to Paper using only Paper records and its connected account. A previously confirmed cancellation may need another check after upgrading.
+
 ## Approvals and rebalance timing
 
 Paper → Paper portfolio refreshes the broker account read-only. Save a versioned strategy, stock universe, backfill start, risk policy and manual/automatic mode. Paper and Research share a maximum of 20 stock targets, a 6% cap per stock, a 25% cap per sector and a 3% target cash floor. For an older version or a different saved allocation policy, save updated settings and obtain matching approval before preparing or staging a new rebalance. Existing broker holdings and accepted orders are managed through reconciliation and cancellation. The position limit applies to targets. Buys that fill before sells can temporarily raise the actual holding count.

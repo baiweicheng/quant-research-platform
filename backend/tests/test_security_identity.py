@@ -194,6 +194,7 @@ def test_exact_duplicate_or_single_combined_merger_does_not_trigger_conflict_gat
         "kind": "stock_and_cash_mergers",
         "cash": "5",
         "ratio": "0.25",
+        "source_record": {"acquirer_rate": 1, "acquiree_rate": 4, "cash_rate": 5},
         "target": "SAFE",
     }
     for events in [[cash, dict(cash)], [combined]]:

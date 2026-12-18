@@ -2,6 +2,14 @@
 
 Engine 0.6.0 narrows the price history required for exploratory backtests and adds reviewed missing merger terms. The normal Download and Update workflows apply the data supplements automatically. Original snapshots and saved results remain frozen.
 
+## Verified corporate actions (input contract v11)
+
+Use **Data → Update dataset** for a v10 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.
+
+- Matching cash payments under different CUSIPs count once. Conflicting or unknown classifications preserve economic cash and make ordinary yield unavailable. The snapshot retains the source IDs and conflict reason.
+- Split evidence survives missing price rows. A missing-day factor needs corroboration across the gap from the adjusted series. The earliest usable decision respects the effective date, processing date, any supplied publication timestamp and the confirming quote. Dates without a time use the historical session-close plus 15 minutes convention. The check covers the selected filing and trailing payout period. An unresolved basis excludes the listing from rankings and counts against the 95% full-roster coverage floor. No synthetic price fills the gap.
+- Stock and mixed mergers need positive, finite acquirer and acquiree rates matching the stored share ratio, or independently reviewed exact terms. Mixed mergers also require verified cash. The same checks apply to existing events before conversion in either accounting mode.
+
 ## Distribution classification and execution checks (input contract v10)
 
 The first **Update dataset** from v9 revalidates the full history into a new snapshot. Old results stay frozen. The new market input contract separates [ordinary distributions](ANCHOR_STRATEGIES.md#four-shareholder-yield-portfolios) from total cash. A mixed stock-and-cash merger requires both verified consideration legs. Missing cash remains missing and a zero cash leg cannot certify a mixed merger. Verified stock-only conversions remain supported.

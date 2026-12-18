@@ -270,6 +270,7 @@ def test_merger_shares_do_not_inherit_the_recipients_same_day_distribution():
             "source": "RTN",
             "target": "RTX",
             "ratio": "2.3348",
+            "source_record": {"acquirer_rate": "2.3348", "acquiree_rate": 1},
             "cash": "0",
             "effective": str(day),
         }
@@ -287,6 +288,7 @@ def test_multi_recipient_and_reviewed_zero_recovery_conversions():
     split = {
         "kind": "stock_mergers",
         "source": "FOXA.OLD",
+        "reviewed_evidence": reviewed.TERMINALS["FOXA.OLD"],
         "cash": "0",
         "effective": str(day),
         "targets": [

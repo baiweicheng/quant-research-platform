@@ -301,3 +301,115 @@ def test_unknown_chain_cannot_confirm_or_cancel_another_order(mixed):
     trading.cancel_pending(live, broker, expected_account=broker.account_key)
     assert live.preference("paper_cancellation")["status"] == "attention"
     assert other["status"] == "accepted"
+
+
+@pytest.mark.parametrize("environment", ["paper", "live"])
+def test_legacy_replacement_reopens_stale_confirmation(mixed, environment):
+    import json
+
+    live, client, sim, broker, p, _ = mixed
+    assert submit(client, p["id"]).is_success
+    sell, buy = broker.book.values()
+    sell.update(status="replaced", replaced_by="child")
+    child = dict(
+        sell,
+        id="child",
+        client_order_id="external",
+        status="accepted",
+        replaces=sell["id"],
+        replaced_by=None,
+    )
+    broker.book["external"] = child
+    order = next(o for o in trading.orders(live) if o["side"] == "sell")
+    # Simulate the pre-chain database layout in exactly one environment.
+    with live.connect() as db:
+        if environment == "paper":
+            db.execute("INSERT INTO paper_plans SELECT * FROM live_plans")
+            db.execute("INSERT INTO paper_orders SELECT * FROM live_orders")
+            db.execute("DELETE FROM live_orders")
+            db.execute("DELETE FROM live_plans")
+        db.execute(
+            f"UPDATE {environment}_orders SET state='replaced',body=? WHERE client_id=?",
+            (
+                json.dumps({"request": order["request"], "broker": sell}),
+                order["client_id"],
+            ),
+        )
+    scoped = live if environment == "live" else Store(live.path)
+    scoped.set_preference(
+        "paper_cancellation",
+        {
+            "account_key": broker.account_key,
+            "status": "confirmed",
+            "client_ids": [],
+            "message": "confirmed",
+        },
+    )
+
+    def reopen():
+        root = Store(live.path)
+        return root.live() if environment == "live" else root
+
+    scoped = reopen()
+    assert scoped.preference("paper_cancellation")["status"] == "attention"
+    assert worker.reconcile_on_startup(scoped, broker)
+    assert "child" in str(scoped.preference("paper_fill_check")["issues"])
+    trading.cancel_pending(scoped, broker, expected_account=broker.account_key)
+    assert scoped.preference("paper_cancellation")["status"] == "attention"
+    assert child["status"] == "accepted" and buy["status"] == "canceled"
+    assert len(broker.cancellations) == 1 and not sim.cancellations
+    del broker.book["external"]
+    trading.reconcile(scoped, broker)
+    assert scoped.preference("paper_cancellation")["status"] == "attention"
+    del broker.book[sell["client_order_id"]]
+    trading.reconcile(scoped, broker)
+    assert trading.orders(scoped, outstanding=True)[0]["state"] == "replacement_pending"
+    broker.book[sell["client_order_id"]] = sell
+    broker.book["external"] = child
+    child.update(status="filled", filled_qty="1", filled_avg_price="100")
+    trading.reconcile(scoped, broker)
+    assert reopen().preference("paper_cancellation")["status"] == "confirmed"
+    assert not trading.orders(reopen(), outstanding=True)
+    opposite = Store(live.path) if environment == "live" else Store(live.path).live()
+    assert not trading.orders(opposite) and not opposite.preference(
+        "paper_cancellation"
+    )
+
+
+@pytest.mark.parametrize(
+    "code,state", [(422, "rejected"), (409, "unknown"), (500, "unknown")]
+)
+def test_adapter_error_survives_staging(mixed, code, state):
+    from types import SimpleNamespace
+
+    import httpx
+    from aperture.broker import Broker
+
+    live, client, _, broker, p, _ = mixed
+    calls = []
+
+    def respond(request):
+        calls.append(request.method)
+        return httpx.Response(code)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        adapter = SimpleNamespace(
+            cfg=SimpleNamespace(headers=dict),
+            pace=SimpleNamespace(acquire=lambda: None),
+            client=http,
+            endpoint="https://fictional.invalid",
+        )
+        broker.submit = lambda request, **kwargs: Broker.submit(
+            adapter, request, **kwargs
+        )
+        result = submit(client, p["id"])
+        assert result.status_code == 422
+        assert not submit(client, p["id"]).is_success
+    assert calls == ["POST"]
+    assert not trading.orders(Store(live.path))
+    (row,) = trading.orders(live)
+    assert row["state"] == state
+    if state == "rejected":
+        assert "HTTP 422" in row["broker"]["reason"] and "HTTP 422" in result.text
+    else:
+        assert row["broker"] is None

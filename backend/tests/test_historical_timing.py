@@ -323,6 +323,7 @@ def test_anss_listing_repair_applies_on_download_and_incremental_update(
                 "acquiree_symbol": "ANSS",
                 "acquirer_symbol": "SNPS",
                 "acquirer_rate": "0.3399",
+                "acquiree_rate": "1",
                 "cash_rate": "199.91",
                 "payable_date": "2025-07-18",
             }

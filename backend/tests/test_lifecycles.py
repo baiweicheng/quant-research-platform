@@ -80,6 +80,11 @@ def merger(kind="cash_mergers", **kw):
         "target": None,
         "ratio": "0",
         "pay_date": None,
+        "source_record": {
+            "acquirer_rate": kw.get("ratio"),
+            "acquiree_rate": 1,
+            "cash_rate": kw.get("cash"),
+        },
         **kw,
     }
 

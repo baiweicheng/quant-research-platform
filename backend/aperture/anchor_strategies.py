@@ -191,6 +191,7 @@ class Universe:
         dps = m.payouts_at(t, self.cols).sum(axis=0) / basis
         income, eps, growth = np.full((3, len(self.cols)), np.nan)
         reasons = Counter()
+        unverified_basis = set()
         self.revisions = set()
         for i, s in enumerate(self.names):
             row, _, reason = original_pair(
@@ -211,7 +212,11 @@ class Universe:
                 j = bisect_right(m.days, date.fromisoformat(row["filed"])) - 1
                 if j >= 0:
                     col = self.cols[i]
-                    eps[i] = float(row["eps"]) * m.split_basis[j, col] / basis[i]
+                    if m.verified_basis(col, j, t):
+                        eps[i] = float(row["eps"]) * m.split_basis[j, col] / basis[i]
+                    else:
+                        unverified_basis.add(s)
+                        reasons["unverified_split_basis"] += 1
         with np.errstate(divide="ignore", invalid="ignore"):
             cap = np.where((income > 0) & (eps > 0), self.prices * income / eps, np.nan)
             sy = np.where(
@@ -237,7 +242,9 @@ class Universe:
             for i, symbol in enumerate(self.names):
                 if symbol in set_eligible and not complete[i]:
                     reason = (
-                        "Unverified ordinary payouts or missing price history."
+                        "Unverified share basis between the filing or payout and decision."
+                        if symbol in unverified_basis
+                        else "Unverified ordinary payouts or missing price history."
                         if not np.isfinite(dps[i])
                         else "Incomplete annual filing inputs."
                     )

@@ -32,6 +32,14 @@ from .sectors import normalize
 
 def require_coverage(kind, metadata, end, identifier):
     require_market_coverage(kind, metadata, end)
+    if identifier in ANCHOR_FILING_IDS:
+        from .research_data import VERSION
+
+        contract = metadata.get("normalizer_version", "")
+        if contract.startswith("dated-research-inputs-") and contract != VERSION:
+            raise ResearchError(
+                "Update the dataset and select the new snapshot to verify split history and ordinary dividend classifications."
+            )
     if identifier in REFERENCE_FILING_SIGNAL_IDS | ANCHOR_FILING_IDS:
         annual_signal_data.require_coverage(metadata, end)
 
@@ -297,13 +305,53 @@ class WeeklyMarket:
         self.split_basis = np.full(shape, np.nan)
         self.split_close = np.full(shape, np.nan)
         self.late_cash = defaultdict(list)
+        self.basis_checks = defaultdict(list)
+        missing = defaultdict(list)
+        for action in dataset.metadata.get("share_actions", []):
+            symbol = action["symbol"]
+            if symbol not in self.columns:
+                continue
+            col = self.columns[symbol]
+            session = bisect_left(self.days, date.fromisoformat(action["date"]))
+            publication = action["available_at"]
+            if action["missing_bar"]:
+                if action.get("verified_at") and action["ratio"]:
+                    missing[symbol].append((session, float(action["ratio"])))
+                    if publication:
+                        publication = max(
+                            publication,
+                            action["verified_at"],
+                            key=datetime.fromisoformat,
+                        )
+                else:
+                    publication = None
+            known = (
+                bisect_left(self.cutoffs, datetime.fromisoformat(publication))
+                if publication and action["ratio"]
+                else len(self.days)
+            )
+            if session < known:
+                self.basis_checks[col].append((session, known))
+        for issue in dataset.metadata.get("input_issues", []):
+            if issue["symbol"] in self.columns and issue.get("share_basis"):
+                self.basis_checks[self.columns[issue["symbol"]]].append(
+                    (
+                        bisect_left(self.days, date.fromisoformat(issue["start"])),
+                        len(self.days),
+                    )
+                )
         numerator = np.full(shape, np.nan)
         for symbol, bars in dataset.bars.items():
             col = self.columns[symbol]
             basis = 1.0
             verified_from = 0
+            pending = sorted(missing[symbol], reverse=True)
             for bar in bars:
                 i = self.index[bar.session]
+                # Only missing-session factors are absent from the bars.
+                # Never invent a price, return or dividend for a missing day.
+                while pending and pending[-1][0] <= i:
+                    basis *= pending.pop()[1]
                 price, split = float(bar.close), float(bar.split)
                 timely = (
                     bar.available_at is not None and bar.available_at <= self.cutoffs[i]
@@ -343,6 +391,13 @@ class WeeklyMarket:
                 (np.full(shape[1], np.nan), numerator[1:] / self.close[:-1] - 1)
             )
             self.log = np.where(self.returns > -1, np.log1p(self.returns), np.nan)
+
+    def verified_basis(self, col, filed, decision):
+        # The selected filing can be older than the payout lookback.
+        return not any(
+            min(filed, decision - 251) < effective <= decision < known
+            for effective, known in self.basis_checks.get(col, ())
+        )
 
     def payouts_at(self, t, cols):
         start = t - 251

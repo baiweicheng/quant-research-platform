@@ -66,6 +66,7 @@ ISSUERS = {
             "dated-research-inputs-v8-reviewed-separations",
             "dated-research-inputs-v9-reviewed-security-events",
             "dated-research-inputs-v10-ordinary-dividends",
+            "dated-research-inputs-v11-verified-actions",
         ],
     },
     "ATVI": {
@@ -240,6 +241,7 @@ ISSUERS = {
             "dated-research-inputs-v8-reviewed-separations",
             "dated-research-inputs-v9-reviewed-security-events",
             "dated-research-inputs-v10-ordinary-dividends",
+            "dated-research-inputs-v11-verified-actions",
         ],
     },
     "ESRX": {
