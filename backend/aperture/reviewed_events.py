@@ -1199,6 +1199,21 @@ QUOTE_SUPPLEMENTS = {
 }
 
 
+def single_special_dividend(signature, group):
+    """Reviewed exception for two native process dates on one entitlement."""
+    if (
+        signature
+        == ("RKT", date(2025, 3, 20), decimal("0.80"), "2025-03-20", "2025-04-03")
+        and len(group) == 2
+        and {r.get("process_date") for r in group} == {"2025-03-20", "2025-04-03"}
+        and all(
+            r.get("cusip") == "77311W101" and r.get("special") is True for r in group
+        )
+    ):
+        return "Rocket reported one Class A special dividend of $0.80. https://www.sec.gov/Archives/edgar/data/1805284/000162828026013283/rkt-20251231.htm"
+    return None
+
+
 def verified_dividend(symbol, day, amount):
     """The issuer's report states this amount; a vendor adjustment is not evidence."""
     proof = VERIFIED_DIVIDENDS.get((symbol, str(day)))

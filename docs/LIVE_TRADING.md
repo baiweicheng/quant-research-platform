@@ -19,9 +19,11 @@ Live uses real money. Paper remains available in the same app. Each tab has its 
 - Keep Aperture open until the full batch is confirmed accepted. Orders are sent separately. A partial failure can leave accepted orders at Alpaca. Closing the app, stopping future submissions or revoking approval does not cancel those orders. **Stop & cancel Aperture orders** requests cancellation of Aperture's outstanding orders in that account. Check cancellation and fills directly at Alpaca if uncertain.
 - Refresh after execution. Reconcile every outstanding or uncertain order before another review. Never resend an unresolved order. Review remaining trades only after reconciliation and give a new batch confirmation. Check for a negative cash warning and its timestamp. A stale or unavailable check cannot establish that a debit has cleared.
 
-## Replacement orders and rejections in 0.23.0
+## Replacement orders and rejections in 0.23.1
 
 At startup, Aperture checks each environment separately for earlier replacement receipts without a verified terminal chain. An old cancellation confirmation can reopen. A **Replacement unresolved** warning includes the broker reference. Check the linked orders and fills in the matching Alpaca account and refresh. A missing link, unavailable broker response or open successor keeps the warning active. **Stop & cancel Aperture orders** never grants cancellation rights over a linked successor.
+
+Every refresh compares the entire replacement chain with previously observed links and the open orders that point back to them. If an intermediate receipt loses a link, or an open order contradicts an earlier confirmation, cancellation stays under review across restarts. Disappearance from the open list alone cannot resolve it. The full chain must agree and end in a verified terminal order. Check linked fills separately.
 
 A definitive HTTP rejection stops staging and retains the broker response status. A timeout, ambiguous response or identity mismatch requires reconciliation. Neither outcome automatically resends the instruction. Inspect any earlier orders in the batch separately.
 

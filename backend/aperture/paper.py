@@ -112,6 +112,8 @@ def initialize(store):
                     and isinstance(chain, list)
                     and chain
                     and all(isinstance(child, dict) for child in chain)
+                    and (body.get("replacement_links") or {}).items()
+                    <= forward_links(receipt, chain).items()
                     and replacement_outcome(None, receipt, chain, asset)
                     == (chain, True)
                 ):
@@ -954,23 +956,63 @@ def replacement_outcome(broker, receipt, open_orders, expected_asset=None):
     return chain, current.get("status") in {"filled", "canceled", "expired", "rejected"}
 
 
+def forward_links(receipt, chain):
+    return {
+        r["id"]: r["replaced_by"]
+        for r in (receipt, *chain)
+        if r.get("id") and r.get("replaced_by")
+    }
+
+
+def replacement_observation(order, receipt, chain, terminal, open_orders):
+    """Keep a verified prefix and require fresh proof of every known edge."""
+    prior = order.get("broker") or {}
+    saved = order.get("replacements") or []
+    links = {**forward_links(prior, saved), **order.get("replacement_links", {})}
+    fresh = forward_links(receipt, chain)
+    # A shortened or redirected branch is not evidence of closure.
+    consistent = links.items() <= fresh.items() and len(chain) >= len(saved)
+    if consistent:
+        links.update(fresh)
+    else:
+        receipt, chain = prior or receipt, saved
+
+    # A reverse link can contradict a terminal receipt, even on first
+    # observation. Persist it until both directions agree. It cannot grant
+    # cancellation rights or substitute for a verified forward receipt.
+    children = {}
+    for child in open_orders:
+        if parent := child.get("replaces"):
+            children.setdefault(parent, []).append(child.get("id"))
+    pending = [receipt["id"], *links.values()]
+    seen = set()
+    while pending:
+        parent = pending.pop()
+        if parent in seen:
+            continue
+        seen.add(parent)
+        for successor in children.get(parent, ()):
+            if not successor or links.setdefault(parent, successor) != successor:
+                consistent = False
+            else:
+                pending.append(successor)
+    resolved = consistent and terminal and bool(chain) and links == fresh
+    return receipt, chain, links, resolved
+
+
 def record_order_observation(
-    store, order, receipt, *, absent_at=None, replacements=None
+    store, order, receipt, *, absent_at=None, replacements=None, open_orders=()
 ):
     body = {"request": order["request"], "broker": receipt or order.get("broker")}
     prior = order.get("broker") or {}
-    if order["state"] == "replacement_pending":
-        # Neither a missing predecessor nor a contradictory receipt proves
-        # that the last known successor is terminal. Preserve the evidence.
-        if (
-            not receipt
-            or not receipt.get("replaced_by")
-            or (
-                prior.get("replaced_by")
-                and receipt["replaced_by"] != prior["replaced_by"]
-            )
-        ):
-            return
+    if order["state"] in {"replacement_pending", "replaced"} or (
+        prior.get("id") and any(r.get("replaces") == prior["id"] for r in open_orders)
+    ):
+        if not receipt:
+            # A missing lookup cannot confirm a previously saved chain.
+            if not prior.get("id"):
+                return
+            receipt = prior
         body["original_receipt"] = order.get("original_receipt") or prior
     if receipt is not None:
         if (
@@ -985,9 +1027,19 @@ def record_order_observation(
         if (order.get("broker") or {}).get("id") not in (None, receipt["id"]):
             raise ResearchError("Broker order ID changed. Reconcile at Alpaca.")
         state = receipt.get("status", "unknown")
-        if state == "replaced" or receipt.get("replaced_by"):
-            chain, resolved = replacements or ([], False)
-            body["replacements"] = chain
+        if (
+            state == "replaced"
+            or receipt.get("replaced_by")
+            or order["state"] in {"replacement_pending", "replaced"}
+            or any(r.get("replaces") == receipt["id"] for r in open_orders)
+        ):
+            chain, terminal = replacements or ([], False)
+            (
+                body["broker"],
+                body["replacements"],
+                body["replacement_links"],
+                resolved,
+            ) = replacement_observation(order, receipt, chain, terminal, open_orders)
             state = "replaced" if resolved else "replacement_pending"
     else:
         state = "unknown" if order["state"] != "submitting" else "submitting"
@@ -1011,7 +1063,19 @@ def record_order_observation(
 
 
 def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=None):
-    outstanding = account_orders(store, account_key, outstanding=True)
+    parents = {r["replaces"] for r in open_orders if r.get("replaces")}
+    outstanding = account_orders(store, account_key, outstanding=not parents)
+    if parents:
+        # A prior confirmation can also be contradicted by today's open list.
+        outstanding = [
+            o
+            for o in outstanding
+            if o["state"] not in TERMINAL | {"planned"}
+            or any(
+                r.get("id") in parents
+                for r in [o.get("broker") or {}, *o.get("replacements", [])]
+            )
+        ]
     receipts = {b.get("client_order_id"): b for b in open_orders}
     missing = [o for o in outstanding if o["client_id"] not in receipts]
     # Known orders leaving the open list are commonly fills or cancellations.
@@ -1050,7 +1114,12 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
                 broker, receipt, open_orders, expected_asset
             )
         record_order_observation(
-            store, order, receipt, absent_at=observed_at, replacements=replacements
+            store,
+            order,
+            receipt,
+            absent_at=observed_at,
+            replacements=replacements,
+            open_orders=open_orders,
         )
 
 
@@ -2032,17 +2101,12 @@ def update_cancellation(store, account_key):
     if status.get("account_key") != account_key or status.get("status") not in {
         "requested",
         "attention",
+        "confirmed",
     }:
         return
-    outstanding = {
-        o["client_id"] for o in account_orders(store, account_key, outstanding=True)
-    }
-    pending = [
-        o
-        for o in account_orders(store, account_key)
-        if o["client_id"] in status["client_ids"]
-        and o["state"] == "replacement_pending"
-    ]
+    active = account_orders(store, account_key, outstanding=True)
+    outstanding = {o["client_id"] for o in active}
+    pending = [o for o in active if o["state"] == "replacement_pending"]
     if pending:
         links = [
             str((o.get("broker") or {}).get("replaced_by") or o["client_id"])
@@ -2053,10 +2117,15 @@ def update_cancellation(store, account_key):
             {
                 **status,
                 "status": "attention",
+                "client_ids": sorted(
+                    set(status["client_ids"]) | {o["client_id"] for o in pending}
+                ),
                 "message": replacement_warning(links),
             },
         )
-    elif not outstanding.intersection(status["client_ids"]):
+    elif status["status"] != "confirmed" and not outstanding.intersection(
+        status["client_ids"]
+    ):
         message = "The broker order check is complete. Inspect terminal outcomes and any fills below."
         if any(
             o["state"] == "replaced" and o["client_id"] in status["client_ids"]
@@ -2100,8 +2169,12 @@ def cancel_pending(store, broker, *, expected_account=None):
                     receipt = broker.find_order(client_id)
                 if receipt is None:
                     continue
-                record_order_observation(store, order, receipt)
-                if receipt.get("status") in TERMINAL or receipt.get("replaced_by"):
+                record_order_observation(store, order, receipt, open_orders=open_orders)
+                if (
+                    receipt.get("status") in TERMINAL
+                    or receipt.get("replaced_by")
+                    or any(r.get("replaces") == receipt["id"] for r in open_orders)
+                ):
                     continue
                 attempted.add(client_id)
                 broker.cancel(receipt["id"])

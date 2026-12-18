@@ -2,9 +2,15 @@
 
 Engine 0.6.0 narrows the price history required for exploratory backtests and adds reviewed missing merger terms. The normal Download and Update workflows apply the data supplements automatically. Original snapshots and saved results remain frozen.
 
-## Verified corporate actions (input contract v11)
+## Verified corporate actions (input contract v12)
 
-Use **Data → Update dataset** for a v10 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.
+Use **Data → Update dataset** for a v11 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.
+
+Subsequent updates compare the full set of native action records through the preceding snapshot’s end date, including dated rename evidence. The comparison ignores page and row order. Unchanged history allows the normal ten-day price overlap. A missing comparison or a change to a historical record triggers a full recheck of raw and split-adjusted prices, including expired listings. This costs more time but lets the update verify share units across missing sessions and rebuild related securities together. A failed price acquisition leaves the older snapshot available.
+
+A new snapshot reflects corrected historical economic terms. For a later conflicting dividend classification, earlier weekly decisions use the classifications available by their cutoff when the source supplies the timing. A vendor correction with no earlier version or publication time cannot establish exactly what was known in the past. Keep the original snapshot for reproducing an earlier result.
+
+The [Rocket Companies filing](https://www.sec.gov/Archives/edgar/data/1805284/000162828026013283/rkt-20251231.htm) confirms a single $0.80 special dividend for holders of record on March 20, 2025, paid April 3. Two matching RKT records processed on those dates count once. This exception requires the reviewed security, dates, terms and classification.
 
 - Matching cash payments under different CUSIPs count once. Conflicting or unknown classifications preserve economic cash and make ordinary yield unavailable. The snapshot retains the source IDs and conflict reason.
 - Split evidence survives missing price rows. A missing-day factor needs corroboration across the gap from the adjusted series. The earliest usable decision respects the effective date, processing date, any supplied publication timestamp and the confirming quote. Dates without a time use the historical session-close plus 15 minutes convention. The check covers the selected filing and trailing payout period. An unresolved basis excludes the listing from rankings and counts against the 95% full-roster coverage floor. No synthetic price fills the gap.

@@ -22,7 +22,7 @@ from .lifecycles import native_ratio
 from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
 from .store import now
 
-VERSION = "dated-research-inputs-v11-verified-actions"
+VERSION = "dated-research-inputs-v12-action-refresh"
 MISSING_DIRECTORY = "Historical listing identity is unavailable in the captured directory; a raw-symbol fallback is not issuer verification."
 MULTIPLE_DIRECTORY = "Multiple historical listing identities require dated issuer/share-basis verification."
 
@@ -38,6 +38,17 @@ def split_action(symbol, day, event):
         ratio = new / old if new > 0 and old > 0 else None
     except (ResearchError, ArithmeticError):
         ratio = None
+    available = action_availability(day, event)
+    return {
+        "symbol": symbol,
+        "date": str(day),
+        "ratio": str(ratio) if ratio else None,
+        "available_at": available.isoformat() if available else None,
+        "source_record": event,
+    }
+
+
+def action_availability(day, event):
     # Dates alone use the same end-of-session convention as historical bars.
     # Publication can only delay use, never advance it before effectiveness.
     processed = max(day, date.fromisoformat(event.get("process_date") or str(day)))
@@ -54,13 +65,7 @@ def split_action(symbol, day, event):
             if known and known.tzinfo
             else None
         )
-    return {
-        "symbol": symbol,
-        "date": str(day),
-        "ratio": str(ratio) if ratio else None,
-        "available_at": available.isoformat() if available else None,
-        "source_record": event,
-    }
+    return available
 
 
 def payout_class(event):
@@ -74,13 +79,18 @@ def payout_class(event):
 
 def distributions(rows, set_aside, conflicts):
     """One entitlement across CUSIPs, with agreement required for yield."""
-    for (symbol, day, *_), group in rows.items():
-        if len({e["cusip"] for e in group if e.get("cusip")}) < 2:
+    from .reviewed_events import single_special_dividend
+
+    for signature, group in rows.items():
+        symbol, day = signature[:2]
+        reviewed = single_special_dividend(signature, group) if len(group) > 1 else None
+        if not reviewed and len({e["cusip"] for e in group if e.get("cusip")}) < 2:
             for event in group:
                 yield symbol, day, event
             continue
         matched = sorted(
-            (e for e in group if e.get("cusip")), key=lambda e: (e["cusip"], e["id"])
+            (e for e in group if e.get("cusip")),
+            key=lambda e: (e["cusip"], e.get("process_date") or "", e["id"]),
         )
         primary = matched[0]
         for event in matched[1:]:
@@ -91,7 +101,8 @@ def distributions(rows, set_aside, conflicts):
                 "kind": event["kind"],
                 "date": str(day),
                 "duplicate_of": primary["id"],
-                "basis": "Matching distribution under multiple CUSIPs counted once.",
+                "basis": reviewed
+                or "Matching distribution under multiple CUSIPs counted once.",
             }
         classes = {payout_class(e) for e in matched}
         if len(classes) > 1 or "unknown" in classes:
@@ -108,6 +119,49 @@ def distributions(rows, set_aside, conflicts):
         for event in group:
             if not event.get("cusip"):
                 yield symbol, day, event
+
+
+def earlier_classifications(records, conflicts):
+    """Before a delayed disagreement, use only then-visible classifications."""
+    dates = {(c["symbol"], c["date"]) for c in conflicts}
+    grouped = defaultdict(dict)
+    for signature, rows in records.items():
+        symbol, day = signature[:2]
+        if (symbol, str(day)) in dates:
+            grouped[symbol, day][signature] = rows
+
+    for (symbol, day), payments in grouped.items():
+        available = {
+            row["id"]: action_availability(day, row)
+            for rows in payments.values()
+            for row in rows
+        }
+        # No reliable vintage for a conflicting row: keep the day unknown.
+        if None in available.values():
+            continue
+        for until in sorted(set(available.values()), reverse=True):
+            if until <= calendar.available_time(day):
+                break
+            visible = {
+                key: [r for r in rows if available[r["id"]] < until]
+                for key, rows in payments.items()
+            }
+            amount = None
+            if all(visible.values()):
+                amount = ZERO
+                for _, _, row in distributions(visible, {}, []):
+                    classification = payout_class(row)
+                    if classification == "unknown":
+                        amount = None
+                        break
+                    if classification == "ordinary":
+                        amount += decimal(row["rate"])
+            yield {
+                "symbol": symbol,
+                "date": str(day),
+                "until": until.isoformat(),
+                "ordinary": str(amount) if amount is not None else None,
+            }
 
 
 def ordinary_amount(bar, event, amount):
@@ -340,6 +394,27 @@ def _parse_pages(pages, symbols, first, last):
     return output
 
 
+def action_digest(events, end):
+    """Compare native terms through the same horizon, independent of paging.
+
+    A rename can change historical ownership even if processed after the
+    final quote. Include the complete rename evidence on both sides.
+    """
+    history = {
+        key: row
+        for key, row in events.items()
+        if row["kind"] == "name_changes"
+        or (
+            row.get("ex_date")
+            or row.get("effective_date")
+            or row.get("process_date")
+            or ""
+        )
+        <= end
+    }
+    return hashlib.sha256(json.dumps(history, sort_keys=True).encode()).hexdigest()
+
+
 def download(store, payload, progress, provider=None, base=None):
     """Acquire raw prices with dated symbol mapping and complete event evidence."""
     from .config import PAPER_URL
@@ -390,6 +465,18 @@ def download(store, payload, progress, provider=None, base=None):
                             "Conflicting corporate-action records; no snapshot was published."
                         )
                     events[key] = item
+        # A changed or withdrawn action can affect earlier split-adjusted
+        # quotes, aliases, successors and frozen listings. Rebuild from the
+        # same pages as a clean capture, retaining lineage and identity guards.
+        previous_snapshot = base
+        if previous_snapshot and action_digest(
+            events, previous_snapshot.metadata["download"]["end"]
+        ) != previous_snapshot.metadata.get("action_digest"):
+            progress(
+                3,
+                "Historical action evidence changed. Rechecking full price and action history",
+            )
+            base = None
         active = api.get(
             "alpaca",
             PAPER_URL + "/v2/assets",
@@ -890,8 +977,10 @@ def download(store, payload, progress, provider=None, base=None):
         identity = {}
         for symbol in names:
             asof = quote_asof(symbol)
-            if base and symbol in base.metadata.get("identity_resolution", {}):
-                old_identity = base.metadata["identity_resolution"][symbol]
+            if previous_snapshot and symbol in previous_snapshot.metadata.get(
+                "identity_resolution", {}
+            ):
+                old_identity = previous_snapshot.metadata["identity_resolution"][symbol]
                 old_id = old_identity.get("listing_id")
                 current_id = next(
                     (a.get("id") for a in active if a["symbol"] == symbol), None
@@ -1250,6 +1339,9 @@ def download(store, payload, progress, provider=None, base=None):
                 dividend=bar.dividend + amount if valid_pay else bar.dividend,
                 pay_date=date.fromisoformat(pay) if valid_pay else bar.pay_date,
             )
+        prior_payouts = list(
+            earlier_classifications(dividend_records, dividend_conflicts)
+        )
         normalized_events.extend(supplement_splits(bars, adjusted, identity, api))
         opening_income = {}
         for event in spin_events:
@@ -1397,6 +1489,7 @@ def download(store, payload, progress, provider=None, base=None):
                 ]
 
             share_actions = carry("share_actions", share_actions)
+            prior_payouts = carry("prior_payouts", prior_payouts)
             dividend_conflicts = carry("dividend_conflicts", dividend_conflicts)
             for key, value in base.metadata.get("set_aside_vendor_records", {}).items():
                 if value.get("status") == "duplicate" and value["date"] < str(overlap):
@@ -1588,7 +1681,7 @@ def download(store, payload, progress, provider=None, base=None):
                 for event in normalized_events
                 if event.get("reviewed_evidence")
             ],
-            "parent_digest": base.digest if base else None,
+            "parent_digest": previous_snapshot.digest if previous_snapshot else None,
             "query": payload,
             "membership": audit,
             "events_digest": store.capture_source(
@@ -1604,6 +1697,7 @@ def download(store, payload, progress, provider=None, base=None):
             "set_aside_vendor_records": set_aside,
             "share_actions": share_actions,
             "dividend_conflicts": dividend_conflicts,
+            "prior_payouts": prior_payouts,
             "reviewed_quote_supplements": quote_supplements,
             "research_open_income": opening_income,
             "input_issues": issues,
@@ -1615,6 +1709,7 @@ def download(store, payload, progress, provider=None, base=None):
             "feed": "sip",
             "price_basis": "as_traded",
             "normalizer_version": VERSION,
+            "action_digest": action_digest(events, str(last)),
             "action_evidence_version": ACTION_EVIDENCE_VERSION,
             "default_dividend_model": "ex_date",
             "custom_symbols": custom_symbols,
@@ -1631,6 +1726,7 @@ def download(store, payload, progress, provider=None, base=None):
             "set_aside_vendor_records": set_aside,
             "share_actions": share_actions,
             "dividend_conflicts": dividend_conflicts,
+            "prior_payouts": prior_payouts,
             "reviewed_quote_supplements": quote_supplements,
             "coverage": health,
             "membership": audit,
@@ -1640,14 +1736,19 @@ def download(store, payload, progress, provider=None, base=None):
             "dependency_symbols": sorted(dependencies - primary_symbols),
             "bundle_role": "prices",
             "update": {
-                "parent_dataset_id": base.id,
-                "parent_digest": base.digest,
+                "parent_dataset_id": previous_snapshot.id,
+                "parent_digest": previous_snapshot.digest,
                 "overlap_start": str(overlap),
+                "action_history_rebuilt": base is None,
                 "end": str(last),
             }
-            if base
+            if previous_snapshot
             else None,
-            "series_id": (base.metadata.get("series_id") if base else None)
+            "series_id": (
+                previous_snapshot.metadata.get("series_id")
+                if previous_snapshot
+                else None
+            )
             or hashlib.sha256(
                 json.dumps(
                     {
@@ -1665,7 +1766,7 @@ def download(store, payload, progress, provider=None, base=None):
             digest[:24],
             payload.get("name") or "S&P 500",
             "imported",
-            base.revision + 1 if base else 1,
+            previous_snapshot.revision + 1 if previous_snapshot else 1,
             {s: tuple(rows[d] for d in sorted(rows)) for s, rows in bars.items()},
             {s: sectors.get(s, "Unknown") for s in names},
             "Alpaca SIP · dated raw prices + primary-source action evidence"

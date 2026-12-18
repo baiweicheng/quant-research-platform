@@ -176,7 +176,12 @@ def test_missing_split_day(vendor, monkeypatch, process, adjusted, expected):  #
                 price = (
                     "50"
                     if row["t"][:10] >= d
-                    else (adjusted if query.get("adjustment") == "split" else "100")
+                    else (
+                        adjusted
+                        if query.get("adjustment") == "split"
+                        and x["events"].get("forward_splits")
+                        else "100"
+                    )
                 )
                 row.update(o=price, c=price, h=price, l=price)
         return out
@@ -190,7 +195,12 @@ def test_missing_split_day(vendor, monkeypatch, process, adjusted, expected):  #
         "new_rate": 2,
         "old_rate": 1,
     }
+    old = capture(vendor, "forward_splits", [], date(2017, 4, 7))
+    updated = capture(vendor, "forward_splits", [event], end, old)
     ds = capture(vendor, "forward_splits", [event], end)
+    assert updated.metadata["share_actions"] == ds.metadata["share_actions"]
+    assert updated.bars == ds.bars
+    assert not vendor[0].dataset(old.id).metadata["share_actions"]
     row = {
         "start": "2015-01-01",
         "end": "2015-12-31",
@@ -207,6 +217,7 @@ def test_missing_split_day(vendor, monkeypatch, process, adjusted, expected):  #
     )
     for snapshot in (
         ds,
+        updated,
         capture(vendor, "forward_splits", [event], date(2017, 4, 21), ds),
     ):
         assert all(str(b.session) != d for b in snapshot.bars["ABC"])
@@ -241,6 +252,7 @@ def test_old_payout_history_requires_revalidation(monkeypatch):
     for legacy in (
         "dated-research-inputs-v9-reviewed-security-events",
         "dated-research-inputs-v10-ordinary-dividends",
+        "dated-research-inputs-v11-verified-actions",
     ):
         with pytest.raises(ResearchError, match="Update the dataset"):
             signals.require_coverage(
@@ -249,3 +261,181 @@ def test_old_payout_history_requires_revalidation(monkeypatch):
     signals.require_coverage(
         "imported", {"normalizer_version": VERSION}, DAY, COMBINED_YIELD
     )
+
+
+@pytest.mark.parametrize("kind", ["stock_mergers", "stock_and_cash_mergers"])
+@pytest.mark.parametrize("denominator", ["2", None])
+def test_refresh_rechecks_old_merger_terms(vendor, kind, denominator):  # noqa: F811
+    terms = {
+        "id": "swap",
+        "acquirer_symbol": "NEW",
+        "acquiree_symbol": "ABC",
+        "acquirer_rate": ".5",
+        "acquiree_rate": "1",
+        "effective_date": str(DAY),
+        "process_date": str(DAY),
+        "payable_date": "2017-01-24",
+    }
+    if kind == "stock_and_cash_mergers":
+        terms["cash_rate"] = "3"
+    base = capture(vendor, kind, [terms])
+    if denominator:
+        terms["acquiree_rate"] = denominator
+    else:
+        del terms["acquiree_rate"]
+    updated = capture(vendor, kind, [terms], date(2017, 2, 10), base)
+    clean = capture(vendor, kind, [terms])
+    assert updated.metadata["corporate_actions"] == clean.metadata["corporate_actions"]
+    assert updated.metadata["input_issues"] == clean.metadata["input_issues"]
+    original = vendor[0].dataset(base.id).metadata["corporate_actions"]
+    for events, qty in [
+        (original, 5),
+        (updated.metadata["corporate_actions"], 2.5 if denominator else None),
+    ]:
+        p = Portfolio(D(0), {"ABC": D(10)})
+        security_events(p, date(2017, 1, 11), events, {}, "ex_date")
+        assert p.positions == {"ABC": D(10)}
+        if qty:
+            security_events(p, DAY, events, {"NEW": object()}, "ex_date")
+            assert p.positions == {"NEW": D(qty)}
+        else:
+            with pytest.raises(ResearchError, match="incomplete"):
+                security_events(p, DAY, events, {"NEW": object()}, "ex_date")
+            assert p.positions == {"ABC": D(10)}
+
+
+def test_refresh_conflict_then_withdrawal_and_reordered_evidence(vendor):  # noqa: F811
+    a = {
+        "symbol": "ABC",
+        "ex_date": str(DAY),
+        "process_date": str(DAY),
+        "payable_date": "2017-01-24",
+        "id": "a",
+        "cusip": "111111111",
+        "special": False,
+        "rate": "20",
+    }
+    b = dict(a, id="b", cusip="222222222", special=True)
+    base = capture(vendor, "cash_dividends", [a])
+    conflict = capture(vendor, "cash_dividends", [a, b], date(2017, 2, 10), base)
+    clean = capture(vendor, "cash_dividends", [a, b])
+    assert conflict.bars == clean.bars
+    assert conflict.metadata["update"]["action_history_rebuilt"]
+    assert conflict.metadata["update"]["parent_dataset_id"] == base.id
+    assert conflict.metadata["series_id"] == base.metadata["series_id"]
+    assert conflict.revision == base.revision + 1
+    assert (
+        conflict.metadata["dividend_conflicts"] == clean.metadata["dividend_conflicts"]
+    )
+    reordered = capture(vendor, "cash_dividends", [b, a], date(2017, 2, 17), conflict)
+    assert reordered.metadata["update"]["overlap_start"] == "2017-01-31"
+    restored = capture(vendor, "cash_dividends", [a], date(2017, 2, 24), reordered)
+    for ds, ordinary in (
+        (base, 20),
+        (conflict, None),
+        (reordered, None),
+        (restored, 20),
+    ):
+        bar = next(b for b in vendor[0].dataset(ds.id).bars["ABC"] if b.session == DAY)
+        assert (
+            bar.dividend == bar.research_dividend == 20
+            and bar.ordinary_dividend == ordinary
+        )
+
+
+def test_late_disagreement_respects_publication_and_next_update(vendor):  # noqa: F811
+    from aperture.reference_signals import WeeklyMarket
+
+    a = {
+        "symbol": "ABC",
+        "ex_date": str(DAY),
+        "process_date": str(DAY),
+        "payable_date": "2017-01-24",
+        "id": "a",
+        "cusip": "111111111",
+        "special": False,
+        "rate": "20",
+    }
+    b = dict(
+        a,
+        id="b",
+        cusip="222222222",
+        special=True,
+        process_date="2017-02-06",
+        available_at="2017-02-07T21:16:00+00:00",
+    )
+    base = capture(vendor, "cash_dividends", [a])
+    changed = capture(vendor, "cash_dividends", [b, a], date(2017, 2, 10), base)
+    next_update = capture(vendor, "cash_dividends", [a, b], date(2017, 2, 17), changed)
+    for ds in (base, changed, next_update):
+        m = WeeklyMarket(ds)
+        col = m.columns["ABC"]
+
+        def payouts(d, m=m, col=col):
+            return m.payouts_at(m.index[d], [col]).sum()
+
+        assert payouts(date(2017, 2, 3)) == 20
+        if ds is not base:
+            assert payouts(date(2017, 2, 7)) == 20
+            assert np.isnan(payouts(date(2017, 2, 8)))
+
+
+def test_reviewed_special_dividend_process_dates_are_one_payment():
+    from aperture.research_data import distributions
+
+    row = {
+        "id": "one",
+        "symbol": "RKT",
+        "kind": "cash_dividends",
+        "cusip": "77311W101",
+        "special": True,
+        "rate": "0.8",
+        "process_date": "2025-03-20",
+    }
+    second = dict(row, id="two", process_date="2025-04-03")
+    signature = ("RKT", date(2025, 3, 20), D(".80"), "2025-03-20", "2025-04-03")
+    for group in ([row, second], [second, row], [row], [second]):
+        aside = {}
+        ((_, _, payment),) = distributions({signature: group}, aside, [])
+        assert payment["special"] and D(payment["rate"]) == D(".80")
+        if len(group) > 1:
+            assert (
+                aside["two"]["duplicate_of"] == "one"
+                and "sec.gov" in aside["two"]["basis"]
+            )
+    different = (signature[0], signature[1], D(".81"), *signature[3:])
+    assert len(list(distributions({different: [row, second]}, {}, []))) == 2
+
+
+def test_changed_evidence_keeps_identity_guard_and_is_atomic(vendor):  # noqa: F811
+    store, api, state = vendor
+    base = capture(vendor, "cash_dividends", [])
+    n = len(store.datasets())
+    terms = [
+        {
+            "symbol": "ABC",
+            "rate": "20",
+            "ex_date": str(DAY),
+            "id": "new",
+            "special": False,
+        }
+    ]
+    state["identity"] = "new-listing"
+    with pytest.raises(ResearchError, match="identity changed"):
+        capture(vendor, "cash_dividends", terms, date(2017, 2, 10), base)
+    state["identity"] = "ABC-v1"
+    original = api.pages
+
+    def interrupt(path, query, key):
+        if (
+            key == "bars"
+            and query["start"].startswith("2016-01-04")
+            and query.get("adjustment") == "split"
+        ):
+            raise ResearchError("historical adjusted prices unavailable")
+        return original(path, query, key)
+
+    api.pages = interrupt
+    with pytest.raises(ResearchError, match="historical adjusted"):
+        capture(vendor, "cash_dividends", terms, base=base)
+    assert len(store.datasets()) == n and store.dataset(base.id).bars == base.bars

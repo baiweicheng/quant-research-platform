@@ -413,3 +413,83 @@ def test_adapter_error_survives_staging(mixed, code, state):
         assert "HTTP 422" in row["broker"]["reason"] and "HTTP 422" in result.text
     else:
         assert row["broker"] is None
+
+
+@pytest.mark.parametrize("environment", ["paper", "live"])
+@pytest.mark.parametrize(
+    "evidence", ["prior", "backlink", "both", "after_confirmation"]
+)
+def test_missing_middle_link_cannot_shorten_replacement_chain(
+    mixed, environment, evidence
+):
+    live, client, sim, broker, p, _ = mixed
+    assert submit(client, p["id"]).is_success
+    sell, buy = broker.book.values()
+    if environment == "paper":
+        with live.connect() as db:
+            db.execute("INSERT INTO paper_plans SELECT * FROM live_plans")
+            db.execute("INSERT INTO paper_orders SELECT * FROM live_orders")
+            db.execute("DELETE FROM live_orders")
+            db.execute("DELETE FROM live_plans")
+
+    def reopen():
+        root = Store(live.path)
+        return root.live() if environment == "live" else root
+
+    sell.update(status="replaced", replaced_by="child")
+    child = dict(
+        sell,
+        id="child",
+        client_order_id="second",
+        replaces=sell["id"],
+        replaced_by="grandchild",
+    )
+    successor = dict(
+        child,
+        id="grandchild",
+        client_order_id="third",
+        replaces="child",
+        replaced_by=None,
+        status="accepted",
+    )
+    broker.book["second"] = child
+    broker.book["third"] = successor
+    if evidence in ("backlink", "after_confirmation"):
+        child.update(status="canceled", replaced_by=None)
+    if evidence == "after_confirmation":
+        del broker.book["third"]
+    scoped = reopen()
+    trading.cancel_pending(scoped, broker, expected_account=broker.account_key)
+    if evidence == "after_confirmation":
+        assert scoped.preference("paper_cancellation")["status"] == "confirmed"
+        broker.book["third"] = successor
+    if evidence == "prior":
+        del broker.book["third"]
+    child.update(status="canceled", replaced_by=None)
+    trading.reconcile(scoped, broker)
+    assert scoped.preference("paper_cancellation")["status"] == "attention"
+    broker.book.pop("third", None)
+    scoped = reopen()
+    trading.reconcile(scoped, broker)
+    assert reopen().preference("paper_cancellation")["status"] == "attention"
+    (row,) = trading.orders(scoped, outstanding=True)
+    assert row["state"] == "replacement_pending"
+    if evidence in ("both", "prior"):
+        assert [r["id"] for r in row["replacements"]] == ["child", "grandchild"]
+    # A different terminal branch cannot replace the known successor.
+    broker.book["fourth"] = dict(
+        successor, id="alternate", client_order_id="fourth", status="filled"
+    )
+    child.update(status="replaced", replaced_by="alternate")
+    trading.reconcile(scoped, broker)
+    assert scoped.preference("paper_cancellation")["status"] == "attention"
+    child.update(replaced_by="grandchild")
+    broker.book["third"] = successor
+    trading.cancel_pending(scoped, broker, expected_account=broker.account_key)
+    assert successor["status"] == "accepted" and broker.cancellations == [buy["id"]]
+    successor.update(status="canceled")
+    trading.reconcile(scoped, broker)
+    assert reopen().preference("paper_cancellation")["status"] == "confirmed"
+    assert not trading.orders(reopen(), outstanding=True) and not sim.cancellations
+    other = Store(live.path) if environment == "live" else Store(live.path).live()
+    assert not trading.orders(other) and not other.preference("paper_cancellation")

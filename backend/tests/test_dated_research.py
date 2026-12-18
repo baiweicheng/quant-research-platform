@@ -824,6 +824,7 @@ def test_refresh_preserves_spanning_identity_issues_and_new_symbol_old_events(ve
         "dated-research-inputs-v9-reviewed-security-events",
         "dated-research-inputs-v10-ordinary-dividends",
         "dated-research-inputs-v11-verified-actions",
+        "dated-research-inputs-v12-action-refresh",
     ],
 )
 def test_normal_update_keeps_the_combined_dated_research_workflow(

@@ -305,6 +305,17 @@ class WeeklyMarket:
         self.split_basis = np.full(shape, np.nan)
         self.split_close = np.full(shape, np.nan)
         self.late_cash = defaultdict(list)
+        self.prior_payouts = defaultdict(list)
+        for row in dataset.metadata.get("prior_payouts", []):
+            if row["symbol"] in self.columns:
+                i = self.index[date.fromisoformat(row["date"])]
+                until = bisect_left(self.cutoffs, datetime.fromisoformat(row["until"]))
+                amount = (
+                    float(row["ordinary"]) if row["ordinary"] is not None else np.nan
+                )
+                self.prior_payouts[self.columns[row["symbol"]]].append(
+                    (i, until, amount)
+                )
         self.basis_checks = defaultdict(list)
         missing = defaultdict(list)
         for action in dataset.metadata.get("share_actions", []):
@@ -406,6 +417,10 @@ class WeeklyMarket:
             for i, known, amount in self.late_cash.get(col, ()):
                 if start <= i <= t and known <= t:
                     values[i - start, k] = amount
+            # Descending cutoffs leave the earliest applicable version last.
+            for i, until, amount in self.prior_payouts.get(col, ()):
+                if start <= i <= t < until and np.isfinite(self.close[i, col]):
+                    values[i - start, k] = amount * self.split_basis[i, col]
         return values
 
 
