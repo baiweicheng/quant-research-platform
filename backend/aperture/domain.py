@@ -1010,6 +1010,7 @@ HIDDEN_STRATEGIES = frozenset(
         "cash_backed_sector_leaders",
         "liquidity_payout_balance",
         "liquidity_volatility_rotation",
+        "diversified_earnings_size",
         "sector_peer_catchup",
         "fundamental_momentum_quality",
         "sma_crossover",

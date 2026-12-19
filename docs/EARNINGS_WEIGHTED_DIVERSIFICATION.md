@@ -1,6 +1,6 @@
-# Earnings-Weighted Diversification v1.4.0
+# Earnings-Weighted Diversification v1.4.0 (archived)
 
-Earnings-Weighted Diversification is a weekly, long-only US equity strategy available in Aperture Research and Paper Settings. It allocates 35% of its target budget to an earnings-weighted stock basket and 32.5% each to the existing Liquidity and Volatility Rotation and Payout Stability rules.
+This weekly strategy is hidden from Research, Paper and Live because its development history includes post-2023 exposure. Historical records are retained. It allocates 35% of its target budget to an earnings-weighted stock basket and 32.5% each to the existing Liquidity and Volatility Rotation and Payout Stability rules.
 
 ## Weekly decisions
 
@@ -14,12 +14,12 @@ At least 95% of the original roster must have complete inputs across all three s
 
 In a saved backtest, expand **Why these stocks?** to see each sleeve's proposed contribution and the final target after position and sector limits.
 
-## Paper settings
+## Historical Paper settings
 
-Select **Earnings-Weighted Diversification · v1.4.0** in **Portfolio → Paper portfolio → Edit settings**. Research and Paper use the same allocation policy with up to 20 stocks, a 6% stock cap, a 25% sector cap and a 3% cash floor. Paper preparation applies the saved policy and reconciled closing weights. It carries each sleeve's prior targets forward from the latest completed review under the same account and settings. The first review under a new configuration starts with no prior sleeve targets. Trading version 1.4.0 requires settings and approval matching that version, account and policy. Manual mode also requires approval of each prepared rebalance.
+Research and Paper used the same allocation policy with up to 20 stocks, a 6% stock cap, a 25% sector cap and a 3% cash floor. Paper preparation applies the saved policy and reconciled closing weights. It carries each sleeve's prior targets forward from the latest completed review under the same account and settings. The first review under a new configuration starts with no prior sleeve targets. Trading version 1.4.0 requires settings and approval matching that version, account and policy. Manual mode also requires approval of each prepared rebalance.
 
 ## Backtests and prior qualification
 
-New Research backtests use the 20-position policy of v1.4.0. Saved results keep their original settings. Version 1.0.0 used an 80-position default and v1.1.0 used 25. The qualification below applies to v1.0.0.
+Research backtests used the 20-position policy of v1.4.0. Saved results keep their original settings. Version 1.0.0 used an 80-position default and v1.1.0 used 25. The qualification below applies to v1.0.0.
 
 The original v1.0.0 protocol froze S&P 500 capture `e4e8e404174a4b277f729c75`, January 2, 2024 through November 27, 2026, $100,000, Higher costs, Strict coverage and ex-date total return. Its historical comparison rules used a positive net lead versus buy-and-hold SPY and a maximum 6% drawdown of the daily strategy-to-SPY net wealth ratio. Development used reused dates ending December 29, 2023. Earlier studies exposed the historical comparison dates for related strategies. Historical roster and sector classifications are partly reconstructed.

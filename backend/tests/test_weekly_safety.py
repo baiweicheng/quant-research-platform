@@ -11,7 +11,7 @@ from aperture.domain import Policy, ResearchError, validate_targets
 from aperture.store import Store, encode
 from test_live import authorize, pair, paper, prepared, staged, submit  # noqa: F401
 from test_live_safety import mixed  # noqa: F401
-from test_paper import allow
+from test_paper import allow, enable_legacy_recipes
 
 
 @pytest.mark.parametrize(
@@ -148,6 +148,7 @@ def test_index_change_uses_existing_mandate_and_only_sells_departure(
     root, client, sim, real = pair
     store = root.live() if is_live else root
     other = root if is_live else root.live()
+    enable_legacy_recipes(monkeypatch, "diversified_earnings_size")
     before = trading.configuration(other)
     broker = real if is_live else sim
     broker.held = {"AAPL": D(10)}

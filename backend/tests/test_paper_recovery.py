@@ -15,7 +15,7 @@ from aperture.staged import approve_and_stage, fill_check
 from aperture.store import Store
 from aperture.worker import process_one
 from fastapi.testclient import TestClient
-from test_paper import allow, paper, prepared  # noqa: F401
+from test_paper import allow, enable_legacy_recipes, paper, prepared  # noqa: F401
 from test_staged import staged as staged_fixture
 
 staged = staged_fixture
@@ -24,6 +24,7 @@ HEADERS = {"X-Aperture-Client": "1"}
 
 
 def weekly(staged, monkeypatch, *, universe="custom", funding="cash_only"):
+    enable_legacy_recipes(monkeypatch, "diversified_earnings_size")
     store, broker, old = staged
     cfg = save_configuration(
         store,

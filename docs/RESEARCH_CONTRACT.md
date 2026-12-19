@@ -78,7 +78,7 @@ Sources: [SEC API scope and units](https://www.sec.gov/search-filings/edgar-appl
 
 ## Timing and execution
 
-Weekly backtests for Earnings-Weighted Diversification, the shareholder-yield strategies and the OLS tracker wait for the final exchange close of each week, including the first week. Other weekly recipes make an initial decision at the first requested close and then follow the weekly schedule. The last decision without a following session in the test is not executed. Prices on later dates cannot affect earlier signals. The XNYS calendar handles holidays, early closes and daylight saving.
+Weekly backtests for the shareholder-yield strategies and the OLS tracker wait for the final exchange close of each week, including the first week. Other weekly recipes make an initial decision at the first requested close and then follow the weekly schedule. The last decision without a following session in the test is not executed. Prices on later dates cannot affect earlier signals. The XNYS calendar handles holidays, early closes and daylight saving.
 
 New backtests in Research open with **Strict coverage** and **Higher costs** selected. Both settings can be changed before submitting one strategy or a batch.
 

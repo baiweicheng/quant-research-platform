@@ -91,7 +91,6 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
     with TestClient(create_app(store.path, None), headers=HEADER) as client:
         state = client.get("/api/state").json()
         assert [s["id"] for s in state["strategies"]] == [
-            "diversified_earnings_size",
             "recent_insider_investment",
             "sector_balanced_index_sampling",
             "open_close_range_efficiency",
@@ -109,7 +108,7 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             ("/api/tasks/review", task),
             (
                 "/api/tasks/backtests",
-                {**task, "strategy_ids": [identifier, "diversified_earnings_size"]},
+                {**task, "strategy_ids": [identifier, "drawdown_state_buffer"]},
             ),
             ("/api/research/protocols", {**data, "strategy_id": identifier}),
             (f"/api/research/protocols/{p['id']}/evaluate", {"phase": "development"}),
@@ -137,8 +136,9 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
 
 
 def test_earnings_weighted_freezes_registered_validation_inputs(
-    experiment, monkeypatch
+    experiment, monkeypatch, expose_archived
 ):
+    expose_archived("diversified_earnings_size")
     store, dataset, data = experiment
     monkeypatch.setattr(
         "aperture.experiments.research_dataset", lambda *_, **__: dataset
@@ -170,8 +170,9 @@ def test_earnings_weighted_freezes_registered_validation_inputs(
 
 
 def test_revised_strategy_rejects_old_protocol_before_releasing_holdout(
-    experiment, monkeypatch
+    experiment, monkeypatch, expose_archived
 ):
+    expose_archived("diversified_earnings_size")
     store, dataset, data = experiment
     identifier = "diversified_earnings_size"
     monkeypatch.setattr(

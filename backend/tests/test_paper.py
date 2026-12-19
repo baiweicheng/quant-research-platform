@@ -601,8 +601,7 @@ def test_weekly_paper_review_uses_model_weights_and_pinned_filings(
     paper, monkeypatch, identifier, filing_state
 ):
     earnings_weighted = identifier == EARNINGS_WEIGHTED_DIVERSIFICATION
-    if not earnings_weighted:
-        enable_legacy_recipes(monkeypatch, identifier)
+    enable_legacy_recipes(monkeypatch, identifier)
     store, broker, old = paper
     decision = date(2026, 10, 30)
     broker.at = datetime(2026, 11, 1, 23, tzinfo=UTC)
@@ -1333,12 +1332,15 @@ def test_archived_paper_config_blocks_new_work_and_reconciles_accepted_order(
     assert len(store.jobs()) == len(broker.submissions) == 1
 
 
+@pytest.mark.parametrize(
+    "identifier", ["liquidity_volatility_rotation", EARNINGS_WEIGHTED_DIVERSIFICATION]
+)
 def test_archived_weekly_paper_config_blocks_new_work_and_hides_identity(
-    paper, monkeypatch
+    paper, monkeypatch, identifier
 ):
     store, broker, cfg = paper
     data = {
-        "strategy_id": "liquidity_volatility_rotation",
+        "strategy_id": identifier,
         "mode": "manual",
         "execution": "broker_market",
         "universe": "custom",

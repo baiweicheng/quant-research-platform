@@ -12,7 +12,7 @@ Live uses real money. Paper remains available in the same app. Each tab has its 
 
 ## Review and submit
 
-- Select the strategy and save Live settings. The available weekly choices are Earnings-Weighted Diversification, Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield. Saving does not grant trading permission.
+- Select the strategy and save Live settings. The available weekly choices are Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield. Saving does not grant trading permission.
 - After the final trading session's data becomes available and before the next regular open, prepare the weekly review. Inspect eligibility, exclusions, target weights, quantities, dollar limits and projected cash. Check Activity for failures. You can stop here without approving anything.
 - For an account you intend to trade, refresh the account, review the policy and record the rationale, typed Live strategy/version phrase and acknowledgment. A Paper approval never grants Live permission. The approval binds the strategy version, policy, universe and account.
 - Review the specific frozen batch, acknowledge the risks and type the displayed **STAGE LIVE** phrase including the review code. **Submit real orders to Alpaca** sends the orders immediately for the next regular session. Live has no automatic submission mode.
