@@ -530,3 +530,51 @@ def test_recipient_dividend_history_is_queried_and_revalidated(vendor, monkeypat
     carried = read(updated)
     assert carried.metadata["update"]["action_history_rebuilt"]
     assert "NEW" not in carried.metadata["custom_symbols"]
+
+
+def test_ford_regular_and_supplemental_payments_require_reviewed_terms():
+    from aperture.research_data import (
+        distributions,
+        dividend_signature,
+        ordinary_amount,
+    )
+    from test_dated_research import bar
+
+    day = date(2025, 2, 18)
+    normal = {
+        "symbol": "F",
+        "kind": "cash_dividends",
+        "id": "regular",
+        "rate": "0.15",
+        "cusip": "345370860",
+        "special": False,
+        "foreign": False,
+        "record_date": str(day),
+        "ex_date": str(day),
+        "payable_date": "2025-03-03",
+        "process_date": "2025-03-03",
+    }
+    extra = {**normal, "id": "supplemental", "special": True}
+    signature = dividend_signature("F", day, normal)
+    for group in ([normal, extra], [extra, normal]):
+        aside, conflicts = {}, []
+        rows = list(distributions({signature: group}, aside, conflicts))
+        assert sum(D(r["rate"]) for _, _, r in rows) == D("0.30")
+        assert sum(ordinary_amount(bar(day), r, D(r["rate"])) for _, _, r in rows) == D(
+            "0.15"
+        )
+        assert not aside and not conflicts
+    for other in (
+        {**extra, "special": False},
+        {**extra, "special": None},
+        {**extra, "foreign": True},
+        {**extra, "sub_type": "interest"},
+        {**extra, "id": "regular"},
+        {**extra, "process_date": "2025-03-04"},
+        {**extra, "cusip": ""},
+    ):
+        with pytest.raises(ResearchError, match="ambiguous duplicate"):
+            list(distributions({signature: [normal, other]}, {}, []))
+    for key in (("X", *signature[1:]), ("F", day, D("0.16"), *signature[3:])):
+        with pytest.raises(ResearchError, match="ambiguous duplicate"):
+            list(distributions({key: [normal, extra]}, {}, []))

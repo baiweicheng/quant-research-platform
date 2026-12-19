@@ -2,6 +2,16 @@
 
 Engine 0.6.0 narrows the price history required for exploratory backtests and adds reviewed missing merger terms. The normal Download and Update workflows apply the data supplements automatically. Original snapshots and saved results remain frozen.
 
+## Reused tickers (input contract v14)
+
+For snapshots from v13 or earlier, **Data → Update dataset** rechecks the full market history once. Choose the new Research snapshot for backtests. Saved snapshots and prior task messages remain unchanged.
+
+Historical membership follows the listing that traded at the time. A later company can adopt the same symbol. A matching CUSIP on the two sides of its rename links that company's tickers only. When a reviewed merger ended the historical listing before the new company took its symbol, the importer keeps that later rename and its actions separate. The original records remain in the source capture. Index removal by itself does not establish that a security ceased trading.
+
+For example, [Paramount Global stopped trading in August 2025](https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2025-414). [Banzai subsequently traded under PARA](https://www.sec.gov/Archives/edgar/data/1826011/000119312526352362/para-20260630.htm). Its [September 2024](https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2024-438) and [July 2025](https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2025-353) reverse splits belong to BNZI. Paramount's prices, dividends and merger consideration remain subject to the usual checks.
+
+[Ford's 2025 annual report](https://www.sec.gov/Archives/edgar/data/37996/000003799626000015/f-20251231.htm) confirms two equal first-quarter payments. The reviewed February 18 pair contributes $0.30 per share to total dividends and $0.15 to ordinary dividends. Matching amounts and different flags alone cannot establish separate payments for other records.
+
 ## Verified corporate actions (input contract v13)
 
 Use **Data → Update dataset** for a v12 or earlier market snapshot. The first update revalidates the full market history and saves a new snapshot. Select that snapshot for new shareholder-yield runs. Refreshing annual filings alone keeps the original market inputs. Earlier results remain available.

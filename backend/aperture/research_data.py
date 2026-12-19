@@ -22,7 +22,7 @@ from .lifecycles import native_ratio
 from .research_overrides import ALIASES, CONFLICTS, PREDECESSORS, RENAMES
 from .store import now
 
-VERSION = "dated-research-inputs-v13-dependency-actions"
+VERSION = "dated-research-inputs-v14-ticker-reuse"
 MISSING_DIRECTORY = "Historical listing identity is unavailable in the captured directory; a raw-symbol fallback is not issuer verification."
 MULTIPLE_DIRECTORY = "Multiple historical listing identities require dated issuer/share-basis verification."
 
@@ -89,7 +89,7 @@ def dividend_signature(symbol, day, event):
 
 def screen_dividends(records, set_aside, block):
     """Preserve reviewed exceptions. Never guess how many equal payments exist."""
-    from .reviewed_events import single_special_dividend
+    from .reviewed_events import distinct_dividends, single_special_dividend
 
     verified = {}
     for signature, group in records.items():
@@ -97,6 +97,7 @@ def screen_dividends(records, set_aside, block):
         if (
             len(group) == 1
             or single_special_dividend(signature, group)
+            or distinct_dividends(signature, group)
             or (len(cusips) == len(group) and all(cusips))
         ):
             verified[signature] = group
@@ -651,6 +652,17 @@ def download(store, payload, progress, provider=None, base=None):
             ],
             key=lambda e: e["process_date"],
         )
+        from .security_identity import ticker_reuse
+
+        selected = {
+            m["symbol"] for m in (audit or {}).get("current", {}).get("members", [])
+        }
+        selected.update((audit or {}).get("additional_symbols", []))
+        set_aside = ticker_reuse(renames, original_last, selected)
+        reuse = {}
+        for record in set_aside.values():
+            reuse.setdefault(record["symbol"], record)
+        renames = [e for e in renames if e["id"] not in set_aside]
         known = {(e["old_symbol"], e["new_symbol"]) for e in renames}
         renames = sorted(
             renames
@@ -804,11 +816,13 @@ def download(store, payload, progress, provider=None, base=None):
 
         dependencies.update(reviewed_events.dependencies(names, first, last))
         displaced = reviewed_events.displaced_native()
-        set_aside = {}
 
         def excluded_native(event, raw, day, owner):
             """Reviewed rejections and displaced vendor proxies, kept in provenance."""
             reason = reviewed_events.rejected_native(event, raw, day, owner)
+            later = reuse.get(raw)
+            if later and owner == raw and str(day) >= later["date"]:
+                reason = later["basis"]
             if reason:
                 set_aside[event["id"]] = {
                     "status": "rejected",

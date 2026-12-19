@@ -1199,6 +1199,32 @@ QUOTE_SUPPLEMENTS = {
 }
 
 
+def distinct_dividends(signature, group):
+    """Ford paid two $0.15 dividends, regular and supplemental, in Q1 2025.
+
+    https://www.sec.gov/Archives/edgar/data/37996/000003799626000015/f-20251231.htm
+    """
+    return (
+        signature
+        == ("F", date(2025, 2, 18), decimal("0.15"), "2025-02-18", "2025-03-03")
+        and len(group) == 2
+        and len({r["id"] for r in group}) == 2
+        and any(r.get("special") is True for r in group)
+        and any(r.get("special") is False for r in group)
+        and all(
+            r.get("symbol") == "F"
+            and r.get("cusip") == "345370860"
+            and r.get("process_date") == "2025-03-03"
+            and r.get("foreign") is False
+            and not r.get("sub_type")
+            and r.get("currency") in (None, "", "USD")
+            and not r.get("due_bill_on_date")
+            and not r.get("due_bill_off_date")
+            for r in group
+        )
+    )
+
+
 def single_special_dividend(signature, group):
     """Reviewed exception for two native process dates on one entitlement."""
     if (

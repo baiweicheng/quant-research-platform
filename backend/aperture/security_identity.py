@@ -3,6 +3,52 @@
 from datetime import date
 
 
+def ticker_reuse(renames, last_membership, selected):
+    """Separate later users of a terminated historical member's symbol.
+
+    A constant CUSIP across a rename proves continuity of the incoming
+    security only. Index removal alone does not establish a termination.
+    Leave current, explicit and overlapping cohorts to the usual checks.
+    """
+    from .historical_mergers import MERGERS
+    from .historical_timing import TIMING
+    from .reviewed_events import TERMINALS
+
+    closures = {
+        **MERGERS,
+        **TIMING,
+        **TERMINALS,
+        "PARA": {
+            "effective": "2025-08-07",
+            "url": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2025-414",
+        },
+    }
+    rejected = {}
+    for link in renames:
+        old, new = link["old_symbol"], link["new_symbol"]
+        closure = closures.get(new)
+        if (
+            closure
+            and new in last_membership
+            and old not in last_membership
+            and new not in selected
+            and old not in selected
+            and str(last_membership[new]) <= closure["effective"] < link["process_date"]
+        ):
+            rejected[link["id"]] = {
+                "status": "rejected",
+                "symbol": new,
+                "raw_symbol": old,
+                "kind": "name_changes",
+                "date": link["process_date"],
+                "basis": (
+                    f"{old} adopted {new} on {link['process_date']} after the indexed "
+                    f"security terminated on {closure['effective']}. {closure['url']}"
+                ),
+            }
+    return rejected
+
+
 def reconcile_current_listings(api, candidates, members, first_membership):
     """Resolve duplicate provider IDs only in a supported current-index cohort.
 

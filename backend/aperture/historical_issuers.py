@@ -69,6 +69,7 @@ ISSUERS = {
             "dated-research-inputs-v11-verified-actions",
             "dated-research-inputs-v12-action-refresh",
             "dated-research-inputs-v13-dependency-actions",
+            "dated-research-inputs-v14-ticker-reuse",
         ],
     },
     "ATVI": {
@@ -246,6 +247,7 @@ ISSUERS = {
             "dated-research-inputs-v11-verified-actions",
             "dated-research-inputs-v12-action-refresh",
             "dated-research-inputs-v13-dependency-actions",
+            "dated-research-inputs-v14-ticker-reuse",
         ],
     },
     "ESRX": {
@@ -1530,6 +1532,21 @@ def mapping_evidence(metadata, symbol):
     """Only the known proof and matching captured quote context can override a directory."""
     expected = ISSUERS.get(symbol)
     supplied = metadata.get("historical_issuer_evidence", {}).get(symbol)
+    # An older receipt can certify only the contract versions it actually
+    # lists. Appending a new version must not invalidate frozen evidence.
+    if (
+        expected
+        and "required_price_contracts" in expected
+        and isinstance(supplied, dict)
+    ):
+        contracts = supplied.get("required_price_contracts")
+        if (
+            not isinstance(contracts, list)
+            or contracts != expected["required_price_contracts"][: len(contracts)]
+            or metadata.get("normalizer_version") not in contracts
+        ):
+            return None
+        expected = {**expected, "required_price_contracts": contracts}
     identity = metadata.get("identity_resolution", {}).get(symbol, {})
     if (
         expected
@@ -1546,11 +1563,6 @@ def mapping_evidence(metadata, symbol):
         )
         and _vintage_matches(
             expected, identity.get("asof", ""), identity.get("candidate_ids")
-        )
-        and (
-            not expected.get("required_price_contracts")
-            or metadata.get("normalizer_version")
-            in expected["required_price_contracts"]
         )
     ):
         return supplied

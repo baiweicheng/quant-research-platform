@@ -825,6 +825,7 @@ def test_refresh_preserves_spanning_identity_issues_and_new_symbol_old_events(ve
         "dated-research-inputs-v10-ordinary-dividends",
         "dated-research-inputs-v11-verified-actions",
         "dated-research-inputs-v12-action-refresh",
+        "dated-research-inputs-v13-dependency-actions",
     ],
 )
 def test_normal_update_keeps_the_combined_dated_research_workflow(
@@ -941,3 +942,109 @@ def test_unknown_dated_input_version_does_not_fall_back_to_legacy_download(vendo
     s.save_dataset(newer, b"Newer version fixture", [])
     with pytest.raises(ResearchError, match="unsupported research input version"):
         update(s, newer.id, lambda *a: None, p)
+
+
+def test_later_ticker_user_cannot_supply_old_member_actions(vendor, monkeypatch):
+    from aperture import historical_timing, membership
+
+    store, api, state = vendor
+    # The old member retains its earlier rename and legitimate dividend.
+    monkeypatch.setitem(
+        historical_timing.TIMING,
+        "ABC",
+        {
+            "url": "https://example.com/closure",
+            "effective": "2017-01-20",
+        },
+    )
+    audit = {
+        "kind": "historical",
+        "additional_symbols": [],
+        "rosters": [
+            {"effective": "2016-01-04", "symbols": ["ABC"]},
+            {"effective": "2017-01-20", "symbols": ["NEW"]},
+        ],
+    }
+    monkeypatch.setattr(
+        membership, "resolve", lambda *_: (["ABC", "NEW", "SPY"], audit, {})
+    )
+
+    def rename(old, cusip, day):
+        return {
+            "id": old,
+            "old_symbol": old,
+            "new_symbol": "ABC",
+            "old_cusip": cusip,
+            "new_cusip": cusip,
+            "process_date": day,
+        }
+
+    state["events"] = {
+        "name_changes": [
+            rename("PRIOR", "123456789", "2016-09-01"),
+            rename("OTHER", "987654321", "2017-01-25"),
+        ],
+        "reverse_splits": [
+            {
+                "id": "wrong",
+                "symbol": "OTHER",
+                "ex_date": "2017-01-12",
+                "process_date": "2017-01-12",
+                "old_rate": 50,
+                "new_rate": 1,
+            },
+            {
+                "id": "later",
+                "symbol": "ABC",
+                "ex_date": "2017-01-26",
+                "process_date": "2017-01-26",
+                "old_rate": 10,
+                "new_rate": 1,
+            },
+        ],
+        "cash_dividends": [
+            {
+                "id": "valid",
+                "symbol": "PRIOR",
+                "ex_date": "2016-08-01",
+                "process_date": "2016-08-01",
+                "payable_date": "2016-08-12",
+                "rate": 1,
+            }
+        ],
+    }
+    result = download(store, payload(), lambda *_: None, api)
+    ds = store.dataset(result["id"])
+    assert not ds.metadata["share_actions"]
+    assert not blocked_inputs(ds, {"ABC"}, date(2016, 1, 4), state["latest"])
+    assert sum(b.research_dividend for b in ds.bars["ABC"]) == 1
+    assert all(b.split == 1 for b in ds.bars["ABC"])
+    assert "OTHER" in ds.metadata["action_symbols"]
+    for key in ("OTHER", "later"):
+        assert ds.metadata["set_aside_vendor_records"][key]["status"] == "rejected"
+    assert [
+        x["old_symbol"]
+        for x in ds.metadata["membership"]["identity_basis"]["same_cusip_name_changes"]
+        if x["new_symbol"] == "ABC"
+    ] == ["PRIOR"]
+
+
+def test_reuse_requires_a_reviewed_exit_and_distinct_historical_cohort():
+    from aperture.security_identity import ticker_reuse
+
+    link = {
+        "id": "reuse",
+        "old_symbol": "BNZI",
+        "new_symbol": "PARA",
+        "process_date": "2026-08-07",
+    }
+    prior = {"PARA": date(2025, 8, 7)}
+    assert ticker_reuse([link], prior, set())["reuse"]["symbol"] == "PARA"
+    for selected in ({"BNZI"}, {"PARA"}):
+        assert not ticker_reuse([link], prior, selected)
+    for cohort in ({}, {**prior, "BNZI": date(2025, 1, 1)}, {"PARA": date(2026, 9, 1)}):
+        assert not ticker_reuse([link], cohort, set())
+    assert not ticker_reuse([{**link, "process_date": "2025-08-07"}], prior, set())
+    assert not ticker_reuse(
+        [{**link, "new_symbol": "UNKNOWN"}], {"UNKNOWN": date(2025, 1, 1)}, set()
+    )

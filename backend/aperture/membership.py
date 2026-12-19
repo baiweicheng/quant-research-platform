@@ -560,7 +560,7 @@ def validate_coverage(dataset, start, end, dividend_model=None, excluded_names=N
             raise ResearchError(
                 "Historical S&P 500 coverage has unverified inputs for "
                 + ", ".join(sorted(blocked)[:12])
-                + ". See per-stock Data reasons; these members cannot be dropped."
+                + f" on {day}. See per-stock Data reasons; these members cannot be dropped."
             )
         missing = sorted(s for s in needed if day not in by_day.get(s, set()))
         if missing:

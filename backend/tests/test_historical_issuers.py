@@ -84,6 +84,14 @@ def test_separation_issuer_mapping_requires_the_repaired_price_contract(symbol):
     for contract in proof["required_price_contracts"]:
         metadata["normalizer_version"] = contract
         assert mapping_evidence(metadata, symbol) == proof
+    contracts = proof["required_price_contracts"]
+    old = {**proof, "required_price_contracts": contracts[:-1]}
+    metadata["historical_issuer_evidence"][symbol] = old
+    assert mapping_evidence(metadata, symbol) is None
+    metadata["normalizer_version"] = contracts[-2]
+    assert mapping_evidence(metadata, symbol) == old
+    old["required_price_contracts"] = [contracts[-2]]
+    assert mapping_evidence(metadata, symbol) is None
 
 
 def test_primary_issuer_revalidation_preserves_old_quotes_and_other_blocks(

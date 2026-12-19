@@ -145,6 +145,7 @@ def _update_market(store, requested, base, progress, provider, *, complete):
         "dated-research-inputs-v10-ordinary-dividends",
         "dated-research-inputs-v11-verified-actions",
         "dated-research-inputs-v12-action-refresh",
+        "dated-research-inputs-v13-dependency-actions",
         RESEARCH_VERSION,
     }:
         from .bundles import download
