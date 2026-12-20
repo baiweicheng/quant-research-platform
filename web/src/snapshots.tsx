@@ -264,7 +264,11 @@ export function needsAnnualRefresh(dataset: Dataset | undefined, end: string) {
   const history = dataset?.metadata?.annual_signal_history;
   return (
     end > "2023-12-29" &&
-    (history?.version !== "original-annual-signal-facts-v2" ||
+    (!history?.version ||
+      ![
+        "original-annual-signal-facts-v2",
+        "original-annual-signal-facts-v3",
+      ].includes(history.version) ||
       history.through < end)
   );
 }

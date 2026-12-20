@@ -1,0 +1,99 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:us-gaap="http://fasb.org/us-gaap/2016-01-31" xmlns:dei="http://xbrl.sec.gov/dei/2014-01-31">
+  <!-- Selected contexts, units, and facts from the original Visa FY2016 10-K, filed 2016-11-15.
+Source: https://www.sec.gov/Archives/edgar/data/1403161/000140316116000058/v-20160930.xml
+SHA-256 of the FULL SEC source, not this excerpt: 5eb9c1b2c83a26647432349d4d13fafdb2964edd8346267cc123edce5a3235d8.
+NCNames, identifiers, periods, dimensions, units and reported values are retained; unused elements omitted. -->
+  <xbrli:context id="FD2016Q4YTD">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2015-10-01</xbrli:startDate>
+      <xbrli:endDate>2016-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FI2015Q4">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2015-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FI2016Q4">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2016-09-30</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassCMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassCMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2015-10-01</xbrli:startDate>
+      <xbrli:endDate>2016-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassAMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2015-10-01</xbrli:startDate>
+      <xbrli:endDate>2016-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassBMember">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassBMember</xbrldi:explicitMember>
+      </xbrli:segment>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2015-10-01</xbrli:startDate>
+      <xbrli:endDate>2016-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="FD2015Q4YTD">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.sec.gov/CIK">0001403161</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2014-10-01</xbrli:startDate>
+      <xbrli:endDate>2015-09-30</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:unit id="usdPerShare">
+    <xbrli:divide>
+      <xbrli:unitNumerator>
+        <xbrli:measure>iso4217:USD</xbrli:measure>
+      </xbrli:unitNumerator>
+      <xbrli:unitDenominator>
+        <xbrli:measure>xbrli:shares</xbrli:measure>
+      </xbrli:unitDenominator>
+    </xbrli:divide>
+  </xbrli:unit>
+  <xbrli:unit id="usd">
+    <xbrli:measure>iso4217:USD</xbrli:measure>
+  </xbrli:unit>
+  <dei:DocumentPeriodEndDate contextRef="FD2016Q4YTD" id="Fact-27615CF0EBF471C7FE3929C36FC164C5">2016-09-30</dei:DocumentPeriodEndDate>
+  <dei:DocumentType contextRef="FD2016Q4YTD" id="Fact-A624B1F25B612AE58D4029C36FCC9576">10-K</dei:DocumentType>
+  <us-gaap:Assets contextRef="FI2015Q4" decimals="-6" id="Fact-120C6AEEAFAE301D09A429C36FBF4B7A" unitRef="usd">39367000000</us-gaap:Assets>
+  <us-gaap:Assets contextRef="FI2016Q4" decimals="-6" id="Fact-E7188A27EF453E3F554229C36FC700CC" unitRef="usd">64035000000</us-gaap:Assets>
+  <us-gaap:EarningsPerShareDiluted contextRef="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassAMember" decimals="2" id="Fact-E6392A97D08BEB31C1BD29C36FCEEBE6" unitRef="usdPerShare">2.48</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:EarningsPerShareDiluted contextRef="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassBMember" decimals="2" id="Fact-31AF2B1E93B48BF226EF29C36FCD0931" unitRef="usdPerShare">4.09</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:EarningsPerShareDiluted contextRef="FD2016Q4YTD_us-gaap_StatementClassOfStockAxis_us-gaap_CommonClassCMember" decimals="2" id="Fact-0A07E75D3B0972AFC86429C36FCD70BC" unitRef="usdPerShare">9.93</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:NetIncomeLoss contextRef="FD2015Q4YTD" decimals="-6" id="Fact-8362C8676F62870A966E29C36FC52DA1" unitRef="usd">6328000000</us-gaap:NetIncomeLoss>
+  <us-gaap:NetIncomeLoss contextRef="FD2016Q4YTD" decimals="-6" id="Fact-CD481D869C615B2623C729C36FC78589" unitRef="usd">5991000000</us-gaap:NetIncomeLoss>
+</xbrli:xbrl>

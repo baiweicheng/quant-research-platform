@@ -13,6 +13,7 @@ type Session = {
 };
 type Audit = {
   decisions: Record<string, Session[]>;
+  listing_eps_recoveries?: { accession: string; symbol: string }[];
   corrections: {
     cik: string;
     accession: string;
@@ -41,6 +42,7 @@ export default function FilingAudit({
     queryFn: () => api<Audit>(`/datasets/${id}/annual-filing-audit`),
     enabled: open,
   });
+  const recovered = data?.listing_eps_recoveries?.length;
   const rows = data?.decisions[selected?.id] ?? [];
   const affected = rows.filter(
     (row) =>
@@ -60,9 +62,11 @@ export default function FilingAudit({
         <>
           <p>
             {corrections} corrected {corrections === 1 ? "filing" : "filings"} ·{" "}
-            {skipped} skipped. Compare identical market inputs before and after
-            replacing bundled filings. Dates with revised inputs may have
-            unchanged coverage.
+            {skipped} skipped.{" "}
+            {recovered !== undefined
+              ? `${recovered} listing-specific diluted EPS ${recovered === 1 ? "value" : "values"} recovered from original filings. Before and after use identical market inputs.`
+              : "Compare identical market inputs before and after replacing bundled filings."}{" "}
+            Dates with revised inputs may have unchanged coverage.
           </p>
           <label>
             Coverage strategy

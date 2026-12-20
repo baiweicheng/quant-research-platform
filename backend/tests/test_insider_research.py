@@ -269,7 +269,8 @@ def test_dataset_update_adds_new_strategy_inputs_and_retries_partial_refresh(
             "rows": {"FAKE": ["Industrials", "0001234567"]},
         }
 
-    def filing_shard(*args):
+    def filing_shard(*args, listing_research=False):
+        assert listing_research
         steps.append("annual")
         if renewal["fail"]:
             raise ResearchError("Test SEC annual archive outage")

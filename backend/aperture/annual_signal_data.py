@@ -15,7 +15,7 @@ from xml.etree.ElementTree import ParseError
 
 from lxml import etree
 
-from . import annual_income, dated_sectors, eps_policy
+from . import annual_class_eps, annual_income, dated_sectors, eps_policy
 from .annual_refresh import companyfacts
 from .domain import ResearchError
 from .filing_classes import instance_url, xml
@@ -23,10 +23,11 @@ from .profitability_filings import parse_report, statement_reports
 from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissing
 
 PROVIDER = "annual_signal_history"
-VERSION = "original-annual-signal-facts-v2"
+VERSION = "original-annual-signal-facts-v2"  # Paper/Live and legacy Research captures.
+RESEARCH_VERSION = "original-annual-signal-facts-v3"
 AUDIT_FORMAT = "annual-accession-review-v1"
 SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
-MISSING = "In Data, use Update dataset to prepare annual filing signals including diluted EPS and assets. Select the updated Research snapshot."
+MISSING = "To prepare annual filing signals including diluted EPS and assets, use Refresh annual filing signals in Data. Select the updated Research snapshot."
 NOTE = "Original annual USD filing inputs retain accession, issuer, period and the next-session publication cutoff. Missing and conflicting facts remain unavailable."
 TAGS = tuple(
     dict.fromkeys(
@@ -72,7 +73,9 @@ def require_coverage(metadata, end):
     if end <= dated_sectors.SEED_END:
         return
     info = metadata.get(PROVIDER, {})
-    if info.get("version") != VERSION or info.get("through", "") < str(end):
+    if info.get("version") not in {VERSION, RESEARCH_VERSION} or info.get(
+        "through", ""
+    ) < str(end):
         raise ResearchError(MISSING)
 
 
@@ -121,42 +124,44 @@ def audit(store, identifier):
 
 
 FACTS = ("net_income", "beginning_assets", "assets", "eps", "previous_net_income")
+DISPUTED = ("fact_reason", "asset_conflict", "income_conflict", "comparative_conflict")
+
+
+def same_filing(old, row, cik):
+    # Never combine fields from different accessions or move a publication cutoff.
+    return row.get("cik") == cik and all(
+        old.get(key) == row.get(key)
+        for key in ("cik", "accession", "filed", "end", "unit", "available_at")
+    )
 
 
 def replacement(old, row, cik):
-    # Never combine fields from different accessions or move a publication cutoff.
-    if (
-        row.get("cik") != cik
-        or any(
-            old.get(key) != row.get(key)
-            for key in ("cik", "accession", "filed", "end", "unit", "available_at")
-        )
-        or (old.get("start") and old["start"] != row.get("start"))
+    if not same_filing(old, row, cik) or (
+        old.get("start") and old["start"] != row.get("start")
     ):
         return "identity or period mismatch"
     if (
         not row.get("source")
         or not row.get("start")
-        or any(
-            row.get(key)
-            for key in (
-                "fact_reason",
-                "asset_conflict",
-                "income_conflict",
-                "comparative_conflict",
-            )
-        )
+        or any(row.get(key) for key in DISPUTED)
         or any(k in old and k not in row for k in FACTS)
     ):
         return "incomplete or conflicting evidence"
     return None
 
 
-def combine(extension, *, corrections=None):
+def combined_row(row, include_listing):
+    if include_listing or "listing_eps" not in row:
+        return row
+    return {key: value for key, value in row.items() if key != "listing_eps"}
+
+
+def combine(extension, *, corrections=None, include_listing=True):
     history = dict(seed())
     for cik, rows in extension.items():
         known = {row["accession"]: row for row in history.get(cik, ())}
-        for row in rows:
+        for captured in rows:
+            row = combined_row(captured, include_listing)
             accession = row["accession"]
             old = known.setdefault(accession, row)
             if old is row or corrections is None:
@@ -167,25 +172,39 @@ def combine(extension, *, corrections=None):
                 if (k in old) != (k in row)
                 or (k in row and Decimal(str(row[k])) != Decimal(str(old[k])))
             ]
-            if not fields:
+            if fields:
+                reason = replacement(old, row, cik)
+                corrections.append(
+                    {
+                        "cik": cik,
+                        "accession": accession,
+                        "filed": row["filed"],
+                        "source": row["source"],
+                        "available_at": row["available_at"],
+                        "end": row["end"],
+                        "evidence": row.get("recovered_from", []),
+                        "before": {k: old.get(k) for k in fields},
+                        "after": {k: row.get(k) for k in fields},
+                        "skipped": reason,
+                    }
+                )
+                if not reason:
+                    known[accession] = {**row, "corrected_accession": True}
+                # Do not combine new class EPS with a bundled scalar row when
+                # the overall refresh was blocked by incomplete or contradictory evidence.
                 continue
-            reason = replacement(old, row, cik)
-            corrections.append(
-                {
-                    "cik": cik,
-                    "accession": accession,
-                    "filed": row["filed"],
-                    "source": row["source"],
-                    "available_at": row["available_at"],
-                    "end": row["end"],
-                    "evidence": row.get("recovered_from", []),
-                    "before": {k: old.get(k) for k in fields},
-                    "after": {k: row.get(k) for k in fields},
-                    "skipped": reason,
-                }
-            )
-            if not reason:
-                known[accession] = {**row, "corrected_accession": True}
+            if (
+                row.get("listing_eps")
+                and "eps" not in old
+                and "eps" not in row
+                and old.get("start")
+                and old["start"] == row.get("start")
+                and not any(old.get(key) for key in DISPUTED)
+                and not replacement(old, row, cik)
+            ):
+                # A separately verified share-class amount does not replace a
+                # bundled issuer-wide fact or move the original cutoff.
+                known[accession] = {**old, "listing_eps": row["listing_eps"]}
         history[cik] = list(known.values())
     return history
 
@@ -359,16 +378,25 @@ def normalize_filing(cik, accession, report, facts):
     return base
 
 
-def single_measure(divide, side, namespace, expected):
+def single_measure(divide, side, namespace, expected, *, allow_default=False):
     part = divide.find(XBRL + side)
     if part is None or len(part) != 1 or part[0].tag != XBRL + "measure":
         return False
-    prefix, _, name = (part[0].text or "").strip().partition(":")
+    if allow_default and len(part[0]):
+        return False
+    prefix, sep, name = (part[0].text or "").strip().partition(":")
+    if not sep and allow_default:
+        prefix, name = None, prefix
     return name == expected and part[0].nsmap.get(prefix) == namespace
 
 
 def instance_facts(raw, cik, end):
-    """Admit only the filing issuer's dimensional-free USD contexts."""
+    """The existing issuer-wide USD contexts used outside listing research."""
+    return read_instance(raw, cik, end)[0]
+
+
+def read_instance(raw, cik, end, *, listing_research=False):
+    """Verify the original instance, then isolate optionally allowed EPS contexts."""
     root = etree.fromstring(
         raw, parser=etree.XMLParser(resolve_entities=False, no_network=True)
     )
@@ -405,9 +433,19 @@ def instance_facts(raw, cik, end):
             and len(unit) == 1
             and len(divide) == 2
             and single_measure(
-                divide, "unitNumerator", "http://www.xbrl.org/2003/iso4217", "USD"
+                divide,
+                "unitNumerator",
+                "http://www.xbrl.org/2003/iso4217",
+                "USD",
+                allow_default=listing_research,
             )
-            and single_measure(divide, "unitDenominator", XBRL[1:-1], "shares")
+            and single_measure(
+                divide,
+                "unitDenominator",
+                XBRL[1:-1],
+                "shares",
+                allow_default=listing_research,
+            )
         ):
             per_share.add(unit.get("id"))
         measure = unit.find(XBRL + "measure")
@@ -427,13 +465,19 @@ def instance_facts(raw, cik, end):
             node.tag[1:].split("}", 1) if node.tag.startswith("{") else ("", node.tag)
         )
         period = contexts.get(node.get("contextRef"))
-        if not period or not node.text:
+        if not period:
             continue
         if DEI.match(uri):
-            if local == "DocumentPeriodEndDate":
-                found_periods.add(node.text.strip())
-            if local == "DocumentType":
-                found_forms.add(node.text.strip())
+            text = node.text.strip() if node.text else ""
+            if listing_research and len(node):
+                text = ""  # A mixed-content DEI value is not original-identity proof.
+            if node.text or listing_research:
+                if local == "DocumentPeriodEndDate":
+                    found_periods.add(text)
+                if local == "DocumentType":
+                    found_forms.add(text)
+        if not node.text:
+            continue
         if not GAAP.match(uri) or node.get("unitRef") not in (
             per_share if local in eps_policy.EPS_TAGS else usd
         ):
@@ -447,8 +491,15 @@ def instance_facts(raw, cik, end):
         if value.is_finite():
             facts[(local, *period)].add(value)
     if found_periods != {end} or found_forms != {"10-K"}:
-        return {}
-    return facts
+        return {}, {}
+    listings = {}
+    if (
+        listing_research
+        and root.tag == XBRL + "xbrl"
+        and not root.getroottree().docinfo.doctype
+    ):
+        listings = annual_class_eps.extract(root, cik, end, per_share)
+    return facts, listings
 
 
 def face_income(api, folder, facts):
@@ -504,16 +555,18 @@ def face_income(api, folder, facts):
     return income, {"url": url, "sha256": sha256(raw).hexdigest()}
 
 
-def recover(api, cik, accession, report, base_facts):
+def recover(api, cik, accession, report, base_facts, *, listing_research=False):
     folder = f"{ARCHIVES}/{cik}/{accession.replace('-', '')}/"
     try:
         url = instance_url(api, folder, accession)
         if not url:
-            return base_facts, []
+            return base_facts, [], {}
         raw = api.document(url)
-        extracted = instance_facts(raw, cik, report[1])
-        if not extracted:
-            return base_facts, []
+        extracted, listings = read_instance(
+            raw, cik, report[1], listing_research=listing_research
+        )
+        if not extracted and not listings:
+            return base_facts, [], {}
         merged = {key: set(values) for key, values in base_facts.items()}
         for key, values in extracted.items():
             merged.setdefault(key, set()).update(values)
@@ -534,7 +587,7 @@ def recover(api, cik, accession, report, base_facts):
             if fallback:
                 merged.update(fallback)
                 paths.append(face_source)
-        return merged, paths
+        return merged, paths, listings
     except (
         EvidenceLimit,
         ResourceMissing,
@@ -543,7 +596,7 @@ def recover(api, cik, accession, report, base_facts):
         ParseError,
         etree.LxmlError,
     ):
-        return base_facts, []
+        return base_facts, [], {}
 
 
 def original_shards(api, cik, submissions, start, end):
@@ -568,7 +621,8 @@ def original_shards(api, cik, submissions, start, end):
     return reports
 
 
-def read_issuer(api, cik, start, end):
+def read_issuer(api, cik, start, end, *, listing_research=False):
+    listing_research = listing_research and annual_class_eps.supports(cik)
     padded = cik.zfill(10)
     try:
         submissions = api.get("sec", f"{SUBMISSION}CIK{padded}.json", ttl=4 * 3600)
@@ -579,6 +633,7 @@ def read_issuer(api, cik, start, end):
     if submissions.get("entityType") not in (None, "", "operating"):
         return []
     reports = original_shards(api, padded, submissions, start, end)
+    confirmed_originals = set(reports)
     try:
         company = companyfacts(api, padded, submissions)
     except ResourceMissing:
@@ -605,15 +660,37 @@ def read_issuer(api, cik, start, end):
                 "eps",
             )
         ):
-            facts, source = recover(api, cik, accession, report, facts)
+            facts, source, listings = recover(
+                api,
+                cik,
+                accession,
+                report,
+                facts,
+                listing_research=listing_research and accession in confirmed_originals,
+            )
             if source:
                 row = normalize_filing(cik, accession, report, facts)
                 row["recovered_from"] = source
+                start_date = row.get("start")
+                if (
+                    start_date in listings
+                    and "eps" not in row
+                    and not any(
+                        facts.get((tag, start_date, row["end"]))
+                        for tag in eps_policy.EPS_TAGS
+                    )
+                ):
+                    row["listing_eps"] = {
+                        symbol: evidence | source[0]
+                        for symbol, evidence in listings[start_date].items()
+                    }
         history.append(row)
     return history
 
 
-def capture_annual(store, issuers, end, start_for, progress, *, provider=None):
+def capture_annual(
+    store, issuers, end, start_for, progress, *, provider=None, listing_research=False
+):
     """Read original annual filings with the shared SEC rate limit and recovery rules."""
     api = provider or Provider(store)
     try:
@@ -621,7 +698,11 @@ def capture_annual(store, issuers, end, start_for, progress, *, provider=None):
         def capture(cik):
             reader = api.fork() if hasattr(api, "fork") else api
             start = start_for(cik)
-            rows = read_issuer(reader, cik, str(start), str(end))
+            rows = (
+                read_issuer(reader, cik, str(start), str(end), listing_research=True)
+                if listing_research
+                else read_issuer(reader, cik, str(start), str(end))
+            )
             return cik, rows
 
         extension = {}
@@ -692,6 +773,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         lambda _cik: coverage_start,
         lambda n, text: progress(25 + n * 62 // 100, text),
         provider=provider,
+        listing_research=True,
     )
 
     from .reference_signals import filing_coverage
@@ -704,9 +786,29 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         dataset, dated_sector_history=dated, annual_signal_history=corrected
     )
     coverage = filing_coverage(inputs)
+    listing_eps_recoveries = [
+        {
+            **{
+                key: row[key]
+                for key in ("cik", "accession", "filed", "start", "end", "available_at")
+            },
+            "symbol": symbol,
+            **evidence,
+        }
+        for cik in sorted(extension)
+        for row in sorted(
+            corrected.get(cik, ()), key=lambda record: record["accession"]
+        )
+        for symbol, evidence in sorted(row.get("listing_eps", {}).items())
+    ]
     before = (
-        filing_coverage(replace(inputs, annual_signal_history=combine(extension)))
-        if applied
+        filing_coverage(
+            replace(
+                inputs,
+                annual_signal_history=combine(extension, include_listing=False),
+            )
+        )
+        if applied or listing_eps_recoveries
         else {}
     )
     detail = {}
@@ -727,7 +829,11 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
             )
     payload = {
         "filings": extension,
-        "audit": {"corrections": corrections, "decisions": detail},
+        "audit": {
+            "corrections": corrections,
+            "decisions": detail,
+            "listing_eps_recoveries": listing_eps_recoveries,
+        },
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     digest = sha256(raw).hexdigest()
@@ -736,7 +842,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         {
             "parent": saved["digest"],
             "records": digest,
-            "version": VERSION,
+            "version": RESEARCH_VERSION,
             "through": str(end),
             "seed": SEED_SHA256,
         },
@@ -746,7 +852,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
     metadata = {
         **dataset.metadata,
         PROVIDER: {
-            "version": VERSION,
+            "version": RESEARCH_VERSION,
             "audit_format": AUDIT_FORMAT,
             "corrections": len(applied),
             "skipped": len(corrections) - len(applied),

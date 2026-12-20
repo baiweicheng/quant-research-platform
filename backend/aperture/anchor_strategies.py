@@ -148,6 +148,7 @@ class Universe:
             )
         self.t = t
         self.market = market
+        self.allow_listing_eps = paper_labels is None
         labels = paper_labels if paper_labels is not None else dated_labels(market, t)
         roster = membership.eligible(market.dataset, day) - {"SPY"}
         if paper_labels is not None:
@@ -208,12 +209,18 @@ class Universe:
                 and float(row.get("beginning_assets", 0)) > 0
             ):
                 growth[i] = float(row["assets"]) / float(row["beginning_assets"]) - 1
-            if "eps" in row:
+            filed_eps = row.get("eps")
+            if filed_eps is None and self.allow_listing_eps:
+                filing = row.get("listing_eps", {}).get(s)
+                if filing:
+                    filed_eps = filing["value"]
+                    self.revisions.add(row["accession"])
+            if filed_eps is not None:
                 j = bisect_right(m.days, date.fromisoformat(row["filed"])) - 1
                 if j >= 0:
                     col = self.cols[i]
                     if m.verified_basis(col, j, t):
-                        eps[i] = float(row["eps"]) * m.split_basis[j, col] / basis[i]
+                        eps[i] = float(filed_eps) * m.split_basis[j, col] / basis[i]
                     else:
                         unverified_basis.add(s)
                         reasons["unverified_split_basis"] += 1

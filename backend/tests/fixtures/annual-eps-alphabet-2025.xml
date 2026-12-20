@@ -1,0 +1,59 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:dei="http://xbrl.sec.gov/dei/2025" xmlns:goog="http://www.google.com/20251231" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:us-gaap="http://fasb.org/us-gaap/2025" xmlns:xbrldi="http://xbrl.org/2006/xbrldi">
+  <!-- Selected original Alphabet FY2025 facts, contexts and units. The default XBRLI namespace and QName-valued measures matter.
+Full filing instance (this is an excerpt): https://www.sec.gov/Archives/edgar/data/1652044/000165204426000018/goog-20251231_htm.xml
+Full instance SHA-256: 03df38b77f4e4045efb3a100ddbadcc752494d916beb523897439c1484f87df2 -->
+  <context id="c-1">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001652044</identifier>
+    </entity>
+    <period>
+      <startDate>2025-01-01</startDate>
+      <endDate>2025-12-31</endDate>
+    </period>
+  </context>
+  <context id="c-2">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001652044</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2025-01-01</startDate>
+      <endDate>2025-12-31</endDate>
+    </period>
+  </context>
+  <context id="c-3">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001652044</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">goog:CapitalClassCMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2025-01-01</startDate>
+      <endDate>2025-12-31</endDate>
+    </period>
+  </context>
+  <unit id="usd">
+    <measure>iso4217:USD</measure>
+  </unit>
+  <unit id="usdPerShare">
+    <divide>
+      <unitNumerator>
+        <measure>iso4217:USD</measure>
+      </unitNumerator>
+      <unitDenominator>
+        <measure>shares</measure>
+      </unitDenominator>
+    </divide>
+  </unit>
+  <dei:DocumentType contextRef="c-1" id="f-1">10-K</dei:DocumentType>
+  <dei:DocumentPeriodEndDate contextRef="c-1" id="f-4">2025-12-31</dei:DocumentPeriodEndDate>
+  <us-gaap:NetIncomeLoss contextRef="c-1" decimals="-6" id="f-220" unitRef="usd">132170000000</us-gaap:NetIncomeLoss>
+  <us-gaap:EarningsPerShareDiluted contextRef="c-1" decimals="2" id="f-226" unitRef="usdPerShare">10.81</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:EarningsPerShareDiluted contextRef="c-2" decimals="2" id="f-1508" unitRef="usdPerShare">10.82</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:EarningsPerShareDiluted contextRef="c-3" decimals="2" id="f-1510" unitRef="usdPerShare">10.80</us-gaap:EarningsPerShareDiluted>
+  <us-gaap:EarningsPerShareDiluted contextRef="c-1" decimals="2" id="f-1511" unitRef="usdPerShare">10.81</us-gaap:EarningsPerShareDiluted>
+</xbrl>

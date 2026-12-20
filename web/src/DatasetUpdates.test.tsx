@@ -315,6 +315,23 @@ it("recognizes legacy snapshots even when their old filing dates are current", (
   expect(needsAnnualRefresh(undefined, "2023-12-29")).toBe(false);
 });
 
+it("accepts a listing-aware Research filing snapshot only through its capture date", () => {
+  const captured = {
+    ...sec,
+    metadata: {
+      ...sec.metadata,
+      annual_signal_history: {
+        version: "original-annual-signal-facts-v3",
+        through: sec.end,
+        record_count: 1,
+        coverage: {},
+      },
+    },
+  };
+  expect(needsAnnualRefresh(captured, sec.end)).toBe(false);
+  expect(needsAnnualRefresh(captured, "2026-11-04")).toBe(true);
+});
+
 it("offers the original filing refresh on a historical snapshot ending in 2023", async () => {
   const fetcher = setup([{ ...sec, end: "2023-12-29" }], false, [
     {

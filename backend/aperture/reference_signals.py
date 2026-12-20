@@ -96,6 +96,7 @@ def records_by_period(rows, cutoff):
             "beginning_assets",
             "assets",
             "eps",
+            "listing_eps",
             "previous_start",
             "previous_end",
             "previous_net_income",
@@ -104,6 +105,10 @@ def records_by_period(rows, cutoff):
             differences = {k for k in relevant if first.get(k) != row.get(k)}
             if differences:
                 result = {k: v for k, v in first.items() if k not in differences}
+                if differences & {"start", "eps"}:
+                    # Conflicting original issuer/period facts cannot be bypassed
+                    # by retaining an otherwise matching class-level fallback.
+                    result.pop("listing_eps", None)
                 if differences & {"start", "net_income_tag", "net_income"}:
                     result["income_conflict"] = True
                 if "beginning_assets" in differences:
