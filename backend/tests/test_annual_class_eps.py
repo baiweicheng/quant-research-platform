@@ -1,4 +1,4 @@
-"""Entry-point coverage, evidence retention and trading isolation for listing EPS."""
+"""Entry-point coverage, evidence retention and trading parity for listing EPS."""
 
 from dataclasses import replace
 from datetime import date, timedelta
@@ -173,10 +173,8 @@ def test_refresh_creates_auditable_listing_specific_coverage(
         audit = evidence.json()
     assert refreshed.id != parent.id and refreshed.bars == parent.bars
     assert store.dataset(parent.id) == parent
-    assert refreshed.metadata[annual.PROVIDER]["version"] == annual.RESEARCH_VERSION
-    assert (
-        annual.RESEARCH_VERSION != annual.VERSION == "original-annual-signal-facts-v2"
-    )
+    assert refreshed.metadata[annual.PROVIDER]["version"] == annual.VERSION
+    assert annual.VERSION != annual.LEGACY_VERSION == "original-annual-signal-facts-v2"
     rows = annual.load(store, refreshed.metadata, LAST)[CIK]
     assert len(rows) == 1 and "eps" not in rows[0]
     cut = calendar.available_time(date(2016, 11, 16))
@@ -218,7 +216,7 @@ def test_refresh_creates_auditable_listing_specific_coverage(
 
 
 @pytest.mark.parametrize("environment", ["paper", "live"])
-def test_unshared_trading_capture_and_planning_inputs(
+def test_weekly_capture_and_listing_scores_match_research(
     tmp_path, monkeypatch, environment
 ):
     arrange(monkeypatch)
@@ -239,27 +237,26 @@ def test_unshared_trading_capture_and_planning_inputs(
             }
         },
     )
-    captured, labels, info = paper.anchor_inputs(store, current, LAST, lambda *_: None)
-    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v2"
-    assert "listing_eps" not in captured.annual_signal_history[CIK][0]
-    changed = annual.read_issuer(
-        OriginalProvider(), CIK, START, str(LAST), listing_research=True
+    captured, labels, info = paper.anchor_inputs(
+        store, current, LAST, lambda *_: None, capture_time="same-session"
     )
-    assert set(changed[0]["listing_eps"]) == {"V"}
-    injected = replace(
-        captured, annual_signal_history={**captured.annual_signal_history, CIK: changed}
+    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v3"
+    assert set(captured.annual_signal_history[CIK][0]["listing_eps"]) == {"V"}
+    monkeypatch.setattr(annual, "capture_annual", lambda *_: pytest.fail("cache miss"))
+    cached, _, proof = paper.anchor_inputs(
+        store, current, LAST, lambda *_: None, capture_time="same-session"
     )
-    # Both account modes call the same current-roster planning path. Even a
-    # mistakenly passed research capture must not change its scores or coverage.
+    assert (
+        proof == info and cached.annual_signal_history == captured.annual_signal_history
+    )
+    research = replace(root, annual_signal_history=captured.annual_signal_history)
     for adjusted in (False, True):
-        clean = Universe(WeeklyMarket(captured), LAST, paper_labels=labels)
-        dirty = Universe(WeeklyMarket(injected), LAST, paper_labels=labels)
-        assert dirty.scores(LAST, adjusted) == clean.scores(LAST, adjusted)
-        assert dirty.eligible == clean.eligible == ["CTRL"]
-        assert dirty.audit == clean.audit
-        research = Universe(WeeklyMarket(injected), LAST)
-        result, _ = research.scores(LAST, adjusted)
-        assert set(result) == {"CTRL", "V"} and "VSIBLING" not in result
+        weekly = Universe(WeeklyMarket(cached), LAST, paper_labels=labels)
+        historical = Universe(WeeklyMarket(research), LAST)
+        result = weekly.scores(LAST, adjusted)
+        assert result == historical.scores(LAST, adjusted)
+        assert set(result[0]) == {"CTRL", "V"}
+        assert weekly.audit == historical.audit
 
 
 def test_valid_issuer_eps_is_not_replaced_by_a_class_fact():

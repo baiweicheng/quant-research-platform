@@ -23,8 +23,8 @@ from .profitability_filings import parse_report, statement_reports
 from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissing
 
 PROVIDER = "annual_signal_history"
-VERSION = "original-annual-signal-facts-v2"  # Paper/Live and legacy Research captures.
-RESEARCH_VERSION = "original-annual-signal-facts-v3"
+LEGACY_VERSION = "original-annual-signal-facts-v2"
+VERSION = "original-annual-signal-facts-v3"
 AUDIT_FORMAT = "annual-accession-review-v1"
 SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
 MISSING = "To prepare annual filing signals including diluted EPS and assets, use Refresh annual filing signals in Data. Select the updated Research snapshot."
@@ -73,7 +73,7 @@ def require_coverage(metadata, end):
     if end <= dated_sectors.SEED_END:
         return
     info = metadata.get(PROVIDER, {})
-    if info.get("version") not in {VERSION, RESEARCH_VERSION} or info.get(
+    if info.get("version") not in {LEGACY_VERSION, VERSION} or info.get(
         "through", ""
     ) < str(end):
         raise ResearchError(MISSING)
@@ -688,9 +688,7 @@ def read_issuer(api, cik, start, end, *, listing_research=False):
     return history
 
 
-def capture_annual(
-    store, issuers, end, start_for, progress, *, provider=None, listing_research=False
-):
+def capture_annual(store, issuers, end, start_for, progress, *, provider=None):
     """Read original annual filings with the shared SEC rate limit and recovery rules."""
     api = provider or Provider(store)
     try:
@@ -698,11 +696,7 @@ def capture_annual(
         def capture(cik):
             reader = api.fork() if hasattr(api, "fork") else api
             start = start_for(cik)
-            rows = (
-                read_issuer(reader, cik, str(start), str(end), listing_research=True)
-                if listing_research
-                else read_issuer(reader, cik, str(start), str(end))
-            )
+            rows = read_issuer(reader, cik, str(start), str(end), listing_research=True)
             return cik, rows
 
         extension = {}
@@ -773,7 +767,6 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         lambda _cik: coverage_start,
         lambda n, text: progress(25 + n * 62 // 100, text),
         provider=provider,
-        listing_research=True,
     )
 
     from .reference_signals import filing_coverage
@@ -842,7 +835,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         {
             "parent": saved["digest"],
             "records": digest,
-            "version": RESEARCH_VERSION,
+            "version": VERSION,
             "through": str(end),
             "seed": SEED_SHA256,
         },
@@ -852,7 +845,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
     metadata = {
         **dataset.metadata,
         PROVIDER: {
-            "version": RESEARCH_VERSION,
+            "version": VERSION,
             "audit_format": AUDIT_FORMAT,
             "corrections": len(applied),
             "skipped": len(corrections) - len(applied),

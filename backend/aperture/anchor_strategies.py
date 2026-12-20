@@ -148,7 +148,6 @@ class Universe:
             )
         self.t = t
         self.market = market
-        self.allow_listing_eps = paper_labels is None
         labels = paper_labels if paper_labels is not None else dated_labels(market, t)
         roster = membership.eligible(market.dataset, day) - {"SPY"}
         if paper_labels is not None:
@@ -210,7 +209,7 @@ class Universe:
             ):
                 growth[i] = float(row["assets"]) / float(row["beginning_assets"]) - 1
             filed_eps = row.get("eps")
-            if filed_eps is None and self.allow_listing_eps:
+            if filed_eps is None:
                 filing = row.get("listing_eps", {}).get(s)
                 if filing:
                     filed_eps = filing["value"]

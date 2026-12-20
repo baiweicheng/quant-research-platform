@@ -1,4 +1,4 @@
-"""Listed-share diluted EPS from an original 10-K instance (Research only).
+"""Listed-share diluted EPS from an original 10-K instance.
 
 Company Facts omits dimensional facts. A CIK identifies an issuer, not a
 security: do not apply another share class's EPS, assume equal rights, or use
