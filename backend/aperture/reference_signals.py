@@ -41,7 +41,9 @@ def require_coverage(kind, metadata, end, identifier):
                 "Update the dataset and select the new snapshot to verify split history and ordinary dividend classifications."
             )
     if identifier in REFERENCE_FILING_SIGNAL_IDS | ANCHOR_FILING_IDS:
-        annual_signal_data.require_coverage(metadata, end)
+        annual_signal_data.require_coverage(
+            metadata, end, shares=identifier in ANCHOR_FILING_IDS
+        )
 
 
 def require_inputs(dataset, end, identifier):
@@ -97,6 +99,7 @@ def records_by_period(rows, cutoff):
             "assets",
             "eps",
             "listing_eps",
+            "share_pair",
             "previous_start",
             "previous_end",
             "previous_net_income",
@@ -105,6 +108,8 @@ def records_by_period(rows, cutoff):
             differences = {k for k in relevant if first.get(k) != row.get(k)}
             if differences:
                 result = {k: v for k, v in first.items() if k not in differences}
+                if "start" in differences:
+                    result.pop("share_pair", None)
                 if differences & {"start", "eps"}:
                     # Conflicting original issuer/period facts cannot be bypassed
                     # by retaining an otherwise matching class-level fallback.

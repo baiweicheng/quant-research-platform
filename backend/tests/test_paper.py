@@ -1915,6 +1915,9 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
     assert {r["symbol"]: D(r["weight"]) for r in draft["targets"]} == expected
     assert draft["execute_session"] == "2025-06-30"
     assert draft["factor_coverage"]["complete_filings"] == 36
+    assert draft["factor_coverage"]["ranked_issuers"] == 36
+    assert set(draft["factor_coverage"]["net_share_reduction"]) == expected.keys()
+    assert cfg["strategy_version"] == "2.0.0"
     info = draft["factor_coverage"]["annual_filings"]
     assert (
         len(annual_signal_data.load(store, {annual_signal_data.PROVIDER: info}, END))

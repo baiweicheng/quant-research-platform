@@ -15,7 +15,13 @@ from xml.etree.ElementTree import ParseError
 
 from lxml import etree
 
-from . import annual_class_eps, annual_income, dated_sectors, eps_policy
+from . import (
+    annual_class_eps,
+    annual_income,
+    dated_sectors,
+    eps_policy,
+    share_reduction,
+)
 from .annual_refresh import companyfacts
 from .domain import ResearchError
 from .filing_classes import instance_url, xml
@@ -24,10 +30,11 @@ from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissi
 
 PROVIDER = "annual_signal_history"
 LEGACY_VERSION = "original-annual-signal-facts-v2"
-VERSION = "original-annual-signal-facts-v3"
+EPS_VERSION = "original-annual-signal-facts-v3"
+VERSION = "original-annual-signal-facts-v4"
 AUDIT_FORMAT = "annual-accession-review-v1"
 SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
-MISSING = "To prepare annual filing signals including diluted EPS and assets, use Refresh annual filing signals in Data. Select the updated Research snapshot."
+MISSING = "To prepare annual filing signals including comparable share counts, use Refresh annual filing signals in Data. Select the updated Research snapshot."
 NOTE = "Original annual USD filing inputs retain accession, issuer, period and the next-session publication cutoff. Missing and conflicting facts remain unavailable."
 TAGS = tuple(
     dict.fromkeys(
@@ -69,11 +76,16 @@ def seed():
     return json.loads(raw)
 
 
-def require_coverage(metadata, end):
+def require_coverage(metadata, end, *, shares=False):
+    if shares:
+        info = metadata.get(PROVIDER, {})
+        if info.get("version") != VERSION or info.get("through", "") < str(end):
+            raise ResearchError(MISSING)
+
     if end <= dated_sectors.SEED_END:
         return
     info = metadata.get(PROVIDER, {})
-    if info.get("version") not in {LEGACY_VERSION, VERSION} or info.get(
+    if info.get("version") not in {LEGACY_VERSION, EPS_VERSION, VERSION} or info.get(
         "through", ""
     ) < str(end):
         raise ResearchError(MISSING)
@@ -172,6 +184,17 @@ def combine(extension, *, corrections=None, include_listing=True):
                 if (k in old) != (k in row)
                 or (k in row and Decimal(str(row[k])) != Decimal(str(old[k])))
             ]
+            # A missing scalar (e.g. manually verified net income) cannot
+            # replace the seed. Independent counts may supplement the exact
+            # accession only if all overlapping scalar facts agree.
+            if (
+                row.get("share_pair")
+                and not any(k in old and k in row for k in fields)
+                and not any(row.get(k) for k in DISPUTED)
+                and same_filing(old, row, cik)
+                and old.get("start") == row.get("start")
+            ):
+                old = known[accession] = {**old, "share_pair": row["share_pair"]}
             if fields:
                 reason = replacement(old, row, cik)
                 corrections.append(
@@ -248,8 +271,8 @@ def group_companyfacts(company, start, end):
     """Company Facts API data is whole-issuer, non-custom and unit matched."""
     grouped = defaultdict(lambda: defaultdict(set))
     facts = company.get("facts", {}).get("us-gaap", {})
-    for tag in TAGS:
-        unit = eps_policy.fact_unit(tag)
+    for tag in (*TAGS, *share_reduction.TAGS):
+        unit = "shares" if tag in share_reduction.TAGS else eps_policy.fact_unit(tag)
         for row in facts.get(tag, {}).get("units", {}).get(unit, ()):
             accession, filed, asof = (row.get(k, "") for k in ("accn", "filed", "end"))
             if (
@@ -375,6 +398,19 @@ def normalize_filing(cik, accession, report, facts):
         elif comparisons:
             base["comparative_conflict"] = True
         break
+    pair = share_reduction.share_pair(facts, start, fiscal_end, accession)
+    # Loss years can exclude anti-dilutive securities from the diluted
+    # denominator. Never treat that discontinuity as a repurchase.
+    if pair and (
+        pair["tag"] != share_reduction.DILUTED
+        or (
+            Decimal(base.get("net_income", "0")) > 0
+            and Decimal(base.get("previous_net_income", "0")) > 0
+            and base.get("previous_start") == pair["prior_start"]
+            and base.get("previous_end") == pair["prior_end"]
+        )
+    ):
+        base["share_pair"] = pair
     return base
 
 
@@ -499,6 +535,8 @@ def read_instance(raw, cik, end, *, listing_research=False):
         and not root.getroottree().docinfo.doctype
     ):
         listings = annual_class_eps.extract(root, cik, end, per_share)
+        if listings:
+            facts.update(share_reduction.class_totals(root, cik, end))
     return facts, listings
 
 
@@ -643,7 +681,10 @@ def read_issuer(api, cik, start, end, *, listing_research=False):
         dates = {filed for rows in facts.values() for filed, _ in rows}
         if accession not in reports and len(dates) == 1:
             filed = dates.pop()
-            fiscal_end = max(key[2] for key in facts)
+            # Counts alone must not create reports or change the filing period.
+            fiscal_end = max((key[2] for key in facts if key[0] in TAGS), default=None)
+            if not fiscal_end:
+                continue
             if 0 <= duration(fiscal_end, filed) - 1 <= 550:
                 reports[accession] = (filed, fiscal_end, "", "")
     history = []
@@ -671,6 +712,8 @@ def read_issuer(api, cik, start, end, *, listing_research=False):
             if source:
                 row = normalize_filing(cik, accession, report, facts)
                 row["recovered_from"] = source
+                if row.get("share_pair", {}).get("tag") == share_reduction.CLASS_TOTAL:
+                    row["share_pair"]["instance"] = source[0]
                 start_date = row.get("start")
                 if (
                     start_date in listings
@@ -794,6 +837,26 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
         )
         for symbol, evidence in sorted(row.get("listing_eps", {}).items())
     ]
+    share_pairs = [
+        {
+            **{
+                k: row[k]
+                for k in (
+                    "cik",
+                    "accession",
+                    "filed",
+                    "start",
+                    "end",
+                    "available_at",
+                    "source",
+                )
+            },
+            **row["share_pair"],
+        }
+        for cik in sorted(corrected)
+        for row in corrected[cik]
+        if "share_pair" in row
+    ]
     before = (
         filing_coverage(
             replace(
@@ -826,6 +889,7 @@ def attach(store, identifier, progress, *, provider=None, sector_client=None):
             "corrections": corrections,
             "decisions": detail,
             "listing_eps_recoveries": listing_eps_recoveries,
+            "share_pairs": share_pairs,
         },
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()

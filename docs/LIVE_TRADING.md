@@ -48,7 +48,7 @@ The service validates the combined targets, checks each planned change against h
 
 ## Funding and execution limits
 
-Targets use actual broker equity, up to 20 listings, a 6% cap per listing, a 25% sector cap and a 3% target cash floor. Two share classes can total 12% in one issuer. At $30,000 the floor is $900. Targets can leave more cash because of eligibility, sector limits, rounding, sub-dollar trades or order cushions. No fixed deposit is assumed.
+Targets use actual broker equity, up to 20 listings, a 6% target cap per issuer, a 25% sector cap and a 3% target cash floor. The [shareholder-yield strategies](ANCHOR_STRATEGIES.md) select one class per issuer before ranking. Version 2 needs its own settings and Live approval. Existing holdings and open orders may differ from the new targets. At $30,000 the floor is $900. Targets can leave more cash because of eligibility, sector limits, rounding, sub-dollar trades or order cushions. No fixed deposit is assumed.
 
 [Alpaca margin capacity](https://docs.alpaca.markets/us/docs/margin-and-short-selling) can bridge the timing gap between buys and sells. Aperture does not increase portfolio targets to use it. The Live check limits purchases to projected cash after reference sales, reserves and cushions, and separately checks the lower of broker buying power and Regulation T buying power. It does not count outstanding sales toward broker capacity. A recent deposit may still be reserved. Missing buying power, insufficient funds or deferred buys can block the batch.
 

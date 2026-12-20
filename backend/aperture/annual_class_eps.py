@@ -88,7 +88,7 @@ def _within_security_history(cik, start, end):
     return True
 
 
-def _class_context(context, cik, fiscal_end):
+def stock_class_period(context, cik):
     children = _children(context)
     if [n.tag for n in children] != [XBRL + "entity", XBRL + "period"]:
         return None
@@ -111,22 +111,12 @@ def _class_context(context, cik, fiscal_end):
     if not GAAP.fullmatch(axis_ns) or axis != "StatementClassOfStockAxis":
         return None
     member_ns, member = _qname(dim, dim.text)
-    symbols = next(
-        (
-            names
-            for (owner, exact), names in MEMBERS[cik].items()
-            if member == exact and NAMESPACES[owner].fullmatch(member_ns)
-        ),
-        (),
-    )
     dates = _children(period)
-    if not symbols or [n.tag for n in dates] != [XBRL + "startDate", XBRL + "endDate"]:
+    if [n.tag for n in dates] != [XBRL + "startDate", XBRL + "endDate"]:
         return None
     if any(len(n) for n in dates):
         return None
     start, end = ((n.text or "").strip() for n in dates)
-    if end != fiscal_end:
-        return None
     try:
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
     except ValueError:
@@ -135,10 +125,29 @@ def _class_context(context, cik, fiscal_end):
         start != start_date.isoformat()
         or end != end_date.isoformat()
         or not 340 <= (end_date - start_date).days + 1 <= 390
-        or not _within_security_history(cik, start, end)
     ):
         return None
-    return start, symbols, member_ns, member, dim.text.strip()
+    return start, end, member_ns, member, dim.text.strip()
+
+
+def _class_context(context, cik, fiscal_end):
+    period = stock_class_period(context, cik)
+    if not period:
+        return None
+    start, end, member_ns, member, reported = period
+    if end != fiscal_end or not _within_security_history(cik, start, end):
+        return None
+    symbols = next(
+        (
+            names
+            for (owner, exact), names in MEMBERS[cik].items()
+            if member == exact and NAMESPACES[owner].fullmatch(member_ns)
+        ),
+        (),
+    )
+    if symbols:
+        return start, symbols, member_ns, member, reported
+    return None
 
 
 def _amount(node):

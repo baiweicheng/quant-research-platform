@@ -374,8 +374,8 @@ export function TaskDialog({
         {missingFilingSignals && (
           <Notice>
             Use Update dataset in Data to add current earnings, diluted EPS and
-            asset history. Select the resulting Research snapshot for this date
-            range.
+            comparable share counts. Select the resulting Research snapshot for
+            this date range.
           </Notice>
         )}
         {dataset?.kind === "imported" &&

@@ -89,7 +89,7 @@ it("limits the shareholder-yield strategies to index members and restores the cu
   await userEvent.selectOptions(strategy, indexStrategy.id);
   expect(universe).toBeDisabled();
   expect(universe).toHaveValue("sp500");
-  expect(screen.getByText(/up to 12% in one company/)).toBeVisible();
+  expect(screen.getByText(/at most one share class/)).toBeVisible();
   await userEvent.selectOptions(strategy, "momentum");
   expect(universe).toHaveValue("custom");
   expect(universe).toBeEnabled();

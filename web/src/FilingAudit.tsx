@@ -13,6 +13,7 @@ type Session = {
 };
 type Audit = {
   decisions: Record<string, Session[]>;
+  share_pairs?: { accession: string; tag: string }[];
   listing_eps_recoveries?: { accession: string; symbol: string }[];
   corrections: {
     cik: string;
@@ -68,6 +69,14 @@ export default function FilingAudit({
               : "Compare identical market inputs before and after replacing bundled filings."}{" "}
             Dates with revised inputs may have unchanged coverage.
           </p>
+          {data.share_pairs && (
+            <p>
+              The export includes{" "}
+              {data.share_pairs.length.toLocaleString("en-US")} annual
+              share-count pairs with their filing dates, source and calculation
+              method.
+            </p>
+          )}
           <label>
             Coverage strategy
             <select

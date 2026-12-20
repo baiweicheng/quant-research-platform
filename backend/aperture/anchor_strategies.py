@@ -20,6 +20,7 @@ from .portfolio import target_weights
 from .price_volume_strategies import midrank
 from .reference_signals import WeeklyMarket, original_pair, require_inputs
 from .sectors import normalize
+from .share_reduction import reduction
 
 # Price-history identifiers -> historical sector-table symbols, latest first.
 ALIASES = {
@@ -92,6 +93,12 @@ def dated_labels(market, t):
 
 def percentile(values):
     return np.where(np.isfinite(values), midrank(values), 0.35)
+
+
+def shareholder_yield(dps, price, income, eps, net_reduction, adjusted):
+    # A covered dividend cannot be negative. A zero dividend is still observed.
+    dividend = np.minimum(dps, np.maximum(eps, 0)) if adjusted else dps
+    return np.where(income > 0, dividend / price + net_reduction, np.nan)
 
 
 def sleeve(ranking, incumbents, keep, count, sectors):
@@ -185,14 +192,33 @@ class Universe:
             "labeled": len(self.names),
         }
 
-    def scores(self, day, adjusted):
+    def one_class_per_issuer(self, incumbents):
+        liquidity = dict(zip(self.names, self.liquidity, strict=True))
+        selected = {}
+        for symbol in sorted(
+            self.eligible, key=lambda s: (s not in incumbents, -liquidity[s], s)
+        ):
+            issuer = self.ids[symbol]
+            chosen = selected.setdefault(issuer, symbol)
+            if chosen != symbol:
+                self.exclusions.append(
+                    {
+                        "symbol": symbol,
+                        "reason": f"Same issuer as selected class {chosen}.",
+                    }
+                )
+        self.eligible = sorted(selected.values())
+        self.audit["ranked_issuers"] = len(self.eligible)
+
+    def scores(self, day, adjusted, incumbents=frozenset()):
         m, t = self.market, self.t
         basis = m.split_close[t, self.cols] / self.prices
         dps = m.payouts_at(t, self.cols).sum(axis=0) / basis
-        income, eps, growth = np.full((3, len(self.cols)), np.nan)
+        income, eps, net_reduction = np.full((3, len(self.cols)), np.nan)
         reasons = Counter()
         unverified_basis = set()
         self.revisions = set()
+        self.share_pairs = {}
         for i, s in enumerate(self.names):
             row, _, reason = original_pair(
                 m.filings.get(self.ids[s], ()), day, m.cutoff_text[t]
@@ -203,11 +229,9 @@ class Universe:
                 reasons[reason] += 1
                 continue
             income[i] = float(row.get("net_income", np.nan))
-            if (
-                float(row.get("assets", 0)) > 0
-                and float(row.get("beginning_assets", 0)) > 0
-            ):
-                growth[i] = float(row["assets"]) / float(row["beginning_assets"]) - 1
+            if pair := row.get("share_pair"):
+                net_reduction[i] = reduction(pair)
+            self.share_pairs[s] = row.get("share_pair")
             filed_eps = row.get("eps")
             if filed_eps is None:
                 filing = row.get("listing_eps", {}).get(s)
@@ -225,22 +249,22 @@ class Universe:
                         reasons["unverified_split_basis"] += 1
         with np.errstate(divide="ignore", invalid="ignore"):
             cap = np.where((income > 0) & (eps > 0), self.prices * income / eps, np.nan)
-            sy = np.where(
-                (income > 0) & (dps > 0),
-                dps / self.prices + np.maximum(0, -growth),
-                np.nan,
+            sy = shareholder_yield(
+                dps, self.prices, income, eps, net_reduction, adjusted
             )
             # Count source availability separately from the economic screen:
             # a loss or a genuine zero dividend is a valid observation.
             complete = (
                 np.isfinite(income)
                 & np.isfinite(eps)
-                & np.isfinite(growth)
+                & np.isfinite(net_reduction)
                 & np.isfinite(dps)
             )
             set_eligible = set(self.eligible)
             self.audit["filings"] = int(
-                (np.isfinite(income) & np.isfinite(eps) & np.isfinite(growth)).sum()
+                (
+                    np.isfinite(income) & np.isfinite(eps) & np.isfinite(net_reduction)
+                ).sum()
             )
             self.audit["complete_filings"] = sum(
                 bool(ok) and s in set_eligible for s, ok in zip(self.names, complete)
@@ -252,14 +276,16 @@ class Universe:
                         if symbol in unverified_basis
                         else "Unverified ordinary payouts or missing price history."
                         if not np.isfinite(dps[i])
+                        else "Missing comparable common share counts."
+                        if not np.isfinite(net_reduction[i])
                         else "Incomplete annual filing inputs."
                     )
                     self.exclusions.append({"symbol": symbol, "reason": reason})
             self.eligible = [
                 s for s, ok in zip(self.names, complete) if ok and s in set_eligible
             ]
-            if adjusted:
-                sy *= np.minimum(1, eps / dps)
+        # Count data coverage on the full index, then rank one listing per issuer.
+        self.one_class_per_issuer(incumbents)
         # An excluded listing must not move another listing's rank.
         members = set(self.eligible)
         valid = np.array([s in members for s in self.names], dtype=bool)
@@ -267,7 +293,7 @@ class Universe:
         for field, values in {
             "income": income,
             "eps": eps,
-            "growth": growth,
+            "share_pairs": net_reduction,
             "size": cap,
             "sy": sy,
         }.items():
@@ -311,7 +337,13 @@ class AnchorStrategy(WeeklyMarket):
             "coverage_capped_shareholder_yield",
             COMBINED_YIELD,
         )
-        size, sy = universe.scores(day, adjusted)
+        buffered = (
+            self.identifier in DRAWDOWN_BUFFER_IDS
+            or self.identifier == "anchor_satellite_buffer"
+        )
+        size, sy = universe.scores(
+            day, adjusted, self.anchors | self.satellites if buffered else set()
+        )
         if not universe.audit["complete_filings"]:
             raise ResearchError(
                 "No complete annual size and yield inputs. Refresh annual filing signals in Data."
@@ -405,6 +437,13 @@ class AnchorStrategy(WeeklyMarket):
                 audit[field] = {
                     s: rank for s, rank in audit[field].items() if s in targets
                 }
+            audit["net_share_reduction"] = {
+                s: {
+                    "tag": universe.share_pairs[s]["tag"],
+                    "value": reduction(universe.share_pairs[s]),
+                }
+                for s in targets
+            }
             self.anchors = set(audit["anchors"]) & targets.keys()
             self.satellites = set(audit["satellites"]) & targets.keys()
         return (

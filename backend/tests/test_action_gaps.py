@@ -147,6 +147,11 @@ def test_duplicate_entitlement(vendor, monkeypatch, flags, ordinary):  # noqa: F
                     "eps": 4,
                     "assets": 100,
                     "beginning_assets": 100,
+                    "share_pair": {
+                        "prior": "100",
+                        "current": "100",
+                        "tag": "CommonStockSharesOutstanding",
+                    },
                 }
             ]
         }
@@ -211,6 +216,11 @@ def test_missing_split_day(vendor, monkeypatch, process, adjusted, expected):  #
         "eps": 4,
         "assets": 100,
         "beginning_assets": 100,
+        "share_pair": {
+            "prior": "100",
+            "current": "100",
+            "tag": "CommonStockSharesOutstanding",
+        },
     }
     monkeypatch.setattr(
         anchors, "dated_labels", lambda *_: {"ABC": ("Energy", "0000001234")}
@@ -248,7 +258,6 @@ def test_old_payout_history_requires_revalidation(monkeypatch):
     from aperture.research_data import VERSION
 
     monkeypatch.setattr(signals, "require_market_coverage", lambda *_: None)
-    monkeypatch.setattr(signals.annual_signal_data, "require_coverage", lambda *_: None)
     for legacy in (
         "dated-research-inputs-v9-reviewed-security-events",
         "dated-research-inputs-v10-ordinary-dividends",
@@ -259,7 +268,16 @@ def test_old_payout_history_requires_revalidation(monkeypatch):
                 "imported", {"normalizer_version": legacy}, DAY, COMBINED_YIELD
             )
     signals.require_coverage(
-        "imported", {"normalizer_version": VERSION}, DAY, COMBINED_YIELD
+        "imported",
+        {
+            "normalizer_version": VERSION,
+            signals.annual_signal_data.PROVIDER: {
+                "through": str(DAY),
+                "version": signals.annual_signal_data.VERSION,
+            },
+        },
+        DAY,
+        COMBINED_YIELD,
     )
 
 

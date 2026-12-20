@@ -134,13 +134,18 @@ def test_joint_coverage_full_denominator_and_exact_boundary(prepared):  # noqa: 
     from unittest.mock import patch
 
     with patch("aperture.anchor_strategies.dated_labels", return_value=labels):
-        _, excluded, _, _, audit = market.decision(day, Policy(), {})
+        ranked, excluded, targets, _, audit = market.decision(day, Policy(), {})
         assert (audit["roster"], audit["covered"], audit["complete_filings"]) == (
             100,
             95,
             95,
         )
-        assert len(excluded) == 5
+        assert audit["ranked_issuers"] == len(sources)
+        assert len({r.components["cik"] for r in ranked}) == len(targets) == 20
+        assert len(excluded) == 100 - len(sources)
+        assert {
+            e["symbol"] for e in excluded if "Same issuer" not in e["reason"]
+        } == set(symbols[:5])
         for s in symbols[5:9]:
             labels[s] = (labels[s][0], "unknown")
         with pytest.raises(ResearchError, match="91/100"):

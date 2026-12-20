@@ -1,3 +1,3 @@
 """Independent v2 implementation of the local research workspace."""
 
-__version__ = "0.24.1"
+__version__ = "0.25.0"

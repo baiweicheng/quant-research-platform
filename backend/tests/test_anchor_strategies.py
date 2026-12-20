@@ -129,7 +129,10 @@ def test_combined_uses_adjusted_ranks_for_entry_and_retention(
     universe = SimpleNamespace(
         t=t,
         eligible=names,
-        scores=lambda day, adjusted: (size, adjusted_yield if adjusted else size),
+        scores=lambda day, adjusted, incumbents: (
+            size,
+            adjusted_yield if adjusted else size,
+        ),
         sectors={s: str(i % 8) for i, s in enumerate(names)},
         audit={"complete_filings": len(names), "roster": len(names)},
     )

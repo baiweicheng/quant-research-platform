@@ -342,14 +342,14 @@ ANCHOR_RECIPES = (
         "coverage_capped_shareholder_yield",
         "Coverage-Capped Shareholder Yield Satellite",
         "Reduce the score of companies whose dividends exceed diluted earnings.",
-        "Reselect 8 anchors and 12 satellites each week. Multiply shareholder yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share.",
+        "Reselect 8 anchors and 12 satellites each week. Cap only the dividend component at nonnegative diluted earnings yield.",
         "Reported earnings may be stale. Weekly selection can increase turnover.",
     ),
     (
         COMBINED_YIELD,
         "Buffered Shareholder Yield",
         "Reduce the score of stocks with uncovered dividends and keep more incumbents during deep SPY drawdowns.",
-        "Select 8 anchors and 12 satellites. Multiply shareholder yield by the smaller of 1 and annual diluted EPS divided by trailing dividends per share for both selection and retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 in their pool. Widen to 20 and 54 when SPY closes more than 10% below its 252-session high.",
+        "Select 8 anchors and 12 satellites. Cap only the dividend component at nonnegative diluted earnings yield for both selection and retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 in their pool. Widen to 20 and 54 when SPY closes more than 10% below its 252-session high.",
         "Earnings can be stale. A stock can stay in the portfolio after its dividend exceeds reported earnings.",
     ),
     (
@@ -930,23 +930,27 @@ STRATEGIES.extend(
     {
         "id": identifier,
         "name": name,
-        "version": "1.1.0" if identifier in ANCHOR_FILING_IDS else "1.0.0",
+        "version": "2.0.0" if identifier in ANCHOR_FILING_IDS else "1.0.0",
         "category": "Technical"
         if identifier == OLS_TRACKER
         else "Technical + fundamental",
         "description": description,
         "definition": definition
         + (
-            " Rank size by the mean percentile of estimated market cap and 63-session median dollar volume. Rank satellites through size rank 150 by dividend yield plus positive asset contraction."
+            " Keep one class per issuer. Rank size by the mean percentile of estimated market cap and 63-session median dollar volume. Rank satellites through size rank 150 by ordinary dividend yield plus net common share reduction. Issuance lowers the score."
             if identifier in ANCHOR_FILING_IDS
             else ""
         )
         + " Decide after the last session of each week and trade at the next open.",
         "risk": risk
-        + " The 6% stock limit applies separately to each share class, so combined issuer exposure can exceed 6%.",
+        + (
+            " Annual share changes include issuance and corporate events. Target at most 6% per issuer."
+            if identifier in ANCHOR_FILING_IDS
+            else " The 6% stock limit applies separately to each share class, so combined issuer exposure can exceed 6%."
+        ),
         "inputs": "Historical S&P 500 membership, dated sectors, SPY and at least 253 sessions of prices, volume and corporate actions."
         + (
-            " Requires original SEC annual earnings, diluted EPS and assets."
+            " Requires original SEC annual earnings, diluted EPS and comparable share counts."
             if identifier in ANCHOR_FILING_IDS
             else ""
         ),

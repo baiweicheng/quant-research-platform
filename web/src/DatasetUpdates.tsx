@@ -113,14 +113,14 @@ export default function DatasetUpdates({
         "annual-filing-signals",
         "annual filing signals",
         metadata?.annual_signal_history?.through,
-        "Add earnings, diluted EPS and assets from original SEC filings.",
+        "Add earnings, diluted EPS and comparable share counts from original SEC filings.",
       );
       if (
         metadata?.annual_signal_history &&
         needsAnnualRefresh(chosen, chosen.end)
       ) {
         annual.hint =
-          "Refresh annual filings for the selected dates with diluted EPS and year-end assets.";
+          "Refresh annual filings for the selected dates with diluted EPS and comparable share counts.";
       }
       options.push(annual);
     }

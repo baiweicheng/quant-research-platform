@@ -1679,7 +1679,7 @@ def prepare(store, job, progress, broker):
                 else:
                     notes.append("Both sleeves are selected afresh each week.")
                 notes.append(
-                    "The 6% stock cap applies separately to each listed share class. Two classes can total 12% in one company."
+                    "Each issuer has one eligible share class in the ranking and a 6% target limit. Issuing shares lowers shareholder yield."
                 )
             elif earnings_weighted:
                 sleeve_targets = model.previous

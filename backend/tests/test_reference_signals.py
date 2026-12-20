@@ -97,7 +97,17 @@ def fictional_filings(cik):
             "cik": int(cik),
             "facts": {
                 "us-gaap": {k: {"units": {"USD": v}} for k, v in tags.items()}
-                | {"EarningsPerShareDiluted": {"units": {"USD/shares": eps}}}
+                | {
+                    "EarningsPerShareDiluted": {"units": {"USD/shares": eps}},
+                    "CommonStockSharesOutstanding": {
+                        "units": {
+                            "shares": [
+                                {**r, "val": 1000 - int(r["end"][:4]) % 100}
+                                for r in tags["Assets"]
+                            ]
+                        }
+                    },
+                }
             },
         },
     )

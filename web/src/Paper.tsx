@@ -617,6 +617,8 @@ type YieldAudit = {
   satellites: string[];
   size_ranks?: Record<string, number>;
   yield_ranks?: Record<string, number>;
+  ranked_issuers?: number;
+  net_share_reduction?: Record<string, { tag: string; value: number }>;
   ka: number;
   ks: number;
 };
@@ -651,6 +653,12 @@ function YieldReview({ plan, audit }: { plan: Plan; audit: YieldAudit }) {
         {audit.filings != null && <> · {audit.filings} with annual inputs</>}
       </p>
       <p>
+        {audit.ranked_issuers != null && (
+          <>
+            {audit.ranked_issuers} companies ranked. One share class per
+            company.{" "}
+          </>
+        )}
         Target cash {percent(Number(plan.cash_weight))}.{" "}
         {audit.ka
           ? `Retention cutoffs are size rank ${audit.ka} and yield rank ${audit.ks}.`
@@ -669,6 +677,7 @@ function YieldReview({ plan, audit }: { plan: Plan; audit: YieldAudit }) {
               <th>Basket</th>
               <th>Size rank</th>
               <th>Yield rank</th>
+              {audit.net_share_reduction && <th>Net share reduction</th>}
               <th>Target</th>
               <th>Instruction</th>
             </tr>
@@ -677,6 +686,7 @@ function YieldReview({ plan, audit }: { plan: Plan; audit: YieldAudit }) {
             {Array.from(names, (symbol) => {
               const target = plan.targets.find((t) => t.symbol === symbol);
               const order = orders.get(symbol);
+              const reduction = audit.net_share_reduction?.[symbol];
               return (
                 <tr key={symbol}>
                   <td>
@@ -694,6 +704,25 @@ function YieldReview({ plan, audit }: { plan: Plan; audit: YieldAudit }) {
                   </td>
                   <td>{audit.size_ranks?.[symbol] ?? "—"}</td>
                   <td>{audit.yield_ranks?.[symbol] ?? "—"}</td>
+                  {audit.net_share_reduction && (
+                    <td>
+                      {reduction ? (
+                        <>
+                          {percent(reduction.value)}
+                          <small>
+                            {reduction.tag.includes("DilutedShares")
+                              ? "Diluted average"
+                              : reduction.tag.startsWith("Weighted") ||
+                                  reduction.tag === "BasicCommonClassTotal"
+                                ? "Annual average"
+                                : "Year-end"}
+                          </small>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
                   <td>{percent(Number(target?.weight ?? 0))}</td>
                   <td>
                     {order
@@ -1492,8 +1521,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
               {indexOnly && (
                 <Notice>
                   {draftRecipe.name} uses the S&P 500 and original annual SEC
-                  filings. Two share classes can each receive 6%, for up to 12%
-                  in one company.
+                  filings. Each company gets at most one share class and a 6%
+                  target weight limit.
                 </Notice>
               )}
               {universe !== "sp500" && (

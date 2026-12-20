@@ -526,8 +526,12 @@ function DataPage({ state }: { state: State }) {
                           <h3>Annual filing signal coverage</h3>
                           <p>
                             Prepared through {filingHistory.through}. Coverage
-                            checks earnings, diluted EPS, asset growth and
-                            dividend history{" "}
+                            checks earnings, diluted EPS,{" "}
+                            {filingHistory.version ===
+                            "original-annual-signal-facts-v4"
+                              ? "comparable share counts"
+                              : "asset growth"}{" "}
+                            and dividend history{" "}
                             {filingHistory.audit_format
                               ? "across the saved decision dates"
                               : "since January 2024"}

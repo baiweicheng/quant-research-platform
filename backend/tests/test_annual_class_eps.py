@@ -81,6 +81,14 @@ class OriginalProvider:
                     }
                 },
             }
+        facts["CommonStockSharesOutstanding"] = {
+            "units": {
+                "shares": [
+                    dict(meta, end=END, val=100),
+                    dict(meta, end="2015-09-30", val=110),
+                ]
+            }
+        }
         eps = self.aggregate if cik == CIK else 4.11
         if eps is not None:
             facts["EarningsPerShareDiluted"] = {"units": {"USD/shares": [flow(eps)]}}
@@ -240,7 +248,7 @@ def test_weekly_capture_and_listing_scores_match_research(
     captured, labels, info = paper.anchor_inputs(
         store, current, LAST, lambda *_: None, capture_time="same-session"
     )
-    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v3"
+    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v4"
     assert set(captured.annual_signal_history[CIK][0]["listing_eps"]) == {"V"}
     monkeypatch.setattr(annual, "capture_annual", lambda *_: pytest.fail("cache miss"))
     cached, _, proof = paper.anchor_inputs(
