@@ -95,12 +95,45 @@ def reduction(pair):
     return float(1 - Decimal(pair["current"]) / Decimal(pair["prior"]))
 
 
+def share_units(root):
+    x = classes.XBRL
+    units = root.findall(x + "unit")
+    ids = Counter(u.get("id") for u in units)
+    return {
+        u.get("id")
+        for u in units
+        if u.get("id")
+        and ids[u.get("id")] == 1
+        and len(u) == 1
+        and u[0].tag == x + "measure"
+        and not len(u[0])
+        and classes._qname(u[0], u[0].text) == (x[1:-1], "shares")
+    }
+
+
+def share_amount(node, units):
+    text = (node.text or "").strip()
+    if (
+        node.get("unitRef") in units
+        and not len(node)
+        and node.get(classes.NIL, "false") in {"false", "0"}
+        and classes.DECIMAL.fullmatch(text)
+    ):
+        return Decimal(text)
+    return None
+
+
 def class_totals(root, cik, end):
     """Reviewed original annual common-class groups only, in equivalent units."""
     converted = "WeightedAverageNumberSharesOutstandingAsConvertedBasis"
     gaap = classes.GAAP
     visa = re.compile(r"https?://wwww\.visa\.com/" + end.replace("-", ""))
-    if cik == "1437107" and end < "2022-04-08":
+    if cik == "1701605" and end in {f"{year}-12-31" for year in range(2020, 2024)}:
+        # Baker Hughes reports the combined denominator explicitly. Class A
+        # alone tracks exchanges from B and would misstate net issuance.
+        owner = re.compile(r"http://www\.bakerhughes\.com/" + end.replace("-", ""))
+        group = {"CommonClassAAndBMember": (owner, BASIC)}
+    elif cik == "1437107" and end < "2022-04-08":
         group = {"SeriesABandCCommonStockMember": (classes.NAMESPACES["disca"], BASIC)}
     elif cik == "1336917" and "2016-12-31" <= end <= "2018-12-31":
         group = {
@@ -144,18 +177,7 @@ def class_totals(root, cik, end):
             start, finish, namespace, member, _ = period
             if member in group and group[member][0].fullmatch(namespace):
                 mapped[key] = start, finish, member
-    units = root.findall(x + "unit")
-    ids = Counter(u.get("id") for u in units)
-    shares = {
-        u.get("id")
-        for u in units
-        if u.get("id")
-        and ids[u.get("id")] == 1
-        and len(u) == 1
-        and u[0].tag == x + "measure"
-        and not len(u[0])
-        and classes._qname(u[0], u[0].text) == (x[1:-1], "shares")
-    }
+    shares = share_units(root)
     totals = defaultdict(lambda: defaultdict(set))
     for node in root:
         context = mapped.get(node.get("contextRef"))
@@ -167,14 +189,7 @@ def class_totals(root, cik, end):
             visa if tag == converted else gaap
         ).fullmatch(ns):
             continue
-        text = (node.text or "").strip()
-        valid = (
-            node.get("unitRef") in shares
-            and not len(node)
-            and node.get(classes.NIL, "false") in {"false", "0"}
-            and classes.DECIMAL.fullmatch(text)
-        )
-        totals[start, finish][member].add(Decimal(text) if valid else None)
+        totals[start, finish][member].add(share_amount(node, shares))
     return {
         (CLASS_TOTAL, start, finish): {sum(next(iter(v)) for v in amounts.values())}
         for (start, finish), amounts in totals.items()

@@ -528,7 +528,9 @@ function DataPage({ state }: { state: State }) {
                             Prepared through {filingHistory.through}. Coverage
                             checks earnings, diluted EPS,{" "}
                             {filingHistory.version ===
-                            "original-annual-signal-facts-v4"
+                              "original-annual-signal-facts-v4" ||
+                            filingHistory.version ===
+                              "original-annual-signal-facts-v5"
                               ? "comparable share counts"
                               : "asset growth"}{" "}
                             and dividend history{" "}

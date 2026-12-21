@@ -150,12 +150,13 @@ def test_single_listing_before_both_rankings_and_substitutions(held, winner):
     assert u.audit == {"complete_filings": 5, "ranked_issuers": 3}
 
 
-def test_share_snapshot_required_even_before_seed_end():
+@pytest.mark.parametrize("version", [annual.EPS_VERSION, annual.SHARES_VERSION])
+def test_share_snapshot_required_even_before_seed_end(version):
     for identifier in ANCHOR_FILING_IDS:
         assert runnable_strategy(identifier)["version"] == "2.0.0"
     assert runnable_strategy(OLS_TRACKER)["version"] == "1.0.0"
     for end in (date(2019, 1, 1), date(2026, 1, 1)):
-        meta = {annual.PROVIDER: {"version": annual.EPS_VERSION, "through": str(end)}}
+        meta = {annual.PROVIDER: {"version": version, "through": str(end)}}
         annual.require_coverage(meta, end)
         with pytest.raises(ResearchError, match="share counts"):
             annual.require_coverage(meta, end, shares=True)
@@ -194,3 +195,72 @@ def test_diluted_fallback_rejects_anti_dilution(prior, current, valid):
     )
     row = annual.normalize_filing("9700000", ACC, report, facts)
     assert ("share_pair" in row) == valid
+
+
+def test_baker_hughes_combined_denominator_without_listing_eps():
+    from pathlib import Path
+
+    xml = (Path(__file__).parent / "fixtures/annual-shares-bkr-2021.xml").read_bytes()
+
+    def extract(raw):
+        facts, listings = annual.read_instance(
+            raw, "1701605", "2021-12-31", listing_research=True
+        )
+        assert not listings
+        return shares.share_pair(
+            facts, "2021-01-01", "2021-12-31", "0001701605-22-000050"
+        )
+
+    pair = extract(xml)
+    assert (pair["tag"], pair["prior"], pair["current"]) == (
+        shares.CLASS_TOTAL,
+        "1034000000",
+        "1039000000",
+    )
+    assert shares.reduction(pair) == pytest.approx(-5 / 1034)
+    # The issuer's class A counts are not the combined A+B denominator.
+    assert extract(xml.replace(b"CommonClassAAndBMember", b"OtherMember")) is None
+    assert extract(xml.replace(b"www.bakerhughes.com", b"other.example")) is None
+    conflict = next(line for line in xml.splitlines() if b">1039000000<" in line)
+    assert (
+        extract(xml.replace(conflict, conflict + conflict.replace(b"1039", b"1040")))
+        is None
+    )
+
+
+def test_both_fox_classes_follow_the_dated_separation_and_share_one_slot():
+    from aperture import calendar, dated_sectors
+
+    day = date(2020, 9, 25)
+    cutoff = calendar.available_time(day)
+    labels = dated_sectors.SectorTimeline(dated_sectors.development_archive()).at(
+        cutoff
+    )
+    names = ["FOX", "FOXA"]
+    ids = {}
+    for symbol in names:
+        raw = labels[symbol][1]
+        assert annual.issuer_at(symbol, raw, date(2019, 3, 18)) == "1308161"
+        assert annual.issuer_at(symbol, raw, date(2019, 3, 19)) == "1754301"
+        assert annual.issuer_at(symbol + ".OLD", raw, day) == "1308161"
+        ids[symbol] = annual.issuer_at(symbol, raw, day)
+        assert ids[symbol] == "1754301"
+        row, _, reason = original_pair(
+            annual.seed()[ids[symbol]], day, cutoff.isoformat()
+        )
+        assert not reason and row["accession"] == "0001564590-20-038975"
+    assert (
+        original_pair(annual.seed()["1308161"], day, cutoff.isoformat())[2]
+        == "stale_filing"
+    )
+    u = SimpleNamespace(
+        names=names,
+        ids=ids,
+        eligible=names,
+        liquidity=[1, 2],
+        audit={"roster": 2, "complete_filings": 2},
+        exclusions=[],
+    )
+    Universe.one_class_per_issuer(u, set())
+    assert u.eligible == ["FOXA"]
+    assert u.audit == {"roster": 2, "complete_filings": 2, "ranked_issuers": 1}

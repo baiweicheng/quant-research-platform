@@ -1,0 +1,96 @@
+<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:bkr="http://www.bakerhughes.com/20211231" xmlns:dei="http://xbrl.sec.gov/dei/2021q4" xmlns:us-gaap="http://fasb.org/us-gaap/2021-01-31" xmlns:xbrldi="http://xbrl.org/2006/xbrldi">
+  <!-- Excerpt from https://www.sec.gov/Archives/edgar/data/1701605/000170160522000050/bkr-20211231_htm.xml
+     Full source SHA-256 489a2218281cf90aef291278e0fcb239ce10305ef3a4fb347725789d722f224b. Context IDs shortened, fact IDs omitted. -->
+  <context id="c6">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+    </entity>
+    <period>
+      <startDate>2021-01-01</startDate>
+      <endDate>2021-12-31</endDate>
+    </period>
+  </context>
+  <context id="c3">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2021-01-01</startDate>
+      <endDate>2021-12-31</endDate>
+    </period>
+  </context>
+  <context id="c1">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2020-01-01</startDate>
+      <endDate>2020-12-31</endDate>
+    </period>
+  </context>
+  <context id="c5">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassBMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2021-01-01</startDate>
+      <endDate>2021-12-31</endDate>
+    </period>
+  </context>
+  <context id="c4">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassBMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2020-01-01</startDate>
+      <endDate>2020-12-31</endDate>
+    </period>
+  </context>
+  <context id="c2">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">bkr:CommonClassAAndBMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2021-01-01</startDate>
+      <endDate>2021-12-31</endDate>
+    </period>
+  </context>
+  <context id="c0">
+    <entity>
+      <identifier scheme="http://www.sec.gov/CIK">0001701605</identifier>
+      <segment>
+        <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">bkr:CommonClassAAndBMember</xbrldi:explicitMember>
+      </segment>
+    </entity>
+    <period>
+      <startDate>2020-01-01</startDate>
+      <endDate>2020-12-31</endDate>
+    </period>
+  </context>
+  <unit id="shares">
+    <measure>shares</measure>
+  </unit>
+  <dei:DocumentType contextRef="c6">10-K</dei:DocumentType>
+  <dei:DocumentPeriodEndDate contextRef="c6">2021-12-31</dei:DocumentPeriodEndDate>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c3" decimals="-6" unitRef="shares">824000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c1" decimals="-6" unitRef="shares">675000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c5" decimals="-6" unitRef="shares">215000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c4" decimals="-6" unitRef="shares">359000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c2" decimals="-6" unitRef="shares">1039000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+  <us-gaap:WeightedAverageNumberOfSharesOutstandingBasic contextRef="c0" decimals="-6" unitRef="shares">1034000000</us-gaap:WeightedAverageNumberOfSharesOutstandingBasic>
+</xbrl>

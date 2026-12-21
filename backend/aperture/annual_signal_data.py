@@ -3,7 +3,7 @@
 import gzip
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, timedelta
@@ -31,7 +31,8 @@ from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissi
 PROVIDER = "annual_signal_history"
 LEGACY_VERSION = "original-annual-signal-facts-v2"
 EPS_VERSION = "original-annual-signal-facts-v3"
-VERSION = "original-annual-signal-facts-v4"
+SHARES_VERSION = "original-annual-signal-facts-v4"
+VERSION = "original-annual-signal-facts-v5"
 AUDIT_FORMAT = "annual-accession-review-v1"
 SEED_SHA256 = "a671bec5fc824f12653ddae8ad87f843bf7418220680c0281b51d40828019b59"
 MISSING = "To prepare annual filing signals including comparable share counts, use Refresh annual filing signals in Data. Select the updated Research snapshot."
@@ -85,9 +86,12 @@ def require_coverage(metadata, end, *, shares=False):
     if end <= dated_sectors.SEED_END:
         return
     info = metadata.get(PROVIDER, {})
-    if info.get("version") not in {LEGACY_VERSION, EPS_VERSION, VERSION} or info.get(
-        "through", ""
-    ) < str(end):
+    if info.get("version") not in {
+        LEGACY_VERSION,
+        EPS_VERSION,
+        SHARES_VERSION,
+        VERSION,
+    } or info.get("through", "") < str(end):
         raise ResearchError(MISSING)
 
 
@@ -436,19 +440,31 @@ def read_instance(raw, cik, end, *, listing_research=False):
     root = etree.fromstring(
         raw, parser=etree.XMLParser(resolve_entities=False, no_network=True)
     )
+    if root.tag != XBRL + "xbrl" or root.getroottree().docinfo.doctype:
+        return {}, {}
     contexts = {}
-    for ctx in root.findall(XBRL + "context"):
+    nodes = root.findall(XBRL + "context")
+    ids = Counter(ctx.get("id") for ctx in nodes)
+    for ctx in nodes:
+        if not ctx.get("id") or ids[ctx.get("id")] != 1:
+            continue
         entity, period = (ctx.find(XBRL + k) for k in ("entity", "period"))
-        if entity is None or period is None or ctx.find(XBRL + "scenario") is not None:
+        if entity is None or period is None or len(ctx) != 2 or len(entity) != 1:
             continue
         identification = entity.find(XBRL + "identifier")
         if (
             identification is None
+            or len(identification)
             or (identification.text or "").strip().lstrip("0") != cik
             or identification.get("scheme", "").rstrip("/")
             not in {"https://www.sec.gov/CIK", "http://www.sec.gov/CIK"}
             or entity.find(XBRL + "segment") is not None
         ):
+            continue
+        if [node.tag for node in period] not in (
+            [XBRL + "instant"],
+            [XBRL + "startDate", XBRL + "endDate"],
+        ) or any(len(node) or not node.text for node in period):
             continue
         start = period.findtext(XBRL + "startDate", "")
         finish = period.findtext(XBRL + "endDate") or period.findtext(XBRL + "instant")
@@ -460,6 +476,7 @@ def read_instance(raw, cik, end, *, listing_research=False):
             except ValueError:
                 continue
             contexts[ctx.get("id")] = (start, finish)
+    shares = share_reduction.share_units(root)
     per_share = set()
     usd = set()
     for unit in root.findall(XBRL + "unit"):
@@ -505,13 +522,21 @@ def read_instance(raw, cik, end, *, listing_research=False):
             continue
         if DEI.match(uri):
             text = node.text.strip() if node.text else ""
-            if listing_research and len(node):
+            if len(node) or node.get(annual_class_eps.NIL, "false") not in {
+                "false",
+                "0",
+            }:
                 text = ""  # A mixed-content DEI value is not original-identity proof.
             if node.text or listing_research:
                 if local == "DocumentPeriodEndDate":
                     found_periods.add(text)
                 if local == "DocumentType":
                     found_forms.add(text)
+        if local in share_reduction.TAGS and annual_class_eps.GAAP.fullmatch(uri):
+            value = share_reduction.share_amount(node, shares)
+            if value is not None:
+                facts[(local, *period)].add(value)
+            continue
         if not node.text:
             continue
         if not GAAP.match(uri) or node.get("unitRef") not in (
@@ -529,14 +554,9 @@ def read_instance(raw, cik, end, *, listing_research=False):
     if found_periods != {end} or found_forms != {"10-K"}:
         return {}, {}
     listings = {}
-    if (
-        listing_research
-        and root.tag == XBRL + "xbrl"
-        and not root.getroottree().docinfo.doctype
-    ):
+    facts.update(share_reduction.class_totals(root, cik, end))
+    if listing_research:
         listings = annual_class_eps.extract(root, cik, end, per_share)
-        if listings:
-            facts.update(share_reduction.class_totals(root, cik, end))
     return facts, listings
 
 
@@ -593,24 +613,51 @@ def face_income(api, folder, facts):
     return income, {"url": url, "sha256": sha256(raw).hexdigest()}
 
 
-def recover(api, cik, accession, report, base_facts, *, listing_research=False):
+def recover(api, row, report, base_facts, *, confirmed, listing_research):
+    """Supplement one original. Share recovery cannot revise scalar evidence."""
+    cik, accession = row["cik"], row["accession"]
+    missing_scalar = not all(field in row for field in FACTS)
+    missing_shares = confirmed and "share_pair" not in row
+    if not (missing_scalar or missing_shares):
+        return row
+
     folder = f"{ARCHIVES}/{cik}/{accession.replace('-', '')}/"
     try:
         url = instance_url(api, folder, accession)
         if not url:
-            return base_facts, [], {}
+            return row
         raw = api.document(url)
         extracted, listings = read_instance(
-            raw, cik, report[1], listing_research=listing_research
+            raw,
+            cik,
+            report[1],
+            listing_research=listing_research and confirmed and missing_scalar,
         )
-        if not extracted and not listings:
-            return base_facts, [], {}
-        merged = {key: set(values) for key, values in base_facts.items()}
+    except (
+        EvidenceLimit,
+        ResourceMissing,
+        FilingUnavailable,
+        ValueError,
+        ParseError,
+        etree.LxmlError,
+    ):
+        return row
+
+    if not extracted and not listings:
+        return row
+    instance = {"url": url, "sha256": sha256(raw).hexdigest()}
+    counts = {
+        key: extracted.pop(key)
+        for key in list(extracted)
+        if key[0] in (*share_reduction.TAGS, share_reduction.CLASS_TOTAL)
+    }
+    merged = {key: set(values) for key, values in base_facts.items()}
+    if missing_scalar and (extracted or listings):
         for key, values in extracted.items():
             merged.setdefault(key, set()).update(values)
-        paths = [{"url": url, "sha256": sha256(raw).hexdigest()}]
-        usable = normalize_filing(cik, accession, report, merged)
-        if "net_income" not in usable and not usable.get("income_conflict"):
+        paths = [instance]
+        row = normalize_filing(cik, accession, report, merged)
+        if "net_income" not in row and not row.get("income_conflict"):
             try:
                 fallback, face_source = face_income(api, folder, merged)
             except (
@@ -625,16 +672,29 @@ def recover(api, cik, accession, report, base_facts, *, listing_research=False):
             if fallback:
                 merged.update(fallback)
                 paths.append(face_source)
-        return merged, paths, listings
-    except (
-        EvidenceLimit,
-        ResourceMissing,
-        FilingUnavailable,
-        ValueError,
-        ParseError,
-        etree.LxmlError,
-    ):
-        return base_facts, [], {}
+                row = normalize_filing(cik, accession, report, merged)
+        row["recovered_from"] = paths
+        start = row.get("start")
+        if (
+            start in listings
+            and "eps" not in row
+            and not any(
+                merged.get((tag, start, row["end"])) for tag in eps_policy.EPS_TAGS
+            )
+        ):
+            row["listing_eps"] = {
+                symbol: evidence | instance
+                for symbol, evidence in listings[start].items()
+            }
+
+    # Resolve the fiscal year and any existing pair before considering XML counts.
+    if missing_shares and counts and row.get("start") and "share_pair" not in row:
+        for key, values in counts.items():
+            merged.setdefault(key, set()).update(values)
+        candidate = normalize_filing(cik, accession, report, merged)
+        if "share_pair" in candidate:
+            row["share_pair"] = candidate["share_pair"] | {"instance": instance}
+    return row
 
 
 def original_shards(api, cik, submissions, start, end):
@@ -691,43 +751,16 @@ def read_issuer(api, cik, start, end, *, listing_research=False):
     for accession, report in sorted(reports.items()):
         facts = amounts(grouped.get(accession, {}), report[0])
         row = normalize_filing(cik, accession, report, facts)
-        if not all(
-            field in row
-            for field in (
-                "net_income",
-                "beginning_assets",
-                "previous_net_income",
-                "assets",
-                "eps",
-            )
-        ):
-            facts, source, listings = recover(
+        history.append(
+            recover(
                 api,
-                cik,
-                accession,
+                row,
                 report,
                 facts,
-                listing_research=listing_research and accession in confirmed_originals,
+                confirmed=accession in confirmed_originals,
+                listing_research=listing_research,
             )
-            if source:
-                row = normalize_filing(cik, accession, report, facts)
-                row["recovered_from"] = source
-                if row.get("share_pair", {}).get("tag") == share_reduction.CLASS_TOTAL:
-                    row["share_pair"]["instance"] = source[0]
-                start_date = row.get("start")
-                if (
-                    start_date in listings
-                    and "eps" not in row
-                    and not any(
-                        facts.get((tag, start_date, row["end"]))
-                        for tag in eps_policy.EPS_TAGS
-                    )
-                ):
-                    row["listing_eps"] = {
-                        symbol: evidence | source[0]
-                        for symbol, evidence in listings[start_date].items()
-                    }
-        history.append(row)
+        )
     return history
 
 

@@ -315,6 +315,12 @@ it("recognizes legacy snapshots even when their old filing dates are current", (
   expect(needsAnnualRefresh(undefined, "2023-12-29")).toBe(true);
   expect(
     needsAnnualRefresh(
+      snapshot("original-annual-signal-facts-v4"),
+      "2023-12-29",
+    ),
+  ).toBe(true);
+  expect(
+    needsAnnualRefresh(
       snapshot("original-annual-signal-facts-v3"),
       "2023-12-29",
     ),
@@ -327,7 +333,7 @@ it("accepts a listing-aware Research filing snapshot only through its capture da
     metadata: {
       ...sec.metadata,
       annual_signal_history: {
-        version: "original-annual-signal-facts-v4",
+        version: "original-annual-signal-facts-v5",
         through: sec.end,
         record_count: 1,
         coverage: {},

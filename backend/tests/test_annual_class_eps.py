@@ -32,6 +32,22 @@ LABELS = {
 }
 
 
+CONTROL_XML = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance"
+    xmlns:dei="http://xbrl.sec.gov/dei/2016" xmlns:g="http://fasb.org/us-gaap/2016">
+    <context id="opening"><entity><identifier scheme="http://www.sec.gov/CIK">9700001</identifier></entity>
+    <period><instant>2015-09-30</instant></period></context>
+    <context id="closing"><entity><identifier scheme="http://www.sec.gov/CIK">9700001</identifier></entity>
+    <period><instant>2016-09-30</instant></period></context>
+    <context id="annual"><entity><identifier scheme="http://www.sec.gov/CIK">9700001</identifier></entity>
+    <period><startDate>2015-10-01</startDate><endDate>2016-09-30</endDate></period></context>
+    <dei:DocumentType contextRef="annual">10-K</dei:DocumentType>
+    <dei:DocumentPeriodEndDate contextRef="annual">2016-09-30</dei:DocumentPeriodEndDate>
+    <unit id="s"><measure>shares</measure></unit>
+    <g:CommonStockSharesOutstanding contextRef="opening" unitRef="s">100</g:CommonStockSharesOutstanding>
+    <g:CommonStockSharesOutstanding contextRef="closing" unitRef="s">96</g:CommonStockSharesOutstanding>
+</xbrl>"""
+
+
 class OriginalProvider:
     """No network: real Visa instance excerpt; a separate invented control issuer."""
 
@@ -81,20 +97,29 @@ class OriginalProvider:
                     }
                 },
             }
-        facts["CommonStockSharesOutstanding"] = {
-            "units": {
-                "shares": [
-                    dict(meta, end=END, val=100),
-                    dict(meta, end="2015-09-30", val=110),
-                ]
+        # CONTROL has complete scalars, but only its original has share counts.
+        if cik != CONTROL:
+            facts["CommonStockSharesOutstanding"] = {
+                "units": {
+                    "shares": [
+                        dict(meta, end=END, val=100),
+                        dict(meta, end="2015-09-30", val=110),
+                    ]
+                }
             }
-        }
         eps = self.aggregate if cik == CIK else 4.11
         if eps is not None:
             facts["EarningsPerShareDiluted"] = {"units": {"USD/shares": [flow(eps)]}}
         return {"cik": cik, "facts": {"us-gaap": facts}}
 
     def document(self, url):
+        if "/9700001/000970000116000001/" in url:
+            if url.endswith("FilingSummary.xml"):
+                return (
+                    b'<FilingSummary><Report instance="control.xml"/></FilingSummary>'
+                )
+            assert url.endswith("control.xml")
+            return CONTROL_XML
         if url == INSTANCE.rsplit("/", 1)[0] + "/FilingSummary.xml":
             return b'<FilingSummary><Report instance="v-20160930.xml"/></FilingSummary>'
         assert url == INSTANCE
@@ -192,6 +217,10 @@ def test_refresh_creates_auditable_listing_specific_coverage(
     )
     got, _, reason = original_pair(rows, cut.date(), cut.isoformat())
     assert not reason and set(got["listing_eps"]) == {"V"}
+    (counts,) = [pair for pair in audit["share_pairs"] if pair["cik"] == CONTROL]
+    assert (counts["prior"], counts["current"]) == ("100", "96")
+    assert counts["instance"]["sha256"] == sha256(CONTROL_XML).hexdigest()
+    assert counts["available_at"] == cut.isoformat()
     (proof,) = audit["listing_eps_recoveries"]
     assert (
         proof["cik"],
@@ -248,7 +277,7 @@ def test_weekly_capture_and_listing_scores_match_research(
     captured, labels, info = paper.anchor_inputs(
         store, current, LAST, lambda *_: None, capture_time="same-session"
     )
-    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v4"
+    assert info["version"] == annual.VERSION == "original-annual-signal-facts-v5"
     assert set(captured.annual_signal_history[CIK][0]["listing_eps"]) == {"V"}
     monkeypatch.setattr(annual, "capture_annual", lambda *_: pytest.fail("cache miss"))
     cached, _, proof = paper.anchor_inputs(
@@ -263,6 +292,8 @@ def test_weekly_capture_and_listing_scores_match_research(
         historical = Universe(WeeklyMarket(research), LAST)
         result = weekly.scores(LAST, adjusted)
         assert result == historical.scores(LAST, adjusted)
+        assert annual.share_reduction.reduction(weekly.share_pairs["CTRL"]) == 0.04
+        assert weekly.audit["roster"] == 3 and weekly.audit["complete_filings"] == 2
         assert set(result[0]) == {"CTRL", "V"}
         assert weekly.audit == historical.audit
 
@@ -365,3 +396,66 @@ def test_rejected_or_conflicting_bundled_evidence_cannot_become_eligible(
     assert result == old and "listing_eps" not in result
     if conflict == "rejected-scalar":
         assert len(log) == 1 and log[0]["skipped"]
+
+
+@pytest.mark.parametrize(
+    "change,expected",
+    [
+        ((b">96<", b">104<"), -0.04),
+        ((b">96<", b">200<"), None),
+        ((b">9700001<", b">9700999<"), None),
+        ((b">10-K<", b">10-K/A<"), None),
+        ((b">2015-09-30<", b">2015-09-29<"), None),
+        ((b">shares<", b">USD<"), None),
+        ((b'<unit id="s">', b'<unit id="s"/><unit id="s">'), None),
+        ((b'contextRef="closing"', b'contextRef="annual"'), None),
+        (None, None),
+    ],
+)
+def test_share_only_recovery_requires_a_verified_original(change, expected):
+    class Provider(OriginalProvider):
+        def document(self, url):
+            if url.endswith("control.xml"):
+                if change is None:
+                    raise annual.ResourceMissing("No instance")
+                return CONTROL_XML.replace(*change)
+            return super().document(url)
+
+    source = Provider()
+    assert annual.read_issuer(source, CONTROL, START, "2016-11-14") == []
+    (row,) = annual.read_issuer(source, CONTROL, START, str(LAST))
+    assert all(k in row for k in annual.FACTS)
+    if expected is None:
+        assert "share_pair" not in row
+    else:
+        assert annual.share_reduction.reduction(row["share_pair"]) == expected
+
+
+def test_recovering_missing_scalar_preserves_existing_share_pair():
+    class Provider(OriginalProvider):
+        def get(self, provider, url, ttl=0):
+            result = super().get(provider, url, ttl)
+            if "companyfacts" in url:
+                facts = result["facts"]["us-gaap"]
+                del facts["EarningsPerShareDiluted"]
+                facts["CommonStockSharesOutstanding"] = {
+                    "units": {"shares": facts["Assets"]["units"]["USD"]}
+                }
+            return result
+
+    (row,) = annual.read_issuer(Provider(), CONTROL, START, str(LAST))
+    pair = row["share_pair"]
+    assert (pair["prior"], pair["current"]) == ("230", "250")
+    assert "instance" not in pair
+
+
+def test_counts_alone_cannot_establish_a_fiscal_year():
+    class Provider(OriginalProvider):
+        def get(self, provider, url, ttl=0):
+            if "companyfacts" in url:
+                return {"cik": CONTROL, "facts": {}}
+            return super().get(provider, url, ttl)
+
+    (row,) = annual.read_issuer(Provider(), CONTROL, START, str(LAST))
+    assert row["fact_reason"] == "unverified_current_duration"
+    assert "share_pair" not in row and "recovered_from" not in row

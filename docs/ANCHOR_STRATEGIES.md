@@ -18,9 +18,11 @@ All five use the shared allocator with up to 20 stocks, 6% per stock, 25% per se
 
 ## Four shareholder-yield portfolios
 
-Version 2 requires annual filing inputs v4, including on historical dates through 2023. For a snapshot with current market inputs, **Data → More refresh options → Refresh annual filing signals** creates a new snapshot without changing prices. Select the new snapshot before starting a backtest. Prior runs keep their original rules and inputs.
+Version 2 requires annual filing inputs v5, including on historical dates through 2023. For a snapshot with current market inputs, **Data → More refresh options → Refresh annual filing signals** creates a new snapshot without changing prices. Select the new snapshot before starting a backtest. Prior runs keep their original rules and inputs.
 
 After the full-roster coverage check, group eligible listings by the issuer’s SEC identifier (CIK) as of the decision. Keep the most liquid class by 63-session median dollar volume, breaking ties alphabetically. The three buffered portfolios first prefer a still-eligible incumbent class from either sleeve. This choice occurs before both percentile rankings and also limits substitutes. For example, GOOG and GOOGL compete for one spot. A class change can still leave both classes in an account during order execution.
+
+For [Fox Corporation’s separation](https://www.sec.gov/Archives/edgar/data/1754301/000119312519079678/d721949d8k.htm), FOX and FOXA switch from predecessor CIK 1308161 to 1754301 on March 19, 2019. The earlier listings retain the predecessor’s filings. The correction keeps each date’s sector label.
 
 The anchor sleeve selects the largest stocks using the average of two percentile ranks. One ranks price times positive annual net income divided by positive split-adjusted diluted EPS. The other ranks median dollar volume over 63 sessions. Each anchor gets a weight multiplier of 1.24.
 
@@ -43,6 +45,10 @@ Original 10-K values are grouped by fiscal year-end and gated by the modeled nex
 ### Comparing shares
 
 Use both years from one originally available 10-K on the reported common basis, so that a subsequent split applies equally to the pair and cancels. Prefer actual fiscal year-end outstanding shares. Where both amounts are absent, use issued shares less treasury shares if both years report the same concepts. Next use matched annual weighted averages, preferring basic, then explicitly combined basic and diluted, then reviewed totals by common class. A final diluted-only pair requires positive net income in both corresponding years to avoid loss-related changes in dilution. Each pair uses a single method. The filing audit export identifies the method, both counts and dates. Paper and Live display the estimated reduction with the method for each target.
+
+When SEC Company Facts lacks a usable pair, Research and new Paper or Live reviews check the original filing even if earnings and EPS are complete. They require the same confirmed accession, issuer, fiscal periods and share units. The source URL and digest accompany recovered pairs. A share-only recovery leaves the other financial inputs and publication cutoff unchanged.
+
+For Baker Hughes in fiscal 2020–23, use the explicitly reported combined A and B basic average. [Note 15 of the 2021 filing](https://www.sec.gov/Archives/edgar/data/1701605/000170160522000050/bkr-20211231.htm) gives 1,034 million and 1,039 million shares, a contribution of approximately −0.48 percentage points. Class A alone omits Class B exchanges.
 
 Original class filings can supply complete annual averages for Discovery’s combined common series, Under Armour’s combined A/B plus C during 2016–18, Constellation Brands A plus B through February 2022 and Visa A plus the reported A-equivalent B and C classes through September 2026. Visa’s B exchanges require all applicable subclasses, including B3 in 2026. Missing class components remain unavailable. See [Visa’s original 2026 filing](https://www.sec.gov/Archives/edgar/data/1403161/000140316126000134/v-20260930.htm) and the earlier examples below.
 
@@ -74,7 +80,7 @@ The anchor size input remains `price × issuer net income / diluted EPS`, a rank
 
 ## Validating the combined strategy
 
-In **Research → Validation**, select **Buffered Shareholder Yield** and a prepared historical S&P 500 snapshot. Use a current v14 market snapshot with v4 annual filings through the requested end date. Earlier snapshots may show only the parent strategies in the filing coverage list. The combined strategy uses the same coverage measure.
+In **Research → Validation**, select **Buffered Shareholder Yield** and a prepared historical S&P 500 snapshot. Use a current v14 market snapshot with v5 annual filings through the requested end date. Earlier snapshots may show only the parent strategies in the filing coverage list. The combined strategy uses the same coverage measure.
 
 For the standard development split, start on January 3, 2017 and set the final test to start on January 2, 2024. Choose the final session covered by your inputs as the end date. Freeze the protocol and run development validation. The five trials cover the baseline, three forward windows and higher costs. Each starts without incumbents. Review any prior date exposure before choosing **Release final test once**. Release consumes the reserved test even if it fails. See [Validation](RESEARCH_VALIDATION.md) for date reservations.
 
