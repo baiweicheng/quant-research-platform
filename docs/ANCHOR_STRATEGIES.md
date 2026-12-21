@@ -1,6 +1,6 @@
 # Shareholder-yield portfolios and the OLS tracker
 
-The four v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening**, **Coverage-Capped Shareholder Yield Satellite** and **Buffered Shareholder Yield**. Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker are Research only.
+The five v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening**, **Coverage-Capped Shareholder Yield Satellite** and **Buffered Shareholder Yield**. Buffered Shareholder Yield - Faster Rotation, Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker are Research only.
 
 ## Weekly paper reviews
 
@@ -10,17 +10,17 @@ Drawdown-State and Buffered Shareholder Yield start with empty sleeves. Later re
 
 ## Getting started
 
-Choose a historical S&P 500 Research dataset with SPY. **Data → Update dataset** prepares dated sectors and annual history for the four shareholder-yield strategies, including a review of historical filings through 2023. To keep prices frozen, use **More refresh options → Add annual filing signals** or **Refresh annual filing signals**. Select the new snapshot. The OLS tracker requires dated sectors and prices and can run independently of annual filing evidence.
+Choose a historical S&P 500 Research dataset with SPY. **Data → Update dataset** prepares dated sectors and annual history for the five shareholder-yield strategies, including a review of historical filings through 2023. To keep prices frozen, use **More refresh options → Add annual filing signals** or **Refresh annual filing signals**. Select the new snapshot. The OLS tracker requires dated sectors and prices and can run independently of annual filing evidence.
 
-Select **Research → New backtest** and allow at least 252 prior trading sessions for warm-up. The five strategies use Strict market coverage, ex-date total returns and Higher trading costs. They decide after the last exchange session of each week, including holiday-shortened weeks, and simulate orders at the next session's open. A midweek start waits until that week's last trading day. The SPY benchmark enters on the second session. Each backtest and Validation window resets its history. Allocation reviews replay completed weeks from the snapshot's default start.
+Select **Research → New backtest** and allow at least 252 prior trading sessions for warm-up. All six strategies use Strict market coverage, ex-date total returns and Higher trading costs. They decide after the last exchange session of each week, including holiday-shortened weeks, and simulate orders at the next session's open. A midweek start waits until that week's last trading day. The SPY benchmark enters on the second session. Each backtest and Validation window resets its history. Allocation reviews replay completed weeks from the snapshot's default start.
 
-All five use the shared allocator with up to 20 stocks, 6% per stock, 25% per sector and at least 3% target cash. The four shareholder-yield strategies target one share class per issuer. The OLS tracker continues to apply its stock cap separately to each listing. Actual weights can drift after trades.
+All six use the shared allocator with up to 20 stocks, 6% per stock, 25% per sector and at least 3% target cash. The five shareholder-yield strategies target one share class per issuer. The OLS tracker continues to apply its stock cap separately to each listing. Actual weights can drift after trades.
 
-## Four shareholder-yield portfolios
+## Five shareholder-yield portfolios
 
 Version 2 requires annual filing inputs v5, including on historical dates through 2023. For a snapshot with current market inputs, **Data → More refresh options → Refresh annual filing signals** creates a new snapshot without changing prices. Select the new snapshot before starting a backtest. Prior runs keep their original rules and inputs.
 
-After the full-roster coverage check, group eligible listings by the issuer’s SEC identifier (CIK) as of the decision. Keep the most liquid class by 63-session median dollar volume, breaking ties alphabetically. The three buffered portfolios first prefer a still-eligible incumbent class from either sleeve. This choice occurs before both percentile rankings and also limits substitutes. For example, GOOG and GOOGL compete for one spot. A class change can still leave both classes in an account during order execution.
+After the full-roster coverage check, group eligible listings by the issuer’s SEC identifier (CIK) as of the decision. Keep the most liquid class by 63-session median dollar volume, breaking ties alphabetically. The four buffered portfolios first prefer a still-eligible incumbent class from either sleeve. This choice occurs before both percentile rankings and also limits substitutes. For example, GOOG and GOOGL compete for one spot. A class change can still leave both classes in an account during order execution.
 
 For [Fox Corporation’s separation](https://www.sec.gov/Archives/edgar/data/1754301/000119312519079678/d721949d8k.htm), FOX and FOXA switch from predecessor CIK 1308161 to 1754301 on March 19, 2019. The earlier listings retain the predecessor’s filings. The correction keeps each date’s sector label.
 
@@ -37,6 +37,7 @@ Satellite stocks receive a multiplier of 0.64. Each sleeve permits five names pe
 - **Anchor 10 + Satellite 10 with Buffer** uses ten stocks in each sleeve, retaining incumbents through ranks 16 and 40.
 - **Coverage-Capped Shareholder Yield Satellite** selects eight anchors and twelve satellites afresh each week. Cap the dividend component at the greater of zero and annual diluted EPS divided by price. Leave the share term unchanged.
 - **Buffered Shareholder Yield** selects eight anchors and twelve satellites. Apply the same dividend-only cap and rank satellites by the adjusted yield for both new selections and incumbent retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 within the pool. When SPY closes more than 10% below its trailing 252-session closing high, widen those ranks to 20 and 54. At exactly 10% the normal ranks apply. A dividend exceeding earnings lowers the score but does not force a sale.
+- **Buffered Shareholder Yield - Faster Rotation** uses the same eight anchors and twelve satellites as the original. It retains satellites through adjusted yield rank 18, widening to 23 in the same drawdown state. [Compare the two versions](#faster-rotation).
 
 Original 10-K values are grouped by fiscal year-end and gated by the modeled next-session publication cutoff. Reports older than 550 days from fiscal year-end expire. Diluted EPS is adjusted for subsequent splits. A late daily record blocks use of its unverified share basis. Once published, its split takes effect in later decisions without making the late price eligible at its original cutoff. The historical archive uses the platform's lightweight EPS policy, including available combined basic/diluted and continuing-operations tags. Unequal share units without verified amounts, conflicting facts and unavailable fields stay missing. A nonpositive annual net income leaves the yield score undefined and receives percentile 0.35.
 
@@ -78,9 +79,20 @@ For BRK.B, the fallback does not derive an amount from Class A EPS or the share-
 
 The anchor size input remains `price × issuer net income / diluted EPS`, a ranking proxy, **not the listed class's market capitalization**. Adding a verified observation can change ranks or targets even though the formula is unchanged. New weekly reviews capture the same class evidence independently of Research. Earlier trading captures are excluded from reuse. Existing plans and their recovery targets stay frozen.
 
+## Faster Rotation
+
+In **Research → New backtest**, select **Buffered Shareholder Yield** and **Buffered Shareholder Yield - Faster Rotation** together to compare the rules on the same dates and dataset. The weekly schedule stays the same. Only the satellite retention cutoffs change.
+
+| SPY decline from its highest close over 252 sessions | Anchor rank limit for both | Original satellite rank limit | Faster Rotation satellite rank limit |
+| --- | ---: | ---: | ---: |
+| At most 10% | 14 | 36 | 18 |
+| More than 10% | 20 | 54 | 23 |
+
+Faster Rotation can reduce dependence on prior selections at the cost of additional trading. Its maximum drawdown relative to SPY was 9.31% across three chained 2019-2023 development windows at Higher costs. This Research-only release has a one-time exception to the 8% limit. The usual limit remains in place for other strategies. The original strategy, its saved results and its trading permissions are unchanged.
+
 ## Validating the combined strategy
 
-In **Research → Validation**, select **Buffered Shareholder Yield** and a prepared historical S&P 500 snapshot. Use a current v14 market snapshot with v5 annual filings through the requested end date. Earlier snapshots may show only the parent strategies in the filing coverage list. The combined strategy uses the same coverage measure.
+In **Research → Validation**, select either **Buffered Shareholder Yield** or **Buffered Shareholder Yield - Faster Rotation** and a prepared historical S&P 500 snapshot. Use a current v14 market snapshot with v5 annual filings through the requested end date. Earlier snapshots may show only the parent strategies in the filing coverage list. Both versions use the same filing inputs. An existing v5 snapshot needs no refresh solely to add Faster Rotation.
 
 For the standard development split, start on January 3, 2017 and set the final test to start on January 2, 2024. Choose the final session covered by your inputs as the end date. Freeze the protocol and run development validation. The five trials cover the baseline, three forward windows and higher costs. Each starts without incumbents. Review any prior date exposure before choosing **Release final test once**. Release consumes the reserved test even if it fails. See [Validation](RESEARCH_VALIDATION.md) for date reservations.
 

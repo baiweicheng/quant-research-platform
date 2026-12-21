@@ -242,7 +242,7 @@ def test_refresh_creates_auditable_listing_specific_coverage(
         proof["url"] == INSTANCE
         and proof["sha256"] == sha256(EXCERPT.read_bytes()).hexdigest()
     )
-    assert len(ANCHOR_FILING_IDS) == 4
+    assert len(ANCHOR_FILING_IDS) == 5
     for strategy in ANCHOR_FILING_IDS:
         dates = audit["decisions"][strategy]
         before, after = (r for r in dates if r["date"] in {"2016-11-11", "2016-11-18"})

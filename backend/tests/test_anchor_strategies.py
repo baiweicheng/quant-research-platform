@@ -9,9 +9,11 @@ import pytest
 from aperture import annual_signal_data as data
 from aperture import backtest, calendar, dated_sectors
 from aperture.anchor_strategies import AnchorStrategy, dated_labels, eliminate, sleeve
+from aperture.api import create_app
 from aperture.domain import (
     ANCHOR_RECIPES,
     COMBINED_YIELD,
+    FASTER_ROTATION,
     OLS_TRACKER,
     ResearchError,
     backtest_policy,
@@ -20,6 +22,7 @@ from aperture.domain import (
 )
 from aperture.periodic_income import research_dataset
 from aperture.store import Store
+from fastapi.testclient import TestClient
 from test_price_volume_strategies import END, save_price_volume_fixture
 from test_reference_signals import FictionalProvider, original_xml
 
@@ -32,6 +35,28 @@ def prepared(tmp_path_factory):
         store, base["id"], lambda *_: None, provider=FictionalProvider()
     )
     return store, base, ready
+
+
+def test_buffered_strategies_can_be_submitted_together(prepared):
+    store, _, ready = prepared
+    with TestClient(
+        create_app(store.path, None), headers={"X-Aperture-Client": "1"}
+    ) as client:
+        response = client.post(
+            "/api/tasks/backtests",
+            json={
+                "dataset_id": ready["id"],
+                "strategy_ids": [COMBINED_YIELD, FASTER_ROTATION],
+                "start": "2024-03-25",
+                "end": "2024-04-19",
+            },
+        )
+    assert response.status_code == 202, response.text
+    assert response.json()["count"] == 2
+    assert {job["strategy_id"] for job in store.jobs()} == {
+        COMBINED_YIELD,
+        FASTER_ROTATION,
+    }
 
 
 @pytest.mark.parametrize("identifier", [r[0] for r in ANCHOR_RECIPES])
@@ -106,17 +131,23 @@ def test_weekly_paper_scope_and_next_open(prepared, identifier):
 
 
 @pytest.mark.parametrize(
-    "spy_close, keep, retained",
-    [(90, (14, 36), False), (89, (20, 54), True)],
+    "identifier, spy_close, keep",
+    [
+        (COMBINED_YIELD, 90, (14, 36)),
+        (COMBINED_YIELD, 89, (20, 54)),
+        (FASTER_ROTATION, 90, (14, 18)),
+        (FASTER_ROTATION, 89, (20, 23)),
+    ],
 )
 def test_combined_uses_adjusted_ranks_for_entry_and_retention(
-    prepared, spy_close, keep, retained
+    prepared, identifier, spy_close, keep
 ):
     store, _, ready = prepared
-    recipe = runnable_strategy(COMBINED_YIELD)
-    assert not recipe["research_only"] and recipe["requires_filing_signals"]
+    recipe = runnable_strategy(identifier)
+    assert recipe["research_only"] is (identifier == FASTER_ROTATION)
+    assert recipe["requires_filing_signals"]
     dataset = research_dataset(store, ready["id"], recipe, end=END)
-    model = AnchorStrategy(dataset, COMBINED_YIELD)
+    model = AnchorStrategy(dataset, identifier)
     day = date(2024, 4, 12)
     t = model.index[day]
     spy = model.close[:, model.columns["SPY"]]
@@ -140,12 +171,17 @@ def test_combined_uses_adjusted_ranks_for_entry_and_retention(
     assert universe.audit["anchors"] == names[:8]
     assert universe.audit["satellites"] == names[9:21]
     model.anchors = {"S19"}  # Size rank 20.
-    model.satellites = {"S8", "S50"}  # Only S50 is within the wide cutoff.
+    # With S8 demoted, the pool starts at S9. A retained S19 also
+    # leaves the pool when the anchor band widens.
+    last = keep[1] + 8 + (spy_close < 90)
+    model.satellites = {"S8", f"S{last}", f"S{last + 1}"}
     model.sleeves(universe, day)
     audit = universe.audit
     assert (audit["ka"], audit["ks"]) == keep
-    assert ("S19" in audit["anchors"]) == retained
-    assert ("S50" in audit["satellites"]) == retained
+    assert ("S19" in audit["anchors"]) == (spy_close < 90)
+    assert audit["yield_ranks"][f"S{last}"] == keep[1]
+    assert f"S{last}" in audit["satellites"]
+    assert f"S{last + 1}" not in audit["satellites"]
     assert "S8" not in audit["satellites"]
 
 

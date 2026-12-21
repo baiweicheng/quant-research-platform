@@ -98,6 +98,7 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             "anchor_satellite_buffer",
             "coverage_capped_shareholder_yield",
             "drawdown_buffer_coverage_capped_yield",
+            "buffered_yield_faster_rotation",
             "backward_elimination_ols",
         ]
         registry = client.get("/api/research/protocols").json()

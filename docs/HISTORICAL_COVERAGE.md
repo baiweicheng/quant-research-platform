@@ -30,7 +30,7 @@ The [Rocket Companies filing](https://www.sec.gov/Archives/edgar/data/1805284/00
 
 ## Distribution classification and execution checks (input contract v10)
 
-The first **Update dataset** from v9 revalidates the full history into a new snapshot. Old results stay frozen. The new market input contract separates [ordinary distributions](ANCHOR_STRATEGIES.md#four-shareholder-yield-portfolios) from total cash. A mixed stock-and-cash merger requires both verified consideration legs. Missing cash remains missing and a zero cash leg cannot certify a mixed merger. Verified stock-only conversions remain supported.
+The first **Update dataset** from v9 revalidates the full history into a new snapshot. Old results stay frozen. The new market input contract separates [ordinary distributions](ANCHOR_STRATEGIES.md#five-shareholder-yield-portfolios) from total cash. A mixed stock-and-cash merger requires both verified consideration legs. Missing cash remains missing and a zero cash leg cannot certify a mixed merger. Verified stock-only conversions remain supported.
 
 An isolated zero-volume mark can still value an existing holding. A rebalance that needs to trade on that mark stops before any sale can fund another order. Benchmark purchases and dividend reinvestments also require trading volume. Positive daily volume alone cannot guarantee a fill.
 

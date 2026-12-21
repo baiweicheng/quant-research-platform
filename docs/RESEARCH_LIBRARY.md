@@ -38,7 +38,7 @@ New downloads and ordinary updates verify EPS share units against the source fil
 
 ## Run several strategies together
 
-The Research library offers eight strategies. The strategy category identifies technical, fundamental, or combined inputs.
+The Research library offers nine strategies. The strategy category identifies technical, fundamental, or combined inputs.
 
 - [Recent Insider Investment](RECENT_INSIDER_INVESTMENT.md)
 - [Sector-Balanced Index Sampling](SECTOR_BALANCED_INDEX_SAMPLING.md)
@@ -47,6 +47,7 @@ The Research library offers eight strategies. The strategy category identifies t
 - [Anchor 10 + Satellite 10 with Buffer](ANCHOR_STRATEGIES.md)
 - [Coverage-Capped Shareholder Yield Satellite](ANCHOR_STRATEGIES.md)
 - [Buffered Shareholder Yield](ANCHOR_STRATEGIES.md#validating-the-combined-strategy)
+- [Buffered Shareholder Yield - Faster Rotation](ANCHOR_STRATEGIES.md#faster-rotation) (Research only)
 - [Backward-Elimination OLS Index Tracker](ANCHOR_STRATEGIES.md)
 
 Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield are selectable in [Paper Settings](PAPER_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.

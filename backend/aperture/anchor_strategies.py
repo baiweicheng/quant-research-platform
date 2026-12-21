@@ -12,6 +12,7 @@ from .annual_signal_data import issuer_at
 from .domain import (
     COMBINED_YIELD,
     DRAWDOWN_BUFFER_IDS,
+    FASTER_ROTATION,
     OLS_TRACKER,
     RankedStock,
     ResearchError,
@@ -336,6 +337,7 @@ class AnchorStrategy(WeeklyMarket):
         adjusted = self.identifier in (
             "coverage_capped_shareholder_yield",
             COMBINED_YIELD,
+            FASTER_ROTATION,
         )
         buffered = (
             self.identifier in DRAWDOWN_BUFFER_IDS
@@ -364,7 +366,12 @@ class AnchorStrategy(WeeklyMarket):
                 raise ResearchError(
                     "The drawdown buffer needs 252 consecutive SPY closing prices."
                 )
-            ka, ks = (20, 54) if 1 - spy[-1] / max(spy) > 0.10 else (14, 36)
+            widen = 1 - spy[-1] / max(spy) > 0.10
+            ka = 20 if widen else 14
+            if self.identifier == FASTER_ROTATION:
+                ks = 23 if widen else 18
+            else:
+                ks = 54 if widen else 36
         anchors = sleeve(ordered, self.anchors, ka, n, universe.sectors)
         pool = [s for s in ordered[n:150] if s not in anchors]
         pool.sort(key=lambda s: -sy[s])

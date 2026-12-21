@@ -323,6 +323,7 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
+FASTER_ROTATION = "buffered_yield_faster_rotation"
 ANCHOR_RECIPES = (
     (
         "drawdown_state_buffer",
@@ -353,6 +354,13 @@ ANCHOR_RECIPES = (
         "Earnings can be stale. A stock can stay in the portfolio after its dividend exceeds reported earnings.",
     ),
     (
+        FASTER_ROTATION,
+        "Buffered Shareholder Yield - Faster Rotation",
+        "Keep the original anchors and replace lower-ranked satellites sooner to reduce dependence on starting holdings.",
+        "Select 8 anchors and 12 satellites. Cap only the dividend component at nonnegative diluted earnings yield for both selection and retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 18 in their pool. Widen to 20 and 23 when SPY closes more than 10% below its 252-session high.",
+        "Faster satellite replacement can increase trading costs. In the 2019-2023 development study, relative drawdown reached 9.31%, above the usual 8% limit. This strategy has a Research-only exception.",
+    ),
+    (
         OLS_TRACKER,
         "Backward-Elimination OLS Index Tracker",
         "Track SPY with 20 liquid stocks selected by regression each quarter.",
@@ -362,8 +370,13 @@ ANCHOR_RECIPES = (
 )
 ANCHOR_IDS = frozenset(r[0] for r in ANCHOR_RECIPES)
 ANCHOR_FILING_IDS = ANCHOR_IDS - {OLS_TRACKER}
-DRAWDOWN_BUFFER_IDS = frozenset({"drawdown_state_buffer", COMBINED_YIELD})
-PAPER_ANCHOR_IDS = DRAWDOWN_BUFFER_IDS | {"coverage_capped_shareholder_yield"}
+DRAWDOWN_BUFFER_IDS = frozenset(
+    {"drawdown_state_buffer", COMBINED_YIELD, FASTER_ROTATION}
+)
+# Sharing a research rule must never opt a strategy into Paper or Live.
+PAPER_ANCHOR_IDS = frozenset(
+    {"drawdown_state_buffer", COMBINED_YIELD, "coverage_capped_shareholder_yield"}
+)
 
 REFERENCE_SIGNAL_RECIPES = (
     (
