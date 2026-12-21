@@ -5,8 +5,9 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { RunDetail } from "./Research";
-import type { Run } from "./types";
+import { MemoryRouter } from "react-router-dom";
+import Research, { RunDetail } from "./Research";
+import type { Run, State } from "./types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const render = (node: React.ReactNode) => {
   const client = new QueryClient();
@@ -329,4 +330,91 @@ it("loads the selected saved decision without replacing it with another date's a
     undefined,
   );
   vi.unstubAllGlobals();
+});
+
+it("compares six period metrics and distinguishes unavailable values from zero", async () => {
+  const full = run.windows.All;
+  const saved = {
+    ...run,
+    metrics: full.metrics,
+    windows: {
+      ...run.windows,
+      All: {
+        ...full,
+        metrics: {
+          ...full.metrics,
+          return: 0.45,
+          difference: 0.24,
+          annualized_difference: 0.061,
+          relative_drawdown: 0.052,
+          drawdown: -0.17,
+        },
+        return_attribution: {
+          stock_gain: "46000",
+          trading_cost_impact: "-1000",
+          net_change: "45000",
+          stock_return: 0.46,
+          trading_cost_contribution: -0.01,
+          net_return: 0.45,
+          dividend_breakdown: {
+            dividend_income: "2100",
+            dividend_contribution: 0.021,
+            stock_value_change: "43900",
+            stock_value_contribution: 0.439,
+          },
+        },
+      },
+      "1W": full,
+    },
+  };
+  const runs = [
+    saved,
+    {
+      ...run,
+      id: "legacy",
+      metrics: full.metrics,
+      windows: { ...run.windows, "1W": full },
+    },
+  ];
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  runs.forEach((r) => client.setQueryData(["result", r.id], r));
+  baseRender(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/?run=result"]}>
+        <Research
+          state={{ runs, strategies: [], datasets: [] } as unknown as State}
+          onRun={vi.fn()}
+          onInfo={vi.fn()}
+          onData={vi.fn()}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText("Saved backtests"));
+  screen
+    .getAllByRole("checkbox", { name: /Compare Momentum/ })
+    .forEach((box) => fireEvent.click(box));
+  const card = within(
+    screen.getByText("Compare experiments").closest(".card") as HTMLElement,
+  );
+  const values = (index: number) =>
+    within(card.getAllByRole("row")[index])
+      .getAllByRole("cell")
+      .slice(1)
+      .map((cell) => cell.textContent);
+  expect(card.queryByText("Actual dates")).toBeNull();
+  expect(values(1)).toEqual([
+    "+45.00%",
+    "+6.10 pp",
+    "-5.20%",
+    "-17.00%",
+    "+2.10 pp",
+    "-1.00 pp",
+  ]);
+  const missing = ["0.00%", "—", "—", "0.00%", "—", "—"];
+  expect(values(2)).toEqual(missing);
+  fireEvent.click(card.getByText("1W"));
+  expect(values(1)).toEqual(missing);
 });

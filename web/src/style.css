@@ -1141,6 +1141,25 @@ input[type="checkbox"] {
 .comparison {
   margin-top: 24px;
 }
+.comparison :is(th, td) {
+  padding: 12px clamp(8px, 1.2vw, 16px);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.comparison :is(th, td):first-child {
+  width: 34%;
+  min-width: 12rem;
+  padding-left: 24px;
+  white-space: normal;
+  text-align: left;
+}
+.comparison :is(th, td):last-child {
+  padding-right: 24px;
+}
+.comparison th {
+  vertical-align: bottom;
+  color: #5d6f60;
+}
 .comparison > .periods {
   margin: 18px 24px 5px;
 }

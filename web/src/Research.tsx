@@ -329,8 +329,8 @@ export default function Research({
                 <div>
                   <h2>Compare experiments</h2>
                   <p>
-                    Returns use each experiment’s displayed dates. Use identical
-                    inputs for a fair comparison.
+                    Annualized lead requires at least one year of matching SPY
+                    data. A dash means the metric is unavailable.
                   </p>
                 </div>
                 <button className="text-link" onClick={() => setCompare([])}>
@@ -369,47 +369,73 @@ export default function Research({
                       <thead>
                         <tr>
                           <th>Strategy</th>
-                          <th>Actual dates</th>
                           <th>Return</th>
-                          <th>vs SPY</th>
-                          <th>Largest decline</th>
-                          <th>Avg stocks / cash</th>
+                          <th>
+                            Annualized
+                            <br />
+                            lead over SPY
+                          </th>
+                          <th>
+                            Max relative
+                            <br />
+                            drawdown
+                          </th>
+                          <th>
+                            Largest
+                            <br />
+                            decline
+                          </th>
+                          <th>
+                            Dividend
+                            <br />
+                            income
+                          </th>
+                          <th>
+                            Trading
+                            <br />
+                            costs
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
-                        {comparison.map((r) => (
-                          <tr key={r.id}>
-                            <td>
-                              <strong>{r.strategy.name}</strong>
-                              {r.coverage?.mode === "coverage_limited" && (
-                                <small>
-                                  Coverage-limited · {r.coverage.excluded_count}{" "}
-                                  exclusions
-                                </small>
-                              )}
-                              {r.dataset_kind === "synthetic" && (
-                                <small>Synthetic practice</small>
-                              )}
-                            </td>
-                            <td>
-                              {shortDate(r.windows[period].start)} –{" "}
-                              {shortDate(r.windows[period].end)}
-                            </td>
-                            <td>
-                              {percent(r.windows[period].metrics.return, true)}
-                            </td>
-                            <td>
-                              {points(r.windows[period].metrics.difference)}
-                            </td>
-                            <td>
-                              {percent(r.windows[period].metrics.drawdown)}
-                            </td>
-                            <td>
-                              {percent(displayedExposure(r, period).stocks)} /{" "}
-                              {percent(displayedExposure(r, period).cash)}
-                            </td>
-                          </tr>
-                        ))}
+                        {comparison.map((r) => {
+                          const { metrics, return_attribution } =
+                            r.windows[period];
+                          const relative = metrics.relative_drawdown;
+                          return (
+                            <tr key={r.id}>
+                              <td>
+                                <strong>{r.strategy.name}</strong>
+                                {r.coverage?.mode === "coverage_limited" && (
+                                  <small>
+                                    Coverage-limited ·{" "}
+                                    {r.coverage.excluded_count} exclusions
+                                  </small>
+                                )}
+                                {r.dataset_kind === "synthetic" && (
+                                  <small>Synthetic practice</small>
+                                )}
+                              </td>
+                              <td>{percent(metrics.return, true)}</td>
+                              <td>{points(metrics.annualized_difference)}</td>
+                              <td>
+                                {percent(relative == null ? null : -relative)}
+                              </td>
+                              <td>{percent(metrics.drawdown)}</td>
+                              <td>
+                                {points(
+                                  return_attribution?.dividend_breakdown
+                                    ?.dividend_contribution,
+                                )}
+                              </td>
+                              <td>
+                                {points(
+                                  return_attribution?.trading_cost_contribution,
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
