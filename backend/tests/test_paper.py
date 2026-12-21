@@ -55,6 +55,8 @@ AT = datetime(2026, 11, 3, 15, tzinfo=UTC)
 
 def enable_legacy_recipes(monkeypatch, *identifiers):
     # Preserve execution coverage for recipes that production keeps archived.
+    for identifier in identifiers:
+        monkeypatch.setitem(strategy(identifier), "paper_enabled", True)
     for module in (domain, paper_module):
         monkeypatch.setattr(
             module,
@@ -272,6 +274,7 @@ def paper(tmp_path, monkeypatch):
     # deterministic technical strategy. Production retirement is tested below.
     enable_legacy_recipes(monkeypatch, "momentum")
     monkeypatch.setitem(strategy("momentum"), "research_only", False)
+    monkeypatch.setitem(strategy("momentum"), "live_enabled", True)
     cfg = save_configuration(
         store,
         {
@@ -1277,6 +1280,7 @@ def test_archived_paper_config_blocks_new_work_and_reconciles_accepted_order(
         **cfg["policy"],
     }
     with monkeypatch.context() as legacy:
+        legacy.setitem(strategy(strategy_id), "paper_enabled", True)
         legacy.setattr("aperture.domain.ARCHIVED_STRATEGIES", frozenset())
         cfg = save_configuration(store, data)
         recorded_approval = allow(store, True)
@@ -1351,6 +1355,7 @@ def test_archived_weekly_paper_config_blocks_new_work_and_hides_identity(
     }
     with monkeypatch.context() as legacy:
         legacy.setattr("aperture.domain.ARCHIVED_STRATEGIES", frozenset())
+        legacy.setitem(strategy(identifier), "paper_enabled", True)
         legacy.setattr("aperture.paper.weekly_model", lambda *_: None)
         legacy.setattr("aperture.paper.load_reports", lambda *_: {})
         broker.at = datetime(2026, 11, 1, 23, tzinfo=UTC)
@@ -1833,6 +1838,7 @@ def test_research_only_paper_config_keeps_history_and_blocks_new_actions(
         "drawdown_state_buffer",
         "coverage_capped_shareholder_yield",
         domain.COMBINED_YIELD,
+        domain.FASTER_ROTATION,
     ],
 )
 def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
@@ -1855,6 +1861,11 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
     ready = annual_signal_data.attach(
         store, base["id"], lambda *_: None, provider=FictionalProvider()
     )
+    # Preserve the historical sleeve and coverage regressions in isolation.
+    if identifier != domain.FASTER_ROTATION:
+        monkeypatch.setitem(strategy(identifier), "research_only", False)
+        monkeypatch.setitem(strategy(identifier), "paper_enabled", True)
+        monkeypatch.setitem(strategy(identifier), "paper_sp500_only", True)
     research = research_dataset(store, ready["id"], strategy(identifier), end=END)
     members = [
         {"symbol": symbol, "sector": sector, "cik": str(9700000 + i).zfill(10)}

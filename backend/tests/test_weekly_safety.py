@@ -7,7 +7,7 @@ from decimal import Decimal as D
 import pytest
 from aperture import membership, membership_sources, worker
 from aperture import paper as trading
-from aperture.domain import Policy, ResearchError, validate_targets
+from aperture.domain import Policy, ResearchError, strategy, validate_targets
 from aperture.store import Store, encode
 from test_live import authorize, pair, paper, prepared, staged, submit  # noqa: F401
 from test_live_safety import mixed  # noqa: F401
@@ -149,6 +149,7 @@ def test_index_change_uses_existing_mandate_and_only_sells_departure(
     store = root.live() if is_live else root
     other = root if is_live else root.live()
     enable_legacy_recipes(monkeypatch, "diversified_earnings_size")
+    monkeypatch.setitem(strategy("diversified_earnings_size"), "live_enabled", True)
     before = trading.configuration(other)
     broker = real if is_live else sim
     broker.held = {"AAPL": D(10)}

@@ -214,10 +214,14 @@ class SectorBalancedIndexSampling:
                 )
         return None
 
-    def candidates(self, day):
+    def candidates(self, day, *, paper_labels=None):
         market = self.history
         i = market.index[day]
-        labels = self.timeline.at(market.cutoff[day])
+        labels = (
+            paper_labels
+            if paper_labels is not None
+            else self.timeline.at(market.cutoff[day])
+        )
         dated = sorted(
             (
                 membership.eligible(self.dataset, day)
@@ -263,10 +267,12 @@ class SectorBalancedIndexSampling:
             issuers.values(), key=lambda row: (-row.capitalization, row.symbol)
         )
 
-    def decision(self, day, policy, _previous):
+    def decision(self, day, policy, _previous, *, market=None):
+        if market is None:
+            market = self.candidates(day)
         sector_size = Counter()
         eligible = defaultdict(list)
-        for row in self.candidates(day):
+        for row in market:
             sector_size[row.sector] += row.capitalization
             if row.usable and row.volume >= MIN_DOLLAR_VOLUME:
                 eligible[row.sector].append(row)

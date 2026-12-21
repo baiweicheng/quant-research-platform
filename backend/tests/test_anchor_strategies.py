@@ -63,11 +63,7 @@ def test_buffered_strategies_can_be_submitted_together(prepared):
 def test_weekly_paper_scope_and_next_open(prepared, identifier):
     store, base, ready = prepared
     recipe = runnable_strategy(identifier)
-    if identifier in (
-        "drawdown_state_buffer",
-        "coverage_capped_shareholder_yield",
-        COMBINED_YIELD,
-    ):
+    if identifier in (FASTER_ROTATION, OLS_TRACKER):
         assert paper_strategy(identifier)["paper_sp500_only"]
     else:
         with pytest.raises(ResearchError, match="research only"):
@@ -144,7 +140,7 @@ def test_combined_uses_adjusted_ranks_for_entry_and_retention(
 ):
     store, _, ready = prepared
     recipe = runnable_strategy(identifier)
-    assert recipe["research_only"] is (identifier == FASTER_ROTATION)
+    assert recipe["research_only"] is (identifier != FASTER_ROTATION)
     assert recipe["requires_filing_signals"]
     dataset = research_dataset(store, ready["id"], recipe, end=END)
     model = AnchorStrategy(dataset, identifier)

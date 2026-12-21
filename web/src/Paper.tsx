@@ -933,12 +933,15 @@ export default function PaperWorkspace({ state }: { state: State }) {
   );
   const monthly = data?.frequency === "monthly";
   const catchUp = data?.catch_up;
-  const paperStrategies = state.strategies.filter((s) => !s.research_only);
+  const availableStrategies = state.strategies.filter((s) =>
+    live ? s.live_enabled : s.paper_enabled,
+  );
   const savedStrategyUnavailable =
-    !!cfg && !paperStrategies.some((s) => s.id === cfg.strategy_id);
+    !!cfg && !availableStrategies.some((s) => s.id === cfg.strategy_id);
   const archivedStrategy = data?.archived_strategy;
   const settingsIssue = data?.settings_issue;
-  const canPrepare = !archivedStrategy && !settingsIssue;
+  const canPrepare =
+    !savedStrategyUnavailable && !archivedStrategy && !settingsIssue;
   const needsApproval = !!cfg && canPrepare && !data?.approval;
   const canResume = cfg?.paused && canPrepare;
   const snap = data?.snapshot;
@@ -958,8 +961,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
     draftStrategy ??
     (savedStrategyUnavailable
       ? ""
-      : (cfg?.strategy_id ?? paperStrategies[0]?.id ?? ""));
-  const draftRecipe = paperStrategies.find((s) => s.id === strategyId);
+      : (cfg?.strategy_id ?? availableStrategies[0]?.id ?? ""));
+  const draftRecipe = availableStrategies.find((s) => s.id === strategyId);
   const indexOnly = draftRecipe?.paper_sp500_only;
   const [chosenUniverse, setUniverse] = useState<
     "sp500" | "sp500_plus" | "custom"
@@ -986,10 +989,11 @@ export default function PaperWorkspace({ state }: { state: State }) {
   const ack = !!p && acknowledgedPlan === p.id;
   const planArchived =
     p && !state.strategies.some((s) => s.id === p.strategy.id);
-  const planResearchOnly =
+  const planUnavailable =
     p &&
-    state.strategies.some((s) => s.id === p.strategy.id && s.research_only);
-  const canUsePlan = canPrepare && !planArchived && !planResearchOnly;
+    !planArchived &&
+    !availableStrategies.some((s) => s.id === p.strategy.id);
+  const canUsePlan = canPrepare && !planArchived && !planUnavailable;
   const latest = data?.plans?.[0];
   const weeklyRecovery = data?.weekly_recovery;
   const adjustment = data?.fill_check?.adjustment_review;
@@ -1221,7 +1225,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
           <button
             className="button secondary"
             disabled={
-              !!archivedStrategy ||
+              !canPrepare ||
               action.isPending ||
               (!!data.membership_update.added.length &&
                 !data.membership_update.backfill_dataset_id)
@@ -1340,7 +1344,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
             {executionIssue ??
               (cfg?.mode === "automatic" ? "Automatic mode" : "Manual mode")}
           </PaperStatusBadge>
-          {cfg && !archivedStrategy && (
+          {cfg && canPrepare && (
             <PaperStatusBadge attention={!data.approval}>
               {data.approval
                 ? `Strategy approved for ${env}`
@@ -1481,7 +1485,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <option value="" disabled>
                     Choose a strategy
                   </option>
-                  {paperStrategies.map((s) => (
+                  {availableStrategies.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} · v{s.version}
                       {s.frequency === "monthly" && " · Month-end"}
@@ -1520,9 +1524,28 @@ export default function PaperWorkspace({ state }: { state: State }) {
               </label>
               {indexOnly && (
                 <Notice>
-                  {draftRecipe.name} uses the S&P 500 and original annual SEC
-                  filings. Each company gets at most one share class and a 6%
-                  target weight limit.
+                  {draftRecipe.name} uses the S&P 500 only.{" "}
+                  {draftRecipe.requires_filing_signals ? (
+                    <>
+                      Original annual SEC filings inform the rankings. Each
+                      company gets at most one share class and a 6% target
+                      weight limit.
+                    </>
+                  ) : draftRecipe.requires_insider_research ||
+                    draftRecipe.requires_filed_shares ? (
+                    <>
+                      Review weekly. Rebalance on the first review of each month
+                      or when a holding loses eligibility. Sizing uses original
+                      SEC filings.
+                      {draftRecipe.requires_insider_research &&
+                        " Preparation also checks Form 4 disclosures."}
+                    </>
+                  ) : (
+                    <>
+                      Refit quarterly and rebalance weekly. The 6% stock cap
+                      applies separately to each share class.
+                    </>
+                  )}
                 </Notice>
               )}
               {universe !== "sp500" && (
@@ -1594,8 +1617,13 @@ export default function PaperWorkspace({ state }: { state: State }) {
                   <div>
                     <dt>Rebalance</dt>
                     <dd>
-                      {monthly ? "Month-end" : "Weekly"} ·{" "}
-                      {cfg.mode === "automatic" ? "Automatic" : "Manual"}
+                      {monthly
+                        ? "Month-end"
+                        : selectedStrategy?.requires_insider_research ||
+                            selectedStrategy?.requires_filed_shares
+                          ? "Monthly or eligibility change"
+                          : "Weekly"}{" "}
+                      · {cfg.mode === "automatic" ? "Automatic" : "Manual"}
                     </dd>
                   </div>
                   <div>
@@ -1759,7 +1787,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
               <button
                 className="button"
                 disabled={
-                  !!settingsIssue ||
+                  !canPrepare ||
                   action.isPending ||
                   data?.fill_check?.status === "checking"
                 }
@@ -1885,10 +1913,10 @@ export default function PaperWorkspace({ state }: { state: State }) {
                     archived. This saved plan remains available for review.
                   </Notice>
                 )}
-                {planResearchOnly && (
+                {planUnavailable && (
                   <Notice>
-                    {p.strategy.name} is now Research only. This saved plan
-                    remains available for review.
+                    {p.strategy.name} is unavailable for {label} trading. This
+                    saved plan remains available for review.
                   </Notice>
                 )}
                 {p.catch_up && (

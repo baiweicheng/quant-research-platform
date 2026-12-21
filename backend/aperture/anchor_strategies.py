@@ -387,6 +387,14 @@ class AnchorStrategy(WeeklyMarket):
         scales = dict.fromkeys(anchors, 1.24) | dict.fromkeys(satellites, 0.64)
         return anchors + satellites + [s for s in ordered if s not in scales], scales
 
+    def restore_tracker(self, audit):
+        fit = date.fromisoformat(audit["refit"])
+        self.quarter = fit.year, (fit.month - 1) // 3
+        self.weights = audit["fit_weights"]
+        self.pool = audit["fit_symbols"]
+        self.refit = audit["refit"]
+        self.horizon = audit["horizon"]
+
     def tracker(self, universe, day):
         quarter = (day.year, (day.month - 1) // 3)
         if self.quarter != quarter:
@@ -423,6 +431,8 @@ class AnchorStrategy(WeeklyMarket):
             )
         if self.identifier == OLS_TRACKER:
             order, scales = self.tracker(universe, day)
+            if paper_labels is not None:
+                audit.update(fit_symbols=self.pool, fit_weights=self.weights)
         else:
             order, scales = self.sleeves(universe, day)
         ranked = [

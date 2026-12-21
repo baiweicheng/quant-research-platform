@@ -19,7 +19,15 @@ const state = {
     sector_cap: "0.25",
     cash_reserve: "0.03",
   },
-  strategies: [{ id: "momentum", version: "1.0.0", name: "Momentum" }],
+  strategies: [
+    {
+      id: "momentum",
+      version: "1.0.0",
+      name: "Momentum",
+      paper_enabled: true,
+      live_enabled: true,
+    },
+  ],
 } as State;
 const cfg = {
   hash: "h",
@@ -75,9 +83,10 @@ afterEach(() => vi.unstubAllGlobals());
 it("limits the shareholder-yield strategies to index members and restores the custom universe on switch", async () => {
   const indexStrategy = {
     ...state.strategies[0],
-    id: "drawdown_state_buffer",
-    name: "Drawdown-State Buffer Widening",
+    id: "buffered_yield_faster_rotation",
+    name: "Buffered Shareholder Yield - Faster Rotation",
     paper_sp500_only: true,
+    requires_filing_signals: true,
   };
   const fetch = mount({ plans: [], orders: [], events: [] }, undefined, {
     ...state,
@@ -205,6 +214,43 @@ function savedPlan(id: string, planState = "prepared", message = "Ready") {
     excluded: [],
   };
 }
+
+it("keeps unavailable plans visible without offering approval or a silent replacement", async () => {
+  mount(
+    {
+      config: cfg,
+      settings_issue: "Choose an available Paper strategy.",
+      plans: [savedPlan("past")],
+      orders: [],
+      events: [],
+    },
+    undefined,
+    {
+      ...state,
+      strategies: [
+        { ...state.strategies[0], paper_enabled: false },
+        { ...state.strategies[0], id: "another", name: "Another" },
+      ],
+    },
+  );
+  expect(
+    await screen.findByText(/Momentum is unavailable for Paper trading/),
+  ).toBeVisible();
+  expect(screen.queryByText("Strategy approval needed")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Prepare weekly paper review" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Stop future submissions" }),
+  ).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Edit settings" }));
+  expect(screen.getByLabelText("Paper strategy")).toHaveValue("");
+  expect(
+    within(screen.getByLabelText("Paper strategy")).queryByRole("option", {
+      name: /Momentum/,
+    }),
+  ).toBeNull();
+});
 
 it("requires a fresh acknowledgement when a new prepared plan arrives", async () => {
   const client = new QueryClient();
@@ -618,12 +664,26 @@ it("keeps Live credentials out of the query cache and excludes Paper actions and
   render(
     <QueryClientProvider client={client}>
       <TradingEnvironment value="live">
-        <PaperWorkspace state={state} />
+        <PaperWorkspace
+          state={{
+            ...state,
+            strategies: [
+              {
+                ...state.strategies[0],
+                id: "paper_only",
+                name: "Paper only",
+                live_enabled: false,
+              },
+              ...state.strategies,
+            ],
+          }}
+        />
       </TradingEnvironment>
     </QueryClientProvider>,
   );
   expect(await screen.findByText("Connect Alpaca Live")).toBeVisible();
   expect(screen.queryByRole("option", { name: /Automatic/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /Paper only/ })).toBeNull();
   await userEvent.type(screen.getByLabelText("Live API key ID"), "example-key");
   await userEvent.type(
     screen.getByLabelText("Live secret key"),

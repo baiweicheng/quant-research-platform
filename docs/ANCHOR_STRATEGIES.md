@@ -1,12 +1,14 @@
 # Shareholder-yield portfolios and the OLS tracker
 
-The five v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) also offers **Drawdown-State Buffer Widening**, **Coverage-Capped Shareholder Yield Satellite** and **Buffered Shareholder Yield**. Buffered Shareholder Yield - Faster Rotation, Anchor 10 + Satellite 10 with Buffer and Backward-Elimination OLS Index Tracker are Research only.
+The five v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) offers **Buffered Shareholder Yield - Faster Rotation** and **Backward-Elimination OLS Index Tracker** from this group. Only Faster Rotation is available in Live.
 
 ## Weekly paper reviews
 
-Choose one strategy under **Portfolio → Paper portfolio → Edit settings**. All three use **S&P 500 only**. Preparation checks the current roster, sectors and issuer identifiers and captures original annual SEC filings through the decision session. The publication cutoffs and ranking formulas are the same as in Research, but Paper and Live capture their own inputs. A Research filing refresh does not change a trading plan. Research, Paper and Live require at least 95% of the full decision roster to have market history, labels, filing inputs and ordinary payout observations together. A 500-member roster requires 475 complete listings. Incomplete listings are excluded before ranking. In Paper and Live, open **Signals, filings & excluded stocks** for the frozen counts, size and yield ranks, baskets, targets, order instructions and exclusions. The plan retains a reference to the captured filing evidence.
+Choose one strategy in **Paper → Edit settings**. All four Paper choices use the current S&P 500. Live has separate settings and approvals. A change of availability leaves holdings, historical plans and accepted orders intact. Reconcile open orders before changing settings. Recovery uses the original frozen targets.
 
-Drawdown-State and Buffered Shareholder Yield start with empty sleeves. Later reviews retain only stocks still held from each sleeve of the latest earlier completed review for the same account and settings. Coverage-Capped selects both sleeves afresh each week. Weekly recovery uses the original frozen targets. Version 2 requires new settings and matching approval separately in Paper and Live before new reviews can trade. A version change does not alter existing holdings or cancel outstanding orders.
+**Faster Rotation** checks sectors and issuer identifiers, then captures original annual SEC filings through the decision session. At least 95% of the full roster must have market history, labels, filing inputs and ordinary payout observations together. Incomplete listings are excluded before ranking. Open **Signals, filings & excluded stocks** for counts, ranks, baskets and orders. The first review starts with empty sleeves. Later reviews retain only stocks still held from each sleeve of the latest earlier completed review for the same account and settings. The original Buffered strategy has separate history.
+
+**OLS** checks current labels and market history. The first review fits a model. Later weekly reviews reuse the last completed fit for this account and configuration until the quarter changes. Allow at least 505 trading sessions of history for the longer fit. The 6% limit applies separately to each share class.
 
 ## Getting started
 
@@ -88,7 +90,7 @@ In **Research → New backtest**, select **Buffered Shareholder Yield** and **Bu
 | At most 10% | 14 | 36 | 18 |
 | More than 10% | 20 | 54 | 23 |
 
-Faster Rotation can reduce dependence on prior selections at the cost of additional trading. Its maximum drawdown relative to SPY was 9.31% across three chained 2019-2023 development windows at Higher costs. This Research-only release has a one-time exception to the 8% limit. The usual limit remains in place for other strategies. The original strategy, its saved results and its trading permissions are unchanged.
+Faster Rotation can reduce dependence on prior selections at the cost of additional trading. Its maximum drawdown relative to SPY was 9.31% across three chained 2019-2023 development windows at Higher costs. This strategy received a one-time exception to the 8% research limit. The usual limit remains in place for other strategies. The original strategy remains available in Research.
 
 ## Validating the combined strategy
 

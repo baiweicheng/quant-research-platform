@@ -1,6 +1,6 @@
 # Recent Insider Investment
 
-Version 1.0.0 is available in the Research strategy library under a one-time exception to the contributor stress requirement.
+Version 1.0.0 is available in Research and [Paper](PAPER_TRADING.md#approvals-and-rebalance-timing). Its Research release received a one-time exception to the contributor stress requirement.
 
 ## Run a backtest
 

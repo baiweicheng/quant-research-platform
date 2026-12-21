@@ -166,7 +166,7 @@ def read_purchases(paths, issuers, end):
     return dict(purchases), through
 
 
-def mirror_purchases(client, issuers, end, progress):
+def mirror_purchases(client, issuers, end, progress, *, start=EXTENSION_START):
     import duckdb
 
     try:
@@ -186,7 +186,7 @@ def mirror_purchases(client, issuers, end, progress):
             raise ResearchError(
                 "The Form 4 archive does not cover the requested period."
             )
-        years = range(EXTENSION_START.year, wanted.year + 1)
+        years = range(max(start, EXTENSION_START).year, wanted.year + 1)
         receipts = []
         with TemporaryDirectory(prefix="aperture-form4-") as scratch:
             paths = {table: [] for table in TABLES}

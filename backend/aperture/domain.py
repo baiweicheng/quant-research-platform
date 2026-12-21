@@ -358,7 +358,7 @@ ANCHOR_RECIPES = (
         "Buffered Shareholder Yield - Faster Rotation",
         "Keep the original anchors and replace lower-ranked satellites sooner to reduce dependence on starting holdings.",
         "Select 8 anchors and 12 satellites. Cap only the dividend component at nonnegative diluted earnings yield for both selection and retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 18 in their pool. Widen to 20 and 23 when SPY closes more than 10% below its 252-session high.",
-        "Faster satellite replacement can increase trading costs. In the 2019-2023 development study, relative drawdown reached 9.31%, above the usual 8% limit. This strategy has a Research-only exception.",
+        "Faster satellite replacement can increase trading costs. In the 2019-2023 development study, relative drawdown reached 9.31%, above the usual 8% limit. This strategy received a one-time exception to that research limit.",
     ),
     (
         OLS_TRACKER,
@@ -373,10 +373,15 @@ ANCHOR_FILING_IDS = ANCHOR_IDS - {OLS_TRACKER}
 DRAWDOWN_BUFFER_IDS = frozenset(
     {"drawdown_state_buffer", COMBINED_YIELD, FASTER_ROTATION}
 )
-# Sharing a research rule must never opt a strategy into Paper or Live.
-PAPER_ANCHOR_IDS = frozenset(
-    {"drawdown_state_buffer", COMBINED_YIELD, "coverage_capped_shareholder_yield"}
-)
+# Trading eligibility is explicit for each version and environment. Account
+# approval and permission to stage a particular batch remain separate.
+PAPER_VERSIONS = {
+    FASTER_ROTATION: "2.0.0",
+    OLS_TRACKER: "1.0.0",
+    "sector_balanced_index_sampling": "1.0.0",
+    "recent_insider_investment": "1.0.0",
+}
+LIVE_VERSIONS = {FASTER_ROTATION: "2.0.0"}
 
 REFERENCE_SIGNAL_RECIPES = (
     (
@@ -813,7 +818,6 @@ STRATEGIES = [
         "inputs": "Dated S&P 500 membership and sectors, SEC annual share counts and Form 4 disclosures, and 252 prior price sessions. For 2024 onward, select Add insider research inputs in Data.",
         "risk": "Released for Research by one-time exception. The frozen 2019–2023 Higher-cost run led SPY by 3.77 annualized points with 7.80% relative drawdown. Excluding Apple and Nvidia reduced the lead to −1.10 points.",
         "implemented": True,
-        "research_only": True,
         "requires_dated_sectors": True,
         "requires_insider_research": True,
         "frequency": "weekly",
@@ -834,7 +838,6 @@ STRATEGIES = [
         "inputs": "Historical S&P 500 membership, dated sectors, original SEC annual shares and assets, and split- and distribution-aware stock and SPY returns. For 2024 onward, use a Research snapshot with SEC financials and dated sectors.",
         "risk": "Released for Research under a one-time exception to the 8% drawdown cap. The frozen 2019–2023 Higher-cost run led SPY by 3.93 annualized points with 8.0735% relative drawdown. A compact portfolio can still diverge materially from SPY.",
         "implemented": True,
-        "research_only": True,
         "requires_dated_sectors": True,
         "requires_filed_shares": True,
         "frequency": "weekly",
@@ -968,8 +971,6 @@ STRATEGIES.extend(
             else ""
         ),
         "implemented": True,
-        "research_only": identifier not in PAPER_ANCHOR_IDS,
-        "paper_sp500_only": identifier in PAPER_ANCHOR_IDS,
         "requires_dated_sectors": True,
         "requires_filing_signals": identifier in ANCHOR_FILING_IDS,
         "frequency": "weekly",
@@ -1049,6 +1050,18 @@ HIDDEN_STRATEGIES = frozenset(
 )
 ARCHIVED_STRATEGIES = HIDDEN_STRATEGIES
 
+for _recipe in STRATEGIES:
+    _id = _recipe["id"]
+    if _id not in ARCHIVED_STRATEGIES:
+        _paper = PAPER_VERSIONS.get(_id) == _recipe["version"]
+        _live = LIVE_VERSIONS.get(_id) == _recipe["version"]
+        _recipe.update(
+            research_only=not (_paper or _live),
+            paper_enabled=_paper,
+            live_enabled=_live,
+            paper_sp500_only=_paper or _live,
+        )
+
 
 def strategy(identifier: str) -> dict:
     match = next((item for item in STRATEGIES if item["id"] == identifier), None)
@@ -1071,8 +1084,18 @@ def runnable_strategy(identifier: str) -> dict:
     return recipe
 
 
-def paper_strategy(identifier: str) -> dict:
-    recipe = runnable_strategy(identifier)
+def trading_issue(recipe: dict, *, live: bool) -> str | None:
     if recipe.get("research_only"):
-        raise ResearchError(f"{recipe['name']} is available for research only.")
+        return f"{recipe['name']} is available for research only."
+    if live and not recipe.get("live_enabled"):
+        return f"{recipe['name']} is unavailable for Live trading."
+    if not live and not recipe.get("paper_enabled"):
+        return f"{recipe['name']} is unavailable for Paper trading."
+    return None
+
+
+def paper_strategy(identifier: str, *, live: bool = False) -> dict:
+    recipe = runnable_strategy(identifier)
+    if issue := trading_issue(recipe, live=live):
+        raise ResearchError(issue)
     return recipe

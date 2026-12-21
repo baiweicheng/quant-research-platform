@@ -398,7 +398,7 @@ def trading_job(store, job, update):
     )
 
     if action == "prepare" and (cfg := configuration(store)):
-        recipe = configured_strategy(cfg)
+        recipe = configured_strategy(store, cfg)
         if not payload.get("recover_from") and (
             "decision_session" in payload
             or recipe.get("frequency")

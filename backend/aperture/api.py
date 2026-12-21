@@ -841,7 +841,7 @@ def trading_routes(app, store):
                 raise ResearchError(
                     "Save your paper strategy, universe and risk settings first."
                 )
-            recipe = configured_strategy(cfg)
+            recipe = configured_strategy(store, cfg)
             if kind == "catch-up":
                 payload["catch_up"] = True
             if recipe.get("frequency") or payload.get("catch_up"):
@@ -873,7 +873,10 @@ def trading_routes(app, store):
                 raise ResearchError(
                     "Type the displayed Live confirmation for this specific plan."
                 )
+            from .paper import plan, require_runnable_plan
+
             with live.exclusive(store):
+                require_runnable_plan(store, plan(store, identifier))
                 broker = live.broker_for(store)
                 try:
                     return approve_and_stage(store, identifier, broker)

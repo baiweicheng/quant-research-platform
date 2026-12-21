@@ -6,7 +6,7 @@ from decimal import Decimal as D
 from pathlib import Path
 
 from aperture import calendar
-from aperture.domain import Bar, Dataset
+from aperture.domain import Bar, Dataset, strategy
 from aperture.fundamentals import attach
 from aperture.paper import plan, prepare, reconcile, save_configuration
 from aperture.store import Store
@@ -18,6 +18,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "profitability"
 def test_readonly_paper_prepare_acquires_corrected_profitability(tmp_path, monkeypatch):
     # Exercise the historical acquisition pipeline independently of recipe availability.
     monkeypatch.setattr("aperture.domain.ARCHIVED_STRATEGIES", frozenset())
+    monkeypatch.setitem(strategy("quality"), "paper_enabled", True)
     decision = date(2017, 3, 1)
     monkeypatch.setattr(calendar, "latest_complete", lambda *args, **kwargs: decision)
     store = Store(tmp_path / "prepare.sqlite3")

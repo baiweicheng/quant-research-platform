@@ -14,6 +14,8 @@ export type Strategy = {
   inputs: string;
   implemented: boolean;
   research_only?: boolean;
+  paper_enabled?: boolean;
+  live_enabled?: boolean;
   paper_sp500_only?: boolean;
   validation_available?: boolean;
   validation_inputs?: FixedResearchInputs;

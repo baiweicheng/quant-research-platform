@@ -548,7 +548,7 @@ def _execute(store, p, broker, at):
         verify_asset,
     )
 
-    require_runnable_plan(p)
+    require_runnable_plan(store, p)
     intended = p["staged_orders"]
     if not intended:
         state, message = empty_batch_state(p.get("deferred_buys"))
@@ -583,7 +583,10 @@ def _execute(store, p, broker, at):
         raise ResearchError(
             "Matching paper approval is absent or paused. Already accepted broker orders remain active until filled or canceled."
         )
-    if paper_strategy(cfg["strategy_id"])["version"] != cfg["strategy_version"]:
+    if (
+        paper_strategy(cfg["strategy_id"], live=store.is_live)["version"]
+        != cfg["strategy_version"]
+    ):
         raise ResearchError(
             "The strategy version changed. Obtain fresh paper approval before staging."
         )

@@ -171,7 +171,7 @@ def setup_snapshot(store):
     return store.save_dataset(dataset, b"fictional-market", [])
 
 
-def test_archive_attachment_and_research_only_scope(tmp_path, monkeypatch):
+def test_archive_attachment_and_paper_scope(tmp_path, monkeypatch):
     db = tmp_path / "research.sqlite3"
     store = Store(db)
     parent = setup_snapshot(store)
@@ -183,9 +183,10 @@ def test_archive_attachment_and_research_only_scope(tmp_path, monkeypatch):
             return original(vendor, *args)
 
     monkeypatch.setattr(insider_data, "mirror_purchases", mocked_purchases)
-    with pytest.raises(ResearchError):
-        paper_strategy(RECIPE)
-    assert strategy(RECIPE)["research_only"]
+    assert paper_strategy(RECIPE)["paper_sp500_only"]
+    with pytest.raises(ResearchError, match="Live"):
+        paper_strategy(RECIPE, live=True)
+    assert not strategy(RECIPE)["research_only"]
 
     with TestClient(create_app(db, web_path=None)) as browser:
         headers = {"x-aperture-client": "1"}

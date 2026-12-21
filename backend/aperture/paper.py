@@ -20,13 +20,14 @@ from .broker import (
     SubmissionNotSent,
 )
 from .domain import (
+    ANCHOR_FILING_IDS,
     ARCHIVED_STRATEGIES,
     CENT,
     DRAWDOWN_BUFFER_IDS,
     HIDDEN_STRATEGIES,
     MAX_PORTFOLIO_POSITIONS,
+    OLS_TRACKER,
     ONE,
-    PAPER_ANCHOR_IDS,
     SHARE,
     ZERO,
     Policy,
@@ -35,6 +36,7 @@ from .domain import (
     decimal,
     paper_strategy,
     strategy,
+    trading_issue,
     validate_targets,
 )
 from .earnings_weighted_diversification import (
@@ -45,6 +47,7 @@ from .periodic_income import load_reports
 from .portfolio import target_weights, uses_liquidity_weights
 from .signals import rank
 from .store import decode, encode, now
+from .trading_models import current_labels, sampling_decision, sampling_inputs
 
 FINAL = {"complete", "blocked", "stopped", "expired", "superseded"}
 UNCERTAIN = {"unknown", "submitting"}
@@ -163,13 +166,21 @@ def configuration(store):
     return store.preference("paper_config")
 
 
-def configuration_issue(cfg, recipe):
+def configuration_issue(store, cfg, recipe):
+    if recipe["id"] not in ARCHIVED_STRATEGIES and trading_issue(
+        recipe, live=store.is_live
+    ):
+        label = store.environment.title()
+        reason = (
+            "available for Research only"
+            if recipe.get("research_only")
+            else f"unavailable for {label} trading"
+        )
+        return f"{recipe['name']} is {reason}. Choose an available {label} strategy in settings."
     if recipe.get("paper_sp500_only") and (
         cfg.get("universe") != "sp500" or cfg.get("supplements")
     ):
         return "This strategy requires the S&P 500 only. Save new Paper settings and obtain matching approval."
-    if recipe.get("research_only") and recipe["id"] not in ARCHIVED_STRATEGIES:
-        return f"{recipe['name']} is available for Research only. Choose an available Paper strategy in settings."
     if int(cfg["policy"]["positions"]) > MAX_PORTFOLIO_POSITIONS:
         return (
             f"Edit Paper settings to use at most {MAX_PORTFOLIO_POSITIONS} positions, "
@@ -185,9 +196,9 @@ def configuration_issue(cfg, recipe):
     return None
 
 
-def configured_strategy(cfg):
-    recipe = paper_strategy(cfg["strategy_id"])
-    if issue := configuration_issue(cfg, recipe):
+def configured_strategy(store, cfg):
+    recipe = paper_strategy(cfg["strategy_id"], live=store.is_live)
+    if issue := configuration_issue(store, cfg, recipe):
         raise ResearchError(issue)
     return recipe
 
@@ -289,7 +300,7 @@ def save_configuration(store, data, *, reviewed=None):
 
     cfg_before = configuration(store)
     snapshot = store.preference("paper_snapshot") or {}
-    recipe = paper_strategy(data["strategy_id"])
+    recipe = paper_strategy(data["strategy_id"], live=store.is_live)
     policy = policy_from(data)
     if policy.positions > MAX_PORTFOLIO_POSITIONS:
         raise ResearchError(
@@ -460,7 +471,7 @@ def approval(store, cfg=None, snapshot=None):
     if (
         not cfg
         or not snapshot
-        or configuration_issue(cfg, strategy(cfg["strategy_id"]))
+        or configuration_issue(store, cfg, strategy(cfg["strategy_id"]))
     ):
         return None
     with store.connect() as db:
@@ -480,7 +491,7 @@ def apply_membership_update(store, reference=None):
 
     cfg = configuration(store)
     if cfg:
-        configured_strategy(cfg)
+        configured_strategy(store, cfg)
     pending = store.preference("paper_membership_update")
     current = store.membership("current", include_paper=True)
     if (
@@ -525,7 +536,7 @@ def approve_strategy(store, data):
         raise ResearchError("Live approvals are manual only.")
     cfg = configuration(store)
     if cfg:
-        configured_strategy(cfg)
+        configured_strategy(store, cfg)
     snap = store.preference("paper_snapshot", {})
     if not cfg or not snap:
         raise ResearchError(
@@ -618,12 +629,15 @@ def plan(store, identifier):
     return p
 
 
-def require_runnable_plan(p):
+def require_runnable_plan(store, p):
     identifier = p.get("strategy", {}).get("id") or p.get("config", {}).get(
         "strategy_id"
     )
-    if identifier:
-        paper_strategy(identifier)
+    if not identifier:
+        raise ResearchError("This plan has no strategy. Prepare a fresh review.")
+    recipe = paper_strategy(identifier, live=store.is_live)
+    if p.get("strategy", {}).get("version", recipe["version"]) != recipe["version"]:
+        raise ResearchError("The strategy version changed. Prepare a fresh review.")
 
 
 def set_state(store, identifier, state, message, *, expected_state=None):
@@ -831,7 +845,9 @@ def public_state(store):
         else None
     )
     settings_issue = (
-        configuration_issue(cfg, recipe) if cfg and not archived_strategy else None
+        configuration_issue(store, cfg, recipe)
+        if cfg and not archived_strategy
+        else None
     )
     frequency = recipe.get("frequency", "weekly") if recipe else "weekly"
     saved_plans, saved_orders = plans(store), orders(store)
@@ -899,7 +915,7 @@ def public_state(store):
         **store.worker_health(),
         "automatic_status": (
             "Choose an available paper strategy in settings to prepare a new review."
-            if archived_strategy
+            if archived_strategy or settings_issue
             else f"Manual mode. Prepare a {frequency} review when ready."
             if cfg and cfg["mode"] == "manual"
             else store.preference(
@@ -1228,25 +1244,9 @@ def ensure_account(snap, cfg):
 def anchor_inputs(store, dataset, decision, progress, *, capture_time=None):
     """Use the current Paper roster only for this completed session."""
     from . import annual_signal_data as annual
-    from .sectors import normalize
 
-    roster = dataset.metadata.get("membership") or {}
-    if roster.get("kind") != "current" or roster.get("coverage_start") != str(decision):
-        raise ResearchError(
-            "Refresh the current S&P 500 roster for this weekly review."
-        )
-    labels = {}
-    for row in roster["members"]:
-        symbol = row["symbol"]
-        cik = annual.issuer_at(symbol, row.get("cik"), decision)
-        sector = normalize(dataset.sectors.get(symbol))
-        if cik.isdecimal() and int(cik) and sector != "Unknown":
-            labels[symbol] = (sector, cik)
+    labels = current_labels(dataset, decision)
     issuers = sorted({cik for _, cik in labels.values()})
-    if not issuers:
-        raise ResearchError(
-            "Refresh S&P 500 sectors and issuer identifiers for this review."
-        )
     # Older reports are stale under the same original_pair rule used by Research.
     resource = "trading:" + digest(
         [annual.VERSION, dataset.digest, str(decision), issuers, capture_time]
@@ -1281,9 +1281,12 @@ def prepare(store, job, progress, broker):
         raise ResearchError(
             "Choose the paper strategy, universe and risk policy first."
         )
-    recipe = configured_strategy(cfg)
+    recipe = configured_strategy(store, cfg)
     earnings_weighted = recipe["id"] == EARNINGS_WEIGHTED_DIVERSIFICATION
-    anchor = recipe["id"] in PAPER_ANCHOR_IDS
+    anchor = recipe["id"] in ANCHOR_FILING_IDS
+    tracker = recipe["id"] == OLS_TRACKER
+    insider = recipe.get("requires_insider_research", False)
+    sampling = insider or recipe.get("requires_filed_shares", False)
     buffered = recipe["id"] in DRAWDOWN_BUFFER_IDS
     uses_close_weights = earnings_weighted or recipe["id"] == OPERATING_EFFICIENCY
     payload = job["payload"]
@@ -1535,7 +1538,8 @@ def prepare(store, job, progress, broker):
     if weekly:
         from .research_data import blocked_inputs
 
-        lookback = calendar.sessions(latest - timedelta(days=740), latest)[-253:]
+        sessions = 505 if tracker else 253
+        lookback = calendar.sessions(latest - timedelta(days=740), latest)[-sessions:]
         candidates = set(cfg["symbols"]) - set(cfg.get("exit_symbols", []))
         missing = (candidates | incumbents | {"SPY"}) - {
             s for s, bars in ds.bars.items() if bars
@@ -1611,11 +1615,32 @@ def prepare(store, job, progress, broker):
                 progress,
                 capture_time=saved["capture_time"],
             )
+        if tracker or sampling:
+            labels = current_labels(signal_data, decision)
+        if tracker or sampling or earnings_weighted or buffered:
+            prior_review = next(
+                (
+                    p
+                    for p in saved_plans
+                    if p["state"] == "complete"
+                    and p["decision_session"] < str(decision)
+                    and p["config_hash"] == cfg["hash"]
+                    and p["account_key"] == snap["account_key"]
+                    and (tracker or sampling or "sleeve_targets" in p)
+                ),
+                None,
+            )
+        if sampling:
+            signal_data, evidence = sampling_inputs(
+                store, signal_data, decision, labels, insider, progress
+            )
         model = weekly_model(signal_data, recipe)
         if model is not None:
             options = {}
-            if anchor:
+            if anchor or tracker:
                 options["paper_labels"] = labels
+            if tracker and prior_review:
+                model.restore_tracker(prior_review["factor_coverage"])
             if uses_close_weights:
                 if any(not prices.get(s) for s in incumbents):
                     raise ResearchError(
@@ -1640,29 +1665,24 @@ def prepare(store, job, progress, broker):
                     symbol: value / reference_equity
                     for symbol, value in close_values.items()
                 }
-            if earnings_weighted or buffered:
-                prior_review = next(
-                    (
-                        p
-                        for p in saved_plans
-                        if p["state"] == "complete"
-                        and p["decision_session"] < str(decision)
-                        and p["config_hash"] == cfg["hash"]
-                        and p["account_key"] == snap["account_key"]
-                        and "sleeve_targets" in p
-                    ),
-                    None,
+            if buffered and prior_review:
+                sleeves = prior_review["sleeve_targets"]
+                model.anchors = incumbents.intersection(sleeves["anchors"])
+                model.satellites = incumbents.intersection(sleeves["satellites"])
+            elif earnings_weighted and prior_review:
+                model.previous = prior_review["sleeve_targets"]
+            if sampling:
+                allocation = sampling_decision(
+                    model, decision, policy, incumbents, prior_review, labels, evidence
                 )
-                if prior_review and buffered:
-                    prior = prior_review["sleeve_targets"]
-                    model.anchors = incumbents.intersection(prior["anchors"])
-                    model.satellites = incumbents.intersection(prior["satellites"])
-                elif prior_review:
-                    model.previous = prior_review["sleeve_targets"]
-            ranked, excluded, targets, notes, factor_audit = model.decision(
-                decision, policy, incumbents, **options
-            )
-            if anchor:
+            else:
+                allocation = model.decision(decision, policy, incumbents, **options)
+            ranked, excluded, targets, notes, factor_audit = allocation
+            if tracker:
+                notes.append(
+                    f"Quarterly fit from {model.refit} using {model.horizon} daily returns. Weights rebalance weekly."
+                )
+            elif anchor:
                 factor_audit["annual_filings"] = filing_evidence
                 if factor_audit["complete_filings"] * 100 < factor_audit["roster"] * 95:
                     raise ResearchError(
@@ -1686,7 +1706,7 @@ def prepare(store, job, progress, broker):
                 notes.append(
                     "The blend uses reconciled closing weights and carries forward sleeve targets from the latest completed review under these settings."
                 )
-            else:
+            elif not sampling:
                 notes.append(
                     "The weekly model uses reconciled paper holdings as incumbents."
                 )
@@ -1845,9 +1865,17 @@ def prepare(store, job, progress, broker):
             name: [s for s in symbols if s in targets]
             for name, symbols in sleeve_targets.items()
         }
+    if sampling:
+        factor_audit["selected_identities"] = {
+            s: label
+            for s, label in factor_audit["selected_identities"].items()
+            if s in targets
+        }
     excluded.extend(preparation_exclusions)
     changes = []
     for symbol in sorted(set(held) | set(targets)):
+        if sampling and factor_audit.get("hold"):
+            continue
         if recovery_orders is not None and symbol not in recovery_orders:
             continue
         price = prices.get(symbol)
@@ -2069,10 +2097,10 @@ def prepare(store, job, progress, broker):
 
 def schedule(store, identifier):
     p = plan(store, identifier)
-    require_runnable_plan(p)
+    require_runnable_plan(store, p)
     cfg = configuration(store)
     if cfg:
-        configured_strategy(cfg)
+        configured_strategy(store, cfg)
     a = approval(store)
     if p["state"] != "prepared":
         raise ResearchError(
@@ -2137,10 +2165,10 @@ def schedule(store, identifier):
 
 def retry_quote(store, identifier):
     p = plan(store, identifier)
-    require_runnable_plan(p)
+    require_runnable_plan(store, p)
     cfg = configuration(store)
     if cfg:
-        paper_strategy(cfg["strategy_id"])
+        paper_strategy(cfg["strategy_id"], live=store.is_live)
     if p["state"] != "blocked" or "quote" not in p["message"].lower():
         raise ResearchError(
             "Only a quote-validation stop can retry this frozen plan. Other changes need a new review."
@@ -2195,7 +2223,7 @@ def resume(store):
         raise ResearchError(
             "Wait for the pending broker cancellation check before resuming."
         )
-    configured_strategy(cfg)
+    configured_strategy(store, cfg)
     store.set_preference("paper_config", {**cfg, "paused": False})
     return configuration(store)
 
@@ -2489,7 +2517,7 @@ def expected_cash(p, local_orders):
 
 def execute_plan(store, p, broker, at=None):
     at = at or datetime.now(UTC)
-    require_runnable_plan(p)
+    require_runnable_plan(store, p)
     from .staged import execute as stage_orders
     from .staged import is_market_batch
 
@@ -2501,7 +2529,10 @@ def execute_plan(store, p, broker, at=None):
         raise ResearchError(
             "Paper approval/settings changed or execution is paused. Stop and prepare a new review."
         )
-    if paper_strategy(cfg["strategy_id"])["version"] != cfg["strategy_version"]:
+    if (
+        paper_strategy(cfg["strategy_id"], live=store.is_live)["version"]
+        != cfg["strategy_version"]
+    ):
         raise ResearchError(
             "The approved strategy version changed. New paper approval is required."
         )
@@ -2766,8 +2797,8 @@ def tick(store, at=None, broker=None):
     if active:
         b = broker
         try:
-            require_runnable_plan(active)
-            paper_strategy(cfg["strategy_id"])
+            require_runnable_plan(store, active)
+            paper_strategy(cfg["strategy_id"], live=store.is_live)
             b = b or Broker()
             execute_plan(store, active, b, at)
         except ReconciliationPending as e:
@@ -2816,7 +2847,7 @@ def tick(store, at=None, broker=None):
     recipe = strategy(cfg["strategy_id"])
     if (
         cfg["strategy_id"] in ARCHIVED_STRATEGIES
-        or recipe.get("research_only")
+        or trading_issue(recipe, live=False)
         or cfg["mode"] != "automatic"
         or cfg["paused"]
     ):

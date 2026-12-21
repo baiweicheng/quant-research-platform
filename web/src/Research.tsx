@@ -156,11 +156,13 @@ export default function Research({
                     )}
                   </span>
                   <Badge tone={s.implemented ? "green" : ""}>
-                    {s.research_only
-                      ? "Research only"
-                      : s.implemented
-                        ? "Research + trading"
-                        : "Fundamentals milestone"}
+                    {!s.implemented
+                      ? "Fundamentals milestone"
+                      : s.live_enabled
+                        ? "Research + Paper + Live"
+                        : s.paper_enabled
+                          ? "Research + Paper"
+                          : "Research only"}
                   </Badge>
                 </div>
                 <span className="eyebrow">{s.category}</span>

@@ -25,9 +25,7 @@ ISSUER = 9000000
 def save_fictional_snapshot(store):
     dates = calendar.sessions(date(2022, 12, 1), END)
     names = [f"ZZ{chr(65 + i // 9)}{chr(65 + i % 9)}" for i in range(27)]
-    sectors = dict(
-        zip(names, list(sorted(dated_sectors.WIKI_SECTORS))[:9] * 3, strict=True)
-    )
+    sectors = dict(zip(names, sorted(dated_sectors.WIKI_SECTORS)[:9] * 3, strict=True))
     observation_ids = []
     labels = {}
     for i, symbol in enumerate(names):
@@ -134,8 +132,9 @@ def test_research_catalog_timing_and_worker(tmp_path):
     store = Store(db)
     saved = save_fictional_snapshot(store)
     recipe = strategy(STRATEGY_ID)
-    with pytest.raises(ResearchError):
-        paper_strategy(STRATEGY_ID)
+    assert paper_strategy(STRATEGY_ID)["paper_sp500_only"]
+    with pytest.raises(ResearchError, match="Live"):
+        paper_strategy(STRATEGY_ID, live=True)
 
     earlier = research_dataset(store, saved["id"], recipe, end=date(2023, 12, 31))
     assert earlier.filed_share_history == {} and earlier.dated_sector_history is None
@@ -158,7 +157,7 @@ def test_research_catalog_timing_and_worker(tmp_path):
             if item["id"] == STRATEGY_ID
         )
         assert (
-            item["research_only"]
+            not item["research_only"]
             and item["validation_inputs"]["cost_profile"] == "higher"
         )
         response = client.post(

@@ -12,7 +12,7 @@ from aperture import calendar
 from aperture.api import create_app
 from aperture.broker import NY, Broker
 from aperture.config import Settings
-from aperture.domain import Policy, RankedStock, ResearchError
+from aperture.domain import Policy, RankedStock, ResearchError, strategy
 from aperture.paper import (
     configuration,
     orders,
@@ -146,6 +146,7 @@ def approve_and_stage(staged):
 def test_archived_broker_market_plan_cannot_stage_orders(staged, monkeypatch):
     store, broker, cfg = staged
     with monkeypatch.context() as legacy:
+        legacy.setitem(strategy("quality_value"), "paper_enabled", True)
         legacy.setattr("aperture.domain.ARCHIVED_STRATEGIES", frozenset())
         cfg = save_configuration(
             store,

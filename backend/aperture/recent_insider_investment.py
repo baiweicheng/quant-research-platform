@@ -153,8 +153,12 @@ class RecentInsiderInvestment:
                 )
         return None
 
-    def candidates(self, day):
-        labels = self.timeline.at(self.prices.cutoff[day])
+    def candidates(self, day, *, paper_labels=None):
+        labels = (
+            paper_labels
+            if paper_labels is not None
+            else self.timeline.at(self.prices.cutoff[day])
+        )
         dated = sorted(
             membership.eligible(self.dataset, day)
             & labels.keys()
@@ -233,8 +237,9 @@ class RecentInsiderInvestment:
         ]
         return chosen, merit
 
-    def decision(self, day, policy, previous_targets):
-        market = self.candidates(day)
+    def decision(self, day, policy, previous_targets, *, market=None):
+        if market is None:
+            market = self.candidates(day)
         sector_size = Counter()
         groups = defaultdict(list)
         for stock in market:

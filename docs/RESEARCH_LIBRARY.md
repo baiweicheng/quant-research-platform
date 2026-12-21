@@ -47,10 +47,10 @@ The Research library offers nine strategies. The strategy category identifies te
 - [Anchor 10 + Satellite 10 with Buffer](ANCHOR_STRATEGIES.md)
 - [Coverage-Capped Shareholder Yield Satellite](ANCHOR_STRATEGIES.md)
 - [Buffered Shareholder Yield](ANCHOR_STRATEGIES.md#validating-the-combined-strategy)
-- [Buffered Shareholder Yield - Faster Rotation](ANCHOR_STRATEGIES.md#faster-rotation) (Research only)
+- [Buffered Shareholder Yield - Faster Rotation](ANCHOR_STRATEGIES.md#faster-rotation)
 - [Backward-Elimination OLS Index Tracker](ANCHOR_STRATEGIES.md)
 
-Drawdown-State Buffer Widening, Coverage-Capped Shareholder Yield Satellite and Buffered Shareholder Yield are selectable in [Paper Settings](PAPER_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
+[Paper Settings](PAPER_TRADING.md) offers Faster Rotation, Backward-Elimination OLS Index Tracker, Sector-Balanced Index Sampling and Recent Insider Investment. Only Faster Rotation is available in [Live](LIVE_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
 
 In **Research → New backtest**, select one or more strategies, choose the shared dataset, dates, starting capital and accounting options, then choose **Run N backtests**. **Select all** includes every available strategy; larger catalogs also have search. Selection is preserved when search hides an item.
 
