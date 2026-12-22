@@ -262,6 +262,15 @@ def test_next_launch_reconciles_gap_fills_without_any_resubmission_even_revoked(
     tick(restarted, broker.at, broker)
     assert len(broker.submissions) == 2
     assert broker.cash == D(88012)
+    review = public_state(restarted)["plans"][0]
+    assert review["cash_stress"]["scenarios"][0]["cash"] == "88012.00"
+    assert review["execution_report"]["allocation"]["cash"] == "88012.00"
+    assert review["execution_report"]["filled"] == 2
+    assert "execution_report" not in plan(restarted, p["id"])
+    assert len(broker.submissions) == 2
+    snap = restarted.preference("paper_snapshot")
+    restarted.set_preference("paper_snapshot", dict(snap, account_key="another"))
+    assert "execution_report" not in public_state(restarted)["plans"][0]
     assert configuration(restarted)["paused"] is True
 
 

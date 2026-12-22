@@ -921,3 +921,122 @@ it("reports automatic weekly changes without an adoption action", async () => {
     screen.queryByRole("button", { name: "Use updated roster in settings" }),
   ).toBeNull();
 });
+
+it("switches from the stress test to a historical execution report without approving a plan", async () => {
+  const fetch = mount({
+    config: cfg,
+    snapshot,
+    events: [],
+    orders: [],
+    plans: [
+      {
+        ...savedPlan("new"),
+        cash_stress: {
+          largest: "ABC",
+          buy_budget: "1200",
+          sales: "500",
+          floor: "300",
+          reserved: "50",
+          cushion: "0",
+          buy_gap_cost: "57.14",
+          scenarios: [
+            { kind: "reference", cash: "300", status: "covered" },
+            { kind: "gap", cash: "275", status: "below" },
+            { kind: "failed", cash: "-200", status: "debit" },
+          ],
+        },
+      },
+      {
+        ...savedPlan("old", "blocked"),
+        execution_report: {
+          pending: false,
+          unknown: false,
+          filled: 0,
+          partial: 1,
+          missed: 0,
+          buy: "0",
+          sell: "-5",
+          net: "-5",
+          rows: [
+            {
+              symbol: "ABC",
+              side: "sell",
+              planned: "10",
+              qty: "5",
+              price: "101",
+              reference: "100",
+              state: "canceled",
+              outcome: "partial",
+              cost: "-5",
+            },
+          ],
+          allocation: {
+            cash: "1505",
+            weight: ".25",
+            holdings: [{ symbol: "ABC", qty: "5", weight: ".08", target: "0" }],
+          },
+        },
+      },
+    ],
+  });
+  const table = within(
+    await screen.findByRole("table", { name: "Projected cash by scenario" }),
+  );
+  expect(table.getByText("Largest sale fails (ABC)")).toBeVisible();
+  expect(table.getByText("-$200.00")).toBeVisible();
+  expect(table.getByText("Below reserve")).toBeVisible();
+  expect(screen.queryByText("Execution report")).toBeNull();
+  await userEvent.selectOptions(
+    screen.getByLabelText("Saved paper plan"),
+    "old",
+  );
+  expect(screen.queryByText("Cash stress test")).toBeNull();
+  expect(screen.getByText("Partial · canceled")).toBeVisible();
+  expect(screen.getAllByText("$5.00 better")).toHaveLength(3);
+  await userEvent.click(screen.getByText("Holdings vs. targets"));
+  expect(
+    within(
+      screen.getByRole("region", { name: "Holdings vs. targets" }),
+    ).getByText("+8.00 pp"),
+  ).toBeVisible();
+  expect(
+    fetch.mock.calls.some(
+      ([path]) => path.includes("approve") || path.includes("stage"),
+    ),
+  ).toBe(false);
+});
+
+it("withholds batch totals when replacement fills need verification", async () => {
+  mount({
+    config: cfg,
+    snapshot,
+    events: [],
+    orders: [],
+    plans: [
+      {
+        ...savedPlan("replacement", "blocked"),
+        execution_report: {
+          pending: true,
+          unknown: true,
+          filled: 0,
+          partial: 0,
+          missed: 0,
+          rows: [
+            {
+              symbol: "ABC",
+              side: "sell",
+              planned: "10",
+              reference: "100",
+              state: "replacement_pending",
+              outcome: "unknown",
+            },
+          ],
+        },
+      },
+    ],
+  });
+  expect(await screen.findByText(/Totals unavailable/)).toBeVisible();
+  expect(screen.getByText("replacement pending")).toBeVisible();
+  expect(screen.queryByText("Net vs. reference")).toBeNull();
+  expect(screen.queryByText("Holdings vs. targets")).toBeNull();
+});

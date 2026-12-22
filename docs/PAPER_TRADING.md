@@ -6,6 +6,19 @@ Paper shares the [staging cutoff, listing checks, funding reserve and replacemen
 
 The [replacement and rejection checks](LIVE_TRADING.md#replacement-orders-and-rejections-in-0230) apply to Paper using only Paper records and its connected account. A previously confirmed cancellation may need another check after upgrading.
 
+## Cash stress test and execution report
+
+In **Weekly review**, choose a saved plan for the connected account. Paper and Live each use their own frozen Market DAY instructions and saved receipts. Opening a report sends no orders and leaves the trading rules and approvals unchanged.
+
+**Cash stress test** opens automatically for a prepared batch. The reference case adds expected proceeds from share sales to starting cash and subtracts fixed buy budgets. The reserve includes the policy floor on starting equity plus any recent funding held back. The scenarios apply separately, before fees, with deferred buys excluded.
+
+- A 5% rise in buy prices leaves cash unchanged. Each dollar buys about 4.76% fewer shares.
+- For sales, compare a 5% price drop, half of each order filling, the largest sale failing, and no sale proceeds available yet. A cash debit could be temporary or persist if sales fail. These examples are estimates. They cannot predict acceptance or fills.
+
+**Execution report** updates as the account refreshes. Each report covers one plan, including a separate report for a remaining-trades review. The report uses filled shares times the difference between average fill and reference price. A higher buy or lower sell price is worse. A sale of 10 shares at $98 against $100 is $20 worse. Totals include overnight market moves. Partial fills contribute only their filled quantity. Unfilled trades have no assumed price. Unknown or replaced orders require verification and suppress totals.
+
+**Holdings vs. targets** starts with the saved account, adds or subtracts filled shares and adjusts cash by the actual fill amounts before fees. Weights use plan reference prices for instructed stocks and frozen market values elsewhere. The gap is measured in percentage points. A week with no orders shows starting weights. Check the broker for current balances, later prices, fees and account adjustments. The report cannot reconcile or authorize a trade.
+
 ## Approvals and rebalance timing
 
 Paper → Paper portfolio refreshes the broker account read-only. Save a versioned strategy, stock universe, backfill start, risk policy and manual/automatic mode. Paper and Research share a maximum of 20 stock targets, a 6% cap per stock, a 25% cap per sector and a 3% target cash floor. For an older version or a different saved allocation policy, save updated settings and obtain matching approval before preparing or staging a new rebalance. Existing broker holdings and accepted orders are managed through reconciliation and cancellation. The position limit applies to targets. Buys that fill before sells can temporarily raise the actual holding count.

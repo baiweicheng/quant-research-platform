@@ -873,14 +873,22 @@ def public_state(store):
             )
         ]
     from .staged import batch_status
+    from .trading_reports import review_reports
 
+    by_plan = {}
+    for order in saved_orders:
+        by_plan.setdefault(order["plan_id"], []).append(order)
     for batch in saved_plans:
         if batch.get("stage_before") and batch["state"] == "prepared":
             batch["deadline_passed"] = datetime.now(UTC) >= datetime.fromisoformat(
                 batch["stage_before"]
             )
-        if batch.get("staged_orders"):
-            batch["batch_status"] = batch_status(batch, saved_orders)
+        if "staged_orders" in batch:
+            own = by_plan.get(batch["id"], [])
+            if batch["staged_orders"]:
+                batch["batch_status"] = batch_status(batch, own)
+            if snap and batch.get("account_key") == snap["account_key"]:
+                batch.update(review_reports(batch, own))
     return {
         "config": cfg,
         "frequency": frequency,

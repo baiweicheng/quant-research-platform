@@ -117,6 +117,11 @@ def test_parallel_reviews_approval_isolation_and_order_recovery(pair, monkeypatc
     p = b["plans"][0]
     assert p["dataset_id"] == a["plans"][0]["dataset_id"]
     assert Decimal(p["funding"]["reference_cash_after"]) >= 900
+    assert p["cash_stress"]["floor"] == "900.00"
+    assert (
+        p["cash_stress"]["scenarios"][0]["cash"] == p["funding"]["reference_cash_after"]
+    )
+    assert a["plans"][0]["cash_stress"]["floor"] == "3000.00"
     assert not real.submissions and not sim.submissions
     allow(store)
     assert submit(client, p["id"]).status_code == 422
@@ -133,6 +138,9 @@ def test_parallel_reviews_approval_isolation_and_order_recovery(pair, monkeypatc
     assert result.status_code == 200, result.text
     assert result.json()["state"] == "broker_staged"
     assert len(real.submissions) == 2 and not sim.submissions
+    report = client.get("/api/live").json()["plans"][0]["execution_report"]
+    assert report["pending"] and report["allocation"]["cash"] == "30000.00"
+    assert "execution_report" not in client.get("/api/paper").json()["plans"][0]
     assert all(o["client_order_id"].startswith("al-") for o in real.submissions)
     assert submit(client, p["id"]).status_code == 422 and len(real.submissions) == 2
     assert client.post("/api/paper/actions/stop").is_success

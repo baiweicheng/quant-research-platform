@@ -2645,3 +2645,108 @@ main > .card + .disclosure-card {
   border: 1px solid #b76948;
   border-radius: 0.6rem;
 }
+
+.trading-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+  color: #4c6256;
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+.trading-report > p {
+  margin: 0;
+  line-height: 1.55;
+}
+.trading-report details {
+  min-width: 0;
+  border-top: 1px solid #e4ede4;
+}
+.trading-report summary {
+  cursor: pointer;
+  color: #274638;
+  padding-top: 0.8rem;
+  font-weight: 600;
+}
+.trading-report details[open] summary {
+  padding-bottom: 0.75rem;
+}
+.trading-report :is(th, td) {
+  padding: 0.65rem 0.75rem;
+  color: #385345;
+  text-align: right;
+}
+.trading-report tr > :first-child {
+  text-align: left;
+}
+.trading-report th {
+  background: #f5f8f4;
+  font-weight: 600;
+}
+.trading-report .stress-table {
+  white-space: normal;
+}
+.stress-status {
+  display: inline-block;
+  border-radius: 0.375rem;
+  padding: 0.2rem 0.5rem;
+  font-size: var(--font-caption);
+  font-weight: 600;
+  background: #e8f5e9;
+  color: #20573b;
+}
+.stress-status.below {
+  background: #fff3d6;
+  color: #754708;
+}
+.stress-status.debit {
+  background: #fce9e6;
+  color: #9c3028;
+}
+.trading-report dd.debit {
+  color: #9c3028;
+}
+@media (max-width: 600px) {
+  .trading-report .stress-table td:nth-child(2) {
+    white-space: nowrap;
+  }
+  .trading-report .table-scroll thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .trading-report .table-scroll tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.75rem 0;
+    border-top: 1px solid #e4ede4;
+  }
+  .trading-report .table-scroll td {
+    padding: 0;
+    border: none;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .trading-report .table-scroll td:first-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .trading-report td[data-label]:not(:first-child)::before {
+    display: block;
+    content: attr(data-label);
+    font-size: var(--font-caption);
+    color: #5e7065;
+  }
+  .trading-report .stress-table :is(th, td) {
+    padding: 0.55rem 0.2rem;
+    font-size: var(--font-caption);
+    overflow-wrap: anywhere;
+  }
+  .stress-status {
+    padding: 0.15rem 0.25rem;
+  }
+}

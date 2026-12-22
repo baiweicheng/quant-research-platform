@@ -35,6 +35,7 @@ import {
   Notice,
   PeriodPicker,
 } from "./components";
+import { TradingReports, type ReviewReports } from "./TradingReports";
 import { SignalAudit } from "./Fundamentals";
 import type {
   AccountCash,
@@ -89,7 +90,7 @@ type Config = {
   exit_symbols?: string[];
   funding_policy?: "cash_only" | "paper_margin" | "live_staging";
 };
-type Plan = {
+type Plan = ReviewReports & {
   id: string;
   state: string;
   message: string;
@@ -1953,6 +1954,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
                     submissions.
                   </Notice>
                 )}
+                <TradingReports key={`reports-${p.id}`} plan={p} />
                 <PaperPlanDetails key={p.id} plan={p} />
                 {canUsePlan && p.state === "prepared" && (
                   <div className="validation-actions">
