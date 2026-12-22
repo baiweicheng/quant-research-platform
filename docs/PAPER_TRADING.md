@@ -19,6 +19,21 @@ In **Weekly review**, choose a saved plan for the connected account. Paper and L
 
 **Holdings vs. targets** starts with the saved account, adds or subtracts filled shares and adjusts cash by the actual fill amounts before fees. Weights use plan reference prices for instructed stocks and frozen market values elsewhere. The gap is measured in percentage points. A week with no orders shows starting weights. Check the broker for current balances, later prices, fees and account adjustments. The report cannot reconcile or authorize a trade.
 
+## Account performance diagnostics
+
+In **Paper** or **Live**, open **Account performance**. The two environments use separate plans and account histories.
+
+**Drawdown vs. SPY** follows the period selected above the account chart. Each day, divide the flow-adjusted account growth index by the SPY total-return index. The current decline measures how far this ratio has fallen from its highest close in the period. The worst decline uses the largest drop from any earlier peak. The session count resets whenever the ratio matches or exceeds its high. Missing daily values suppress these figures. The account can gain in dollars while falling behind SPY.
+
+**Actual vs. model → Compare returns** loads daily prices and corporate actions using the existing market data connection. It requires a saved weekly Market DAY review, a funded close on the decision date and account history through at least the execution close. The chart has its own period selector. It compares identical dates for the account and model. SPY differences require matching benchmark history.
+
+- **Account minus model** shows how the account performed relative to ideal implementation. The gap can include skipped orders, cash handling, timing, execution prices and fees. Check individual execution reports to investigate. Paper also shows a second calculation without dividends to estimate the simulator effect.
+- **Model minus SPY** shows how the recorded target decisions performed under ideal conditions. For example, if the account earned 4%, the model earned 5% and SPY earned 3%, the account trailed the model by 1 percentage point and the model led SPY by 2 points.
+
+The comparison starts at the earliest covered decision in the latest uninterrupted series for one strategy and version. It starts with the review's positions marked at the decision close and the rest of the account's closing equity in cash. The model rebalances to the last original saved targets for each week at the next session's opening prices. It uses fractional shares and assumes no trading costs. Unsubmitted reviews count. A recovery plan never creates a second rebalance. Scheduled hold weeks and missing reviews leave shares unchanged. The report flags missing weeks and original plans with instructions but no local order records.
+
+Splits adjust quantities. The model counts dividends as cash on the ex-date, which can differ from payment timing. It applies account deposits and withdrawals at the close and removes them from returns. Shorter chart ranges preserve prior model holdings. Missing prices, inconsistent listings, unsupported actions, gaps in daily equity or a withdrawal that would require extra sales can prevent comparison. Market data revisions can change a refreshed estimate. The comparison does not write orders or create Research runs.
+
 ## Approvals and rebalance timing
 
 Paper → Paper portfolio refreshes the broker account read-only. Save a versioned strategy, stock universe, backfill start, risk policy and manual/automatic mode. Paper and Research share a maximum of 20 stock targets, a 6% cap per stock, a 25% cap per sector and a 3% target cash floor. For an older version or a different saved allocation policy, save updated settings and obtain matching approval before preparing or staging a new rebalance. Existing broker holdings and accepted orders are managed through reconciliation and cancellation. The position limit applies to targets. Buys that fill before sells can temporarily raise the actual holding count.

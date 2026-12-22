@@ -376,3 +376,99 @@ def test_overnight_capacity_required_and_account_masked():
         raw["id"] = "different"
         with pytest.raises(ResearchError, match="mismatch"):
             broker.staging_snapshot()
+
+
+def test_rehearsal_has_no_trading_side_effects(pair, monkeypatch):
+    store, client, sim, real = pair
+    scoped = store.live()
+    cfg = trading.configuration(scoped)
+    p = prepared((scoped, real, cfg))
+    path = f"/api/live/plans/{p['id']}/rehearse"
+    assert client.post(path.replace("live", "paper")).status_code in (404, 405)
+    assert client.post(path.replace(p["id"], "missing")).status_code == 422
+    before = trading.public_state(scoped)
+
+    def failures():
+        response = client.post(path)
+        assert response.status_code == 200, response.text
+        checks = response.json()["checks"]
+        assert len(checks) == 7
+        return {c["label"] for c in checks if not c["passed"]}
+
+    assert failures() == {"Strategy approval"}
+    after = trading.public_state(scoped)
+    for field in ("snapshot", "plans", "approval", "orders", "events", "config"):
+        assert before[field] == after[field]
+    authorize(client, cfg)
+    assert failures() == set()
+    real.buying_power = Decimal(1)
+    real.cash -= Decimal(5)
+    monkeypatch.setattr(real, "asset", lambda s: {"symbol": s, "id": "other"})
+    monkeypatch.setattr(real, "clock", lambda: {"is_open": True})
+    scoped.set_preference("paper_worker_pulse", {})
+    assert failures() == {
+        "Funding",
+        "Account",
+        "Listing eligibility",
+        "Market timing",
+        "Cancellation worker",
+    }
+    real.account_key = "different"
+    assert client.post(path).status_code == 422
+    assert not real.submissions and not real.cancellations and not sim.submissions
+    assert (
+        not trading.orders(scoped)
+        and trading.plan(scoped, p["id"])["state"] == "prepared"
+    )
+    assert trading.approval(scoped)
+
+
+def test_model_api_matches_frozen_targets_and_scopes_account(pair, monkeypatch):
+    from dataclasses import replace
+
+    from aperture import providers
+
+    store, client, sim, real = pair
+    scoped = store.live()
+    prepared((scoped, real, trading.configuration(scoped)))
+    path = "/api/live/performance/model"
+    assert client.post(path).status_code == 422
+    report = {
+        "account_key": real.account_key,
+        "available": True,
+        "start": "2026-10-30",
+        "end": "2026-11-02",
+        "curve": [
+            {
+                "session": day,
+                "equity": eq,
+                "benchmark": "100",
+                "account_equity": "30000",
+                "net_external_flow": "0",
+            }
+            for day, eq in [("2026-10-30", "100"), ("2026-11-02", "102")]
+        ],
+    }
+    scoped.set_preference("paper_performance", report)
+    assert client.post(path.replace("live", "paper")).status_code == 422
+    ds = store.dataset("prices")
+    securities = [{"symbol": s, "id": "asset-" + s} for s in ds.bars]
+
+    def market(*args, **kwargs):
+        assert kwargs["persist"] is False
+        return replace(ds, metadata={"securities": securities}), None, None
+
+    monkeypatch.setattr(providers, "download_market", market)
+    result = client.post(path)
+    assert result.status_code == 200, result.text
+    view = result.json()
+    assert view["reviews"] == ["2026-11-02"]
+    assert view["unsubmitted"] == ["2026-11-02"]
+    assert view["windows"]["All"]["model_return"] == 0
+    assert view["windows"]["All"]["metrics"]["return"] == pytest.approx(0.02)
+    assert view["windows"]["All"].get("without_dividends_return") is None
+    securities.clear()
+    assert client.post(path).status_code == 422
+    scoped.set_preference("paper_performance", {**report, "account_key": "wrong"})
+    assert client.post(path).status_code == 422
+    assert not real.submissions and not sim.submissions

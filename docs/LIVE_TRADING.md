@@ -21,6 +21,18 @@ Live uses real money. Paper remains available in the same app. Each tab has its 
 
 ## Weekly plan diagnostics
 
+### Live dry run
+
+After preparing a weekly plan with orders, go to **Live → Weekly review → Live dry run → Check plan**. This optional check uses the connected Live account. You can run it before strategy approval. It reads broker information without approving, submitting, canceling or reconciling orders.
+
+Review the items at the top first. The seven checks cover account changes and open orders, order limits, funding, eligible listings, the next opening and cutoff, the cancellation worker and strategy approval. The result shows when it ran and the reported buying power. Use **Check again** if the snapshot is stale or circumstances change. Resolve discrepancies separately via the account refresh. A pass cannot guarantee acceptance or fills. The existing confirmation and submission checks still apply.
+
+### Account performance
+
+Open **Live → Account performance** for [drawdown versus SPY and the model portfolio comparison](PAPER_TRADING.md#account-performance-diagnostics). The model uses Live plans and Live account history. It reads prices through the shared market data connection. Its ideal opening fills cannot reproduce actual fees, interest or execution prices.
+
+### Plan reports
+
 **Live → Weekly review** shows a [cash stress test and execution report](PAPER_TRADING.md#cash-stress-test-and-execution-report) for the selected Live plan. Check the reserve and potential debit before submission. After the regular session, refresh to see confirmed fills, differences from reference prices, incomplete orders and reconstructed weights. Inspect remaining-trades reviews separately. Opening these reports never stages orders or changes a limit. Verify unresolved fills and actual cash directly at Alpaca.
 
 ## Replacement orders and rejections in 0.23.1

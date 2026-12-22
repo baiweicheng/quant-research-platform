@@ -2750,3 +2750,176 @@ main > .card + .disclosure-card {
     padding: 0.15rem 0.25rem;
   }
 }
+
+.trade-insight {
+  margin: 1rem clamp(1rem, 2vw, 1.6rem);
+  padding: clamp(0.875rem, 2vw, 1.375rem);
+  border-radius: 12px;
+  border: 1px solid #dce6df;
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+  color: #4c6256;
+  overflow-wrap: anywhere;
+}
+.trade-insight.rehearsal {
+  margin: 1.25rem 0;
+  background: #f6f9fc;
+  border-color: #d7e3ed;
+}
+.risk-insight {
+  background: #f6f9f6;
+}
+.insight-heading,
+.model-gaps {
+  display: flex;
+  gap: 0.65rem 1rem;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.trade-insight h3,
+.trade-insight p,
+.trade-insight ul,
+.trade-insight dl,
+.trade-insight dd {
+  margin: 0;
+}
+.trade-insight h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 650;
+  font-size: var(--font-body);
+  color: #203d30;
+}
+.trade-insight .attention,
+.trade-insight [role="alert"] {
+  color: #884606;
+}
+.trade-insight summary,
+.trade-insight .text-link {
+  font-weight: 600;
+  cursor: pointer;
+  color: #205e4b;
+}
+.trade-insight details p {
+  margin-top: 0.6rem;
+}
+.trade-insight .button {
+  white-space: normal;
+  max-width: 100%;
+}
+.rehearsal [aria-live]:empty {
+  display: none;
+}
+.check-results {
+  display: grid;
+  padding: 0.75rem 0;
+  gap: 0.4rem;
+}
+.check-results li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid #dfe7ed;
+}
+.check-results svg {
+  flex: none;
+  margin-top: 2px;
+}
+.check-results li:not(.attention) svg {
+  color: #22775f;
+}
+.check-results li div {
+  display: grid;
+  grid-template-columns: 10.5rem 1fr;
+  gap: 0.25rem;
+}
+.insight-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.insight-values dd {
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: #18382c;
+}
+.model-values dt {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.model-values i {
+  width: 1rem;
+  border-top: 3px solid #22775f;
+}
+.model-values div:nth-child(2) i {
+  border-top: 3px dashed #4662ac;
+}
+.model-values div:nth-child(3) i {
+  border-color: #98a5a0;
+}
+.model-gaps {
+  background: #f1f5f9;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  color: #253d54;
+}
+.model-gaps strong {
+  white-space: nowrap;
+}
+.comparison-insight .chart {
+  height: 245px;
+}
+@media (max-width: 700px) {
+  .check-results li div {
+    grid-template-columns: 1fr;
+  }
+  .insight-values {
+    grid-template-columns: 1fr;
+    gap: 0.3rem;
+  }
+  .insight-values > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .insight-values dd {
+    font-size: 1.05rem;
+  }
+  .trade-insight .periods {
+    max-width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .trade-insight .periods button {
+    min-width: 0;
+    flex: 1;
+    padding: 0.45rem 0.32rem;
+  }
+  .model-gaps span {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.3rem;
+  }
+  .model-gaps {
+    padding: 0.65rem;
+  }
+}
+
+.overview-performance .chart {
+  overflow: clip;
+  min-width: 0;
+}
+.overview-performance .periods button:not([aria-pressed="true"]) {
+  color: #50644f;
+}

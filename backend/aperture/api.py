@@ -733,6 +733,12 @@ def trading_routes(app, store):
             return display_state(store, state)
         return state
 
+    @router.post("/performance/model")
+    def compare_model():
+        from .model_portfolio import compare
+
+        return compare(store)
+
     @router.post("/performance/refresh")
     def paper_performance_refresh():
         from .account_performance import refresh_report
@@ -748,6 +754,13 @@ def trading_routes(app, store):
         return {}
 
     if store.is_live:
+
+        @router.post("/plans/{identifier}/rehearse")
+        def live_rehearsal(identifier: str):
+            from .rehearsal import rehearse
+
+            require_connection()
+            return rehearse(store, identifier)
 
         @router.post("/reconcile")
         def reconcile_live():

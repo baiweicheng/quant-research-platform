@@ -24,10 +24,12 @@ export default function PerformanceChart({
   run,
   period,
   label = "Backtest",
+  model,
 }: {
   run: Pick<Run, "curve" | "windows"> & { strategy: { name: string } };
   period: Period;
   label?: string;
+  model?: number[];
 }) {
   const element = useRef<HTMLDivElement>(null);
   const window = run.windows[period];
@@ -56,6 +58,19 @@ export default function PerformanceChart({
         areaStyle: { color: "#22775f", opacity: 0.05 },
       },
     ];
+    if (model) {
+      const start = model[window.start_index];
+      series.push({
+        name: "Model",
+        data: model
+          .slice(window.start_index)
+          .map((value) => (value / start - 1) * 100),
+        type: "line",
+        showSymbol: false,
+        lineStyle: { width: 2, color: "#4662ac", type: "dashed" },
+        itemStyle: { color: "#4662ac" },
+      });
+    }
     if (hasSpy)
       series.push({
         name: "SPY",
@@ -83,6 +98,7 @@ export default function PerformanceChart({
       grid: { left: 12, right: 28, top: 20, bottom: 36, containLabel: true },
       tooltip: {
         trigger: "axis",
+        confine: true,
         textStyle: { fontSize: 14 },
         valueFormatter: (value: unknown) => `${Number(value).toFixed(2)}%`,
       },
@@ -113,7 +129,7 @@ export default function PerformanceChart({
       observer.disconnect();
       chart.dispose();
     };
-  }, [run, period, label]);
+  }, [run, period, label, model]);
   return (
     <div
       className="chart"

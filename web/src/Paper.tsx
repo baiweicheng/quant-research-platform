@@ -8,7 +8,12 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   ArrowRight,
   Check,
@@ -36,6 +41,11 @@ import {
   PeriodPicker,
 } from "./components";
 import { TradingReports, type ReviewReports } from "./TradingReports";
+import {
+  LiveRehearsal,
+  RelativeRisk,
+  ModelComparison,
+} from "./TradingInsights";
 import { SignalAudit } from "./Fundamentals";
 import type {
   AccountCash,
@@ -458,6 +468,27 @@ export function PaperPerformance() {
           <Suspense fallback={<p>Loading chart…</p>}>
             <Chart run={chartData} period={period} label={`${label} account`} />
           </Suspense>
+          <RelativeRisk curve={chartData.curve} window={window} />
+          <ModelComparison
+            env={env}
+            key={[
+              env,
+              q.data?.snapshot?.account_key,
+              perf?.checked_at,
+              perf?.end,
+              perf?.spy_as_of,
+              q.data?.plans[0]?.id,
+            ].join("/")}
+            eligible={
+              !!q.data?.plans.some(
+                (p) =>
+                  !p.recovery_of &&
+                  p.staged_orders &&
+                  p.decision_session >= (perf?.start ?? "") &&
+                  p.execute_session <= (perf?.end ?? ""),
+              )
+            }
+          />
         </>
       ) : (
         <div className="card-body">
@@ -927,6 +958,7 @@ export default function PaperWorkspace({ state }: { state: State }) {
   const [confirmation, setConfirmation] = useState("");
   const query = usePaper();
   const action = useAction();
+  const rehearsing = useIsMutating({ mutationKey: ["live-rehearsal"] }) > 0;
   const data = query.data;
   const cfg = data?.config;
   const selectedStrategy = state.strategies.find(
@@ -1956,6 +1988,25 @@ export default function PaperWorkspace({ state }: { state: State }) {
                 )}
                 <TradingReports key={`reports-${p.id}`} plan={p} />
                 <PaperPlanDetails key={p.id} plan={p} />
+                {live &&
+                  canUsePlan &&
+                  p.state === "prepared" &&
+                  !!p.staged_orders?.length && (
+                    <LiveRehearsal
+                      key={[
+                        p.id,
+                        p.deadline_passed,
+                        snap?.account_key,
+                        snap?.checked_at,
+                        cfg?.hash,
+                        cfg?.paused,
+                        data?.approval?.id,
+                        workerFresh,
+                      ].join("/")}
+                      id={p.id}
+                      disabled={action.isPending}
+                    />
+                  )}
                 {canUsePlan && p.state === "prepared" && (
                   <div className="validation-actions">
                     <label className="check-label">
@@ -1989,7 +2040,8 @@ export default function PaperWorkspace({ state }: { state: State }) {
                       className="button"
                       disabled={
                         (live &&
-                          (!workerFresh ||
+                          (rehearsing ||
+                            !workerFresh ||
                             confirmation !== `STAGE LIVE ${p.id.slice(0, 8)}` ||
                             !!p.deferred_buys?.length)) ||
                         !!p.deadline_passed ||
