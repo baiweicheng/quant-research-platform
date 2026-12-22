@@ -1,8 +1,7 @@
 import { lazy, Suspense, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, ShieldCheck } from "lucide-react";
 import { api, money, percent, points, shortDate } from "./api";
-import { PeriodPicker } from "./components";
 import type { Period, Run } from "./types";
 
 const Chart = lazy(() => import("./Chart"));
@@ -167,7 +166,8 @@ export function RelativeRisk({
   );
 }
 
-type Comparison = {
+export type Comparison = {
+  account_key: string;
   name: string;
   version: string;
   reviews: string[];
@@ -183,20 +183,42 @@ type Comparison = {
   >;
 };
 
+export function useModel(
+  env: "paper" | "live",
+  revision: string,
+  accountKey: string,
+) {
+  return useQuery({
+    queryKey: ["performance-model", env, accountKey, revision],
+    queryFn: async () => {
+      const report = await api<Comparison>(`/${env}/performance/model`, {});
+      if (report.account_key !== accountKey)
+        throw new Error("The trading account changed. Reload the comparison.");
+      return report;
+    },
+    enabled: false,
+    retry: false,
+  });
+}
+
 export function ModelComparison({
+  revision,
+  accountKey,
   env,
   eligible,
+  period,
+  accountStart,
 }: {
   env: "live" | "paper";
   eligible: boolean;
+  period: Period;
+  accountStart: string;
+  revision: string;
+  accountKey: string;
 }) {
-  const [period, select] = useState<Period>("All");
   const [expanded, show] = useState(true);
-  const query = useMutation({
-    mutationFn: () => api<Comparison>(`/${env}/performance/model`, {}),
-    retry: false,
-  });
-  const report = query.data;
+  const query = useModel(env, revision, accountKey);
+  const report = query.isError ? undefined : query.data;
   const window = report?.windows[period];
   const actual = window?.metrics.return;
   const model = window?.model_return;
@@ -214,13 +236,13 @@ export function ModelComparison({
           <button
             type="button"
             className="button secondary small"
-            disabled={query.isPending}
+            disabled={query.isFetching}
             onClick={() => {
               show(true);
-              query.mutate();
+              void query.refetch();
             }}
           >
-            {query.isPending
+            {query.isFetching
               ? "Loading daily prices…"
               : report
                 ? "Refresh comparison"
@@ -256,10 +278,13 @@ export function ModelComparison({
                 <span>
                   {shortDate(window.start)} - {shortDate(window.end)}
                 </span>
-                <PeriodPicker value={period} onChange={select} />
+                <span>{period} · Matching closes</span>
               </div>
-              {window.limited && (
-                <p>Showing available matching history only.</p>
+              {window.start !== accountStart && (
+                <p className="attention">
+                  The model starts later. This comparison uses only the matching
+                  dates above. The account chart keeps the full selected period.
+                </p>
               )}
               {actual != null && model != null ? (
                 <>

@@ -1,6 +1,6 @@
 [project]
 name = "aperture-research"
-version = "0.29.0"
+version = "0.30.0"
 description = "A local, long-only equity research workspace"
 requires-python = ">=3.12,<3.15"
 dependencies = [

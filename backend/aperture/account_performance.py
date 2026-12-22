@@ -257,7 +257,18 @@ def validated_activities(rows):
                 raise ResearchError("Invalid funding activity sign.")
         item = {
             k: row[k]
-            for k in ("id", "activity_type", "date", "transaction_time", "net_amount")
+            for k in (
+                "id",
+                "activity_type",
+                "date",
+                "transaction_time",
+                "net_amount",
+                "symbol",
+                "qty",
+                "price",
+                "side",
+                "order_id",
+            )
             if k in row
         }
         if verified.setdefault(key, item) != item:

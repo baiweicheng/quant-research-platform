@@ -1,8 +1,6 @@
 import {
   createContext,
   useContext,
-  lazy,
-  Suspense,
   useEffect,
   useState,
   type FormEvent,
@@ -36,26 +34,16 @@ import {
   DisclosureCard,
   Empty,
   MarginStatus,
-  MetricStrip,
   Notice,
-  PeriodPicker,
 } from "./components";
-import { TradingReports, type ReviewReports } from "./TradingReports";
 import {
-  LiveRehearsal,
-  RelativeRisk,
-  ModelComparison,
-} from "./TradingInsights";
+  PlanPreview,
+  performancePath,
+  type ReviewReports,
+} from "./TradingReports";
+import { LiveRehearsal } from "./TradingInsights";
 import { SignalAudit } from "./Fundamentals";
-import type {
-  AccountCash,
-  Decision,
-  Period,
-  Run,
-  State,
-  Strategy,
-} from "./types";
-const Chart = lazy(() => import("./Chart"));
+import type { AccountCash, Decision, Run, State, Strategy } from "./types";
 export type PaperSnapshot = AccountCash & {
   source?: string;
   account_suffix?: string;
@@ -100,7 +88,8 @@ type Config = {
   exit_symbols?: string[];
   funding_policy?: "cash_only" | "paper_margin" | "live_staging";
 };
-type Plan = ReviewReports & {
+export type Plan = ReviewReports & {
+  account_key?: string;
   id: string;
   state: string;
   message: string;
@@ -186,6 +175,7 @@ const terminalOrderStates = [
   "closed_unconfirmed",
 ];
 type Performance = {
+  account_key?: string;
   available: boolean;
   curve: Run["curve"];
   windows: Run["windows"];
@@ -265,7 +255,7 @@ type PaperState = {
 };
 export const TradingEnvironment = createContext<"paper" | "live">("paper");
 
-function useEnvironment() {
+export function useEnvironment() {
   const env = useContext(TradingEnvironment);
   return {
     env,
@@ -274,13 +264,18 @@ function useEnvironment() {
   };
 }
 
-export function usePaper() {
+export function useAccountData() {
   const { env } = useEnvironment();
-  const query = useQuery({
+  return useQuery({
     queryKey: [env],
     queryFn: () => api<PaperState>(`/${env}`),
     refetchInterval: 2500,
   });
+}
+
+export function usePaper() {
+  const { env } = useEnvironment();
+  const query = useAccountData();
   const checked = query.data?.fill_check?.checked_at;
   const pendingLive =
     env === "live" &&
@@ -385,150 +380,6 @@ function useAction() {
       ]);
     },
   });
-}
-
-export function PaperPerformance() {
-  const { env, label } = useEnvironment();
-  const q = usePaper();
-  const perf = q.data?.performance;
-  const [period, setPeriod] = useState<Period>("All");
-  const window = perf?.windows?.[period];
-  const chartData =
-    perf && window
-      ? {
-          curve: perf.curve,
-          windows: perf.windows,
-          strategy: { name: `${label} account` },
-        }
-      : null;
-  return (
-    <section
-      className="card overview-performance"
-      id="paper-performance"
-      aria-labelledby="paper-performance-title"
-      tabIndex={-1}
-    >
-      <div className="card-header">
-        <div>
-          <span className="eyebrow">
-            {env.toUpperCase()} ACCOUNT PERFORMANCE
-          </span>
-          <h2 id="paper-performance-title">Your actual {env} history.</h2>
-          <p>
-            {window
-              ? `${shortDate(window.start)} – ${shortDate(window.end)}`
-              : "Completed daily sessions appear after account refresh."}
-          </p>
-        </div>
-        <Badge>Broker valuations</Badge>
-      </div>
-      {perf?.refresh_issue && (
-        <p className="range-note" role="status">
-          {perf.refresh_issue}
-        </p>
-      )}
-      {!!window?.missing_sessions?.length && (
-        <details className="details">
-          <summary>
-            {window.missing_sessions.length} missing daily{" "}
-            {window.missing_sessions.length === 1 ? "valuation" : "valuations"}{" "}
-            · Drawdowns and annualized figures unavailable
-          </summary>
-          <p>
-            Returns use observed endpoints and net cash flows. Missing sessions
-            include {window.missing_sessions.join(", ")}.
-          </p>
-        </details>
-      )}
-      <MetricStrip
-        account
-        metrics={window?.metrics}
-        spyAsOf={
-          window && perf?.spy_as_of && perf.spy_as_of >= window.start
-            ? perf.spy_as_of
-            : undefined
-        }
-      />
-      <p className="range-note">
-        {env === "live"
-          ? "Live equity includes broker-reported dividends, fees and interest. SPY uses total return."
-          : "Alpaca paper does not credit dividends. SPY includes them; the gap includes this simulator difference."}
-      </p>
-      {perf?.available && chartData && window ? (
-        <>
-          <div className="chart-toolbar">
-            <span>Daily flow-adjusted estimate · regular-session history</span>
-            <PeriodPicker value={period} onChange={setPeriod} />
-          </div>
-          {window.limited && (
-            <p className="range-note">
-              Showing available history: {window.start} – {window.end}.
-            </p>
-          )}
-          <Suspense fallback={<p>Loading chart…</p>}>
-            <Chart run={chartData} period={period} label={`${label} account`} />
-          </Suspense>
-          <RelativeRisk curve={chartData.curve} window={window} />
-          <ModelComparison
-            env={env}
-            key={[
-              env,
-              q.data?.snapshot?.account_key,
-              perf?.checked_at,
-              perf?.end,
-              perf?.spy_as_of,
-              q.data?.plans[0]?.id,
-            ].join("/")}
-            eligible={
-              !!q.data?.plans.some(
-                (p) =>
-                  !p.recovery_of &&
-                  p.staged_orders &&
-                  p.decision_session >= (perf?.start ?? "") &&
-                  p.execute_session <= (perf?.end ?? ""),
-              )
-            }
-          />
-        </>
-      ) : (
-        <div className="card-body">
-          <p>
-            No complete return history yet. Refresh the {env} account after
-            funded market sessions; no history is fabricated.
-          </p>
-        </div>
-      )}
-      {perf && (
-        <details className="details paper-performance-notes">
-          <summary>Sources, cash flows & comparison</summary>
-          {perf.notes.map((n) => (
-            <p key={n}>{n}</p>
-          ))}
-          {!!perf.actions?.length && (
-            <p>
-              Corporate actions in broker equity ·{" "}
-              {perf.actions.map((a) => a.type + " on " + a.date).join(", ")}. No
-              external funding adjustment.
-            </p>
-          )}
-          <p>{perf.benchmark_model}</p>
-          <p>
-            Deposits/withdrawals are removed using an end-of-day convention.
-            Intraday flows make this an estimate. The benchmark uses completed
-            daily SPY prices. The percentage-point comparison requires SPY and
-            broker valuations through the same date. The requested broker
-            history is the latest year.
-          </p>
-          <button
-            className="button small secondary"
-            onClick={() => download(`aperture-${env}-performance.json`, perf)}
-          >
-            Export account history
-          </button>
-        </details>
-      )}
-    </section>
-  );
 }
 
 export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
@@ -1079,8 +930,6 @@ export default function PaperWorkspace({ state }: { state: State }) {
     );
   if (orderHistory.length)
     sections.push({ id: "paper-order-lifecycle", label: "Order lifecycle" });
-  if (snap)
-    sections.push({ id: "paper-performance", label: "Account performance" });
   if (data?.events?.length)
     sections.push({ id: "paper-activity", label: `${label} activity` });
   useEffect(() => {
@@ -1133,14 +982,19 @@ export default function PaperWorkspace({ state }: { state: State }) {
         <h1 id="paper-account" tabIndex={-1}>
           {label} portfolio
         </h1>
-        <button
-          className="button secondary"
-          disabled={action.isPending || (live && !data?.connected)}
-          onClick={() => action.mutate({ path: "/actions/sync" })}
-        >
-          <RefreshCw size={16} />
-          Refresh {env} account
-        </button>
+        <div className="portfolio-actions">
+          <a className="text-link" href={"#" + performancePath(env)}>
+            View performance <ArrowRight size={15} />
+          </a>
+          <button
+            className="button secondary"
+            disabled={action.isPending || (live && !data?.connected)}
+            onClick={() => action.mutate({ path: "/actions/sync" })}
+          >
+            <RefreshCw size={16} />
+            Refresh {env} account
+          </button>
+        </div>
       </div>
       {live && <LiveConnection connected={!!data?.connected} />}
       <MarginStatus {...cash} />
@@ -1986,7 +1840,15 @@ export default function PaperWorkspace({ state }: { state: State }) {
                     submissions.
                   </Notice>
                 )}
-                <TradingReports key={`reports-${p.id}`} plan={p} />
+                <PlanPreview key={`preview-${p.id}`} plan={p} />
+                {p.execution_report !== undefined && (
+                  <a
+                    className="text-link report-link"
+                    href={"#" + performancePath(env, p.id)}
+                  >
+                    View execution report <ArrowRight size={15} />
+                  </a>
+                )}
                 <PaperPlanDetails key={p.id} plan={p} />
                 {live &&
                   canUsePlan &&
@@ -2389,7 +2251,6 @@ export default function PaperWorkspace({ state }: { state: State }) {
           </div>
         </DisclosureCard>
       )}
-      {snap && <PaperPerformance />}
       {!!data?.events?.length && (
         <DisclosureCard
           id="paper-activity"

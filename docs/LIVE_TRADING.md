@@ -1,6 +1,6 @@
 # Manual Alpaca Live trading
 
-Live uses real money. Paper remains available in the same app. Each tab has its own strategy, approvals, holdings, performance, orders, stop controls and reconciliation. Overview defaults to Live after the first successful Live sync. Check the environment label before acting.
+Live uses real money. Paper remains available in the same app. Each account has its own strategy, approvals, holdings, history, orders, stop controls and reconciliation. Overview defaults to Live and offers a Paper toggle. [Performance](TRADING_PERFORMANCE.md) brings both accounts’ reports together. Check the environment label before acting.
 
 ## Connect on your Mac
 
@@ -29,11 +29,11 @@ Review the items at the top first. The seven checks cover account changes and op
 
 ### Account performance
 
-Open **Live → Account performance** for [drawdown versus SPY and the model portfolio comparison](PAPER_TRADING.md#account-performance-diagnostics). The model uses Live plans and Live account history. It reads prices through the shared market data connection. Its ideal opening fills cannot reproduce actual fees, interest or execution prices.
+Open **Performance → Live → Returns** for [drawdown versus SPY and the model portfolio comparison](PAPER_TRADING.md#account-performance-diagnostics). The model uses Live plans and Live account history. It reads prices through the shared market data connection. Its ideal opening fills cannot reproduce actual fees, interest or execution prices.
 
 ### Plan reports
 
-**Live → Weekly review** shows a [cash stress test and execution report](PAPER_TRADING.md#cash-stress-test-and-execution-report) for the selected Live plan. Check the reserve and potential debit before submission. After the regular session, refresh to see confirmed fills, differences from reference prices, incomplete orders and reconstructed weights. Inspect remaining-trades reviews separately. Opening these reports never stages orders or changes a limit. Verify unresolved fills and actual cash directly at Alpaca.
+**Live → Weekly review** shows a cash stress test and links to the [execution report](PAPER_TRADING.md#cash-stress-test-and-execution-report) in **Performance → Live → Execution**. Check the reserve and potential debit before submission. After the regular session, refresh to see confirmed fills, differences from reference prices, incomplete orders and reconstructed weights. Inspect remaining-trades reviews separately. Opening these reports never stages orders or changes a limit. Verify unresolved fills and actual cash directly at Alpaca.
 
 ## Replacement orders and rejections in 0.23.1
 

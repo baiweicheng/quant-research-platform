@@ -207,8 +207,8 @@ function ExecutionReport({
         )}
         {deferred > 0 && (
           <p>
-            {money(deferred)} in deferred buys excluded. See Plan details for
-            amounts by stock.
+            {money(deferred)} in deferred buys excluded. See the saved plan in
+            the trading tab for amounts by stock.
           </p>
         )}
         {r.rows.length > 0 && (
@@ -331,7 +331,16 @@ function ExecutionReport({
   );
 }
 
-export function TradingReports({
+export function performancePath(env: "live" | "paper", plan?: string) {
+  const params = new URLSearchParams({ account: env });
+  if (plan) {
+    params.set("view", "execution");
+    params.set("plan", plan);
+  }
+  return "/performance?" + params;
+}
+
+export function PlanExecution({
   plan,
 }: {
   plan: ReviewReports & {
@@ -363,6 +372,17 @@ export function TradingReports({
           />
         )
       )}
+    </>
+  );
+}
+
+export function PlanPreview({
+  plan,
+}: {
+  plan: ReviewReports & { state: string };
+}) {
+  return (
+    <>
       {plan.cash_stress === null ? (
         <Notice>Cash stress test unavailable for this saved plan.</Notice>
       ) : (

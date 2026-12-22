@@ -98,32 +98,7 @@ def compare(store):
                 raise ResearchError(
                     f"{symbol} has missing or conflicting listing identities across reviews."
                 )
-    prices = {}
-    if identities:
-        # The common importer checks actions and split units. Do not save a research dataset.
-        with store.path.with_suffix(".model.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise ResearchError(
-                    "Another model comparison is loading. Try again when it finishes."
-                ) from None
-            dataset, _, _ = providers.download_market(
-                store,
-                {"start": rows[0]["session"], "end": rows[-1]["session"]},
-                lambda *_: None,
-                persist=False,
-                resolved=(sorted(identities), None, {}),
-            )
-        listings = {s["symbol"]: s["id"] for s in dataset.metadata["securities"]}
-        for symbol, asset in identities.items():
-            if listings.get(symbol) != asset or symbol in dataset.metadata.get(
-                "unavailable_symbols", {}
-            ):
-                raise ResearchError(
-                    f"Cannot verify {symbol} against the saved review. Check listing and market coverage."
-                )
-            prices[symbol] = {str(b.session): b for b in dataset.bars[symbol]}
+    prices = verified_prices(store, rows, identities)
     if _history(store) != (key, series, rows):
         raise ResearchError(
             "Account history or reviews changed while loading. Compare again."
@@ -165,6 +140,7 @@ def compare(store):
     ]
     recipe = series[0]["strategy"]
     return {
+        "account_key": key,
         "name": recipe["name"],
         "version": recipe["version"],
         "curve": curve,
@@ -223,3 +199,33 @@ def simulate(rows, initial, targets, prices, *, dividends):
                 f"The model cannot fund the withdrawal on {day} without selling holdings. Comparison stopped."
             )
     return units
+
+
+def verified_prices(store, rows, identities):
+    prices = {}
+    if identities:
+        # The common importer checks actions and split units. Do not save a research dataset.
+        with store.path.with_suffix(".model.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ResearchError(
+                    "Another model comparison is loading. Try again when it finishes."
+                ) from None
+            dataset, _, _ = providers.download_market(
+                store,
+                {"start": rows[0]["session"], "end": rows[-1]["session"]},
+                lambda *_: None,
+                persist=False,
+                resolved=(sorted(identities), None, {}),
+            )
+        listings = {s["symbol"]: s["id"] for s in dataset.metadata["securities"]}
+        for symbol, asset in identities.items():
+            if listings.get(symbol) != asset or symbol in dataset.metadata.get(
+                "unavailable_symbols", {}
+            ):
+                raise ResearchError(
+                    f"Cannot verify {symbol} against the saved review. Check listing and market coverage."
+                )
+            prices[symbol] = {str(b.session): b for b in dataset.bars[symbol]}
+    return prices

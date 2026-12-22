@@ -9,6 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { PerformancePage } from "./Performance";
 import PaperWorkspace, { TradingEnvironment } from "./Paper";
 import { SignalAudit } from "./Fundamentals";
 import type { State } from "./types";
@@ -60,6 +62,7 @@ function mount(
   paper: unknown,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   workspace = state,
+  monitor?: string,
 ) {
   const fetch = vi.fn().mockImplementation(async (path: string) => ({
     ok: true,
@@ -73,7 +76,17 @@ function mount(
   vi.stubGlobal("fetch", fetch);
   render(
     <QueryClientProvider client={client}>
-      <PaperWorkspace state={workspace} />
+      {monitor ? (
+        <MemoryRouter initialEntries={[monitor]}>
+          <PerformancePage
+            accountKey={snapshot.account_key}
+            period="All"
+            setPeriod={() => {}}
+          />
+        </MemoryRouter>
+      ) : (
+        <PaperWorkspace state={workspace} />
+      )}
     </QueryClientProvider>,
   );
   return fetch;
@@ -199,6 +212,7 @@ function savedPlan(id: string, planState = "prepared", message = "Ready") {
   return {
     id,
     state: planState,
+    account_key: snapshot.account_key,
     message,
     strategy: { id: "momentum", name: "Momentum", version: "1.0.0" },
     decision_session: "2026-11-02",
@@ -855,32 +869,37 @@ it("separates missing sleeve data from observed payout ineligibility", () => {
 });
 
 it("identifies the missed broker session and shows corporate actions from saved history", async () => {
-  mount({
-    config: cfg,
-    plans: [],
-    orders: [],
-    events: [],
-    snapshot,
-    performance: {
-      available: false,
-      windows: {
-        All: {
-          start: "2023-01-03",
-          end: "2023-01-05",
-          missing_sessions: ["2023-01-04"],
-          metrics: {
-            return: null,
-            drawdown: null,
-            volatility: null,
-            cagr: null,
+  mount(
+    {
+      config: cfg,
+      plans: [],
+      orders: [],
+      events: [],
+      snapshot,
+      performance: {
+        available: false,
+        windows: {
+          All: {
+            start: "2023-01-03",
+            end: "2023-01-05",
+            missing_sessions: ["2023-01-04"],
+            metrics: {
+              return: null,
+              drawdown: null,
+              volatility: null,
+              cagr: null,
+            },
           },
         },
+        curve: [],
+        notes: [],
+        actions: [{ type: "MA", date: "2023-01-05" }],
       },
-      curve: [],
-      notes: [],
-      actions: [{ type: "MA", date: "2023-01-05" }],
     },
-  });
+    undefined,
+    state,
+    "/performance",
+  );
   await userEvent.click(await screen.findByText(/1 missing daily valuation/));
   expect(screen.getByText(/Missing sessions include 2023-01-04/)).toBeVisible();
   await userEvent.click(screen.getByText("Sources, cash flows & comparison"));
@@ -923,7 +942,7 @@ it("reports automatic weekly changes without an adoption action", async () => {
 });
 
 it("switches from the stress test to a historical execution report without approving a plan", async () => {
-  const fetch = mount({
+  const data = {
     config: cfg,
     snapshot,
     events: [],
@@ -978,7 +997,8 @@ it("switches from the stress test to a historical execution report without appro
         },
       },
     ],
-  });
+  };
+  const fetch = mount(data);
   const table = within(
     await screen.findByRole("table", { name: "Projected cash by scenario" }),
   );
@@ -991,7 +1011,14 @@ it("switches from the stress test to a historical execution report without appro
     "old",
   );
   expect(screen.queryByText("Cash stress test")).toBeNull();
-  expect(screen.getByText("Partial · canceled")).toBeVisible();
+  const link = screen.getByRole("link", { name: "View execution report" });
+  expect(link).toHaveAttribute(
+    "href",
+    "#/performance?account=paper&view=execution&plan=old",
+  );
+  expect(screen.queryByText("Partial · canceled")).toBeNull();
+  mount(data, undefined, state, link.getAttribute("href")!.slice(1));
+  expect(await screen.findByText("Partial · canceled")).toBeVisible();
   expect(screen.getAllByText("$5.00 better")).toHaveLength(3);
   await userEvent.click(screen.getByText("Holdings vs. targets"));
   expect(
@@ -1007,34 +1034,39 @@ it("switches from the stress test to a historical execution report without appro
 });
 
 it("withholds batch totals when replacement fills need verification", async () => {
-  mount({
-    config: cfg,
-    snapshot,
-    events: [],
-    orders: [],
-    plans: [
-      {
-        ...savedPlan("replacement", "blocked"),
-        execution_report: {
-          pending: true,
-          unknown: true,
-          filled: 0,
-          partial: 0,
-          missed: 0,
-          rows: [
-            {
-              symbol: "ABC",
-              side: "sell",
-              planned: "10",
-              reference: "100",
-              state: "replacement_pending",
-              outcome: "unknown",
-            },
-          ],
+  mount(
+    {
+      config: cfg,
+      snapshot,
+      events: [],
+      orders: [],
+      plans: [
+        {
+          ...savedPlan("replacement", "blocked"),
+          execution_report: {
+            pending: true,
+            unknown: true,
+            filled: 0,
+            partial: 0,
+            missed: 0,
+            rows: [
+              {
+                symbol: "ABC",
+                side: "sell",
+                planned: "10",
+                reference: "100",
+                state: "replacement_pending",
+                outcome: "unknown",
+              },
+            ],
+          },
         },
-      },
-    ],
-  });
+      ],
+    },
+    undefined,
+    state,
+    "/performance?view=execution",
+  );
   expect(await screen.findByText(/Totals unavailable/)).toBeVisible();
   expect(screen.getByText("replacement pending")).toBeVisible();
   expect(screen.queryByText("Net vs. reference")).toBeNull();

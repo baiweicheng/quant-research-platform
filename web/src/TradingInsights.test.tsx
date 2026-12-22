@@ -85,6 +85,7 @@ it("keeps account vs model and model vs benchmark separate and shows Paper divid
     ok: true,
     json: async () => ({
       name: "Sample",
+      account_key: "test",
       version: "1",
       reviews: ["2026-12-14"],
       missing: ["2026-12-07"],
@@ -99,7 +100,14 @@ it("keeps account vs model and model vs benchmark separate and shows Paper divid
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ModelComparison env="paper" eligible />
+      <ModelComparison
+        revision="1"
+        accountKey="test"
+        env="paper"
+        eligible
+        period="All"
+        accountStart={view.start}
+      />
     </QueryClientProvider>,
   );
   expect(fetch).not.toHaveBeenCalled();

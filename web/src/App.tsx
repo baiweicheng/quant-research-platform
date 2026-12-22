@@ -40,7 +40,7 @@ import {
 } from "./snapshots";
 import PaperWorkspace, {
   TradingEnvironment,
-  PaperPerformance,
+  useEnvironment,
   PaperWeekly,
   useDailyPaperPerformance,
   usePaperCash,
@@ -50,12 +50,20 @@ import {
   FundamentalDetails,
   SignalAudit,
 } from "./Fundamentals";
-import type { Review, State, Strategy } from "./types";
+import {
+  AccountPerformance,
+  AccountSwitch,
+  PerformancePage,
+  type RangeProps,
+} from "./Performance";
+import { performancePath } from "./TradingReports";
+import type { Period, Review, State, Strategy } from "./types";
 import ResearchManager, { DeleteResearchButton } from "./ResearchManager";
 import WorkspaceReset from "./WorkspaceReset";
 
 const tabs = [
   ["/", "Overview"],
+  ["/performance", "Performance"],
   ["/research", "Research"],
   ["/portfolio", "Paper"],
   ["/live", "Live"],
@@ -69,6 +77,7 @@ export default function App() {
   const [dialog, setDialog] = useState<"backtest" | "review" | null>(null);
   const [strategy, setStrategy] = useState<string>();
   const [info, setInfo] = useState<Strategy | null>(null);
+  const [period, setPeriod] = useState<Period>("All");
   const [toast, setToast] = useState("");
   const query = useQuery({
     queryKey: ["state"],
@@ -86,6 +95,21 @@ export default function App() {
   const route = tabs.some(([path]) => path === location.pathname)
     ? location.pathname
     : "/";
+  const monitoring = route === "/" || route === "/performance";
+  const account =
+    monitoring &&
+    new URLSearchParams(location.search).get("account") === "paper"
+      ? "paper"
+      : "live";
+  const snapshot =
+    account === "live" ? state?.live_snapshot : state?.account.snapshot;
+  const researchOnly = !state?.live_snapshot && !state?.account.snapshot;
+  function tabPath(path: string) {
+    if (path === "/performance")
+      return performancePath(route === "/portfolio" ? "paper" : account);
+    if (path === "/" && account === "paper") return "/?account=paper";
+    return path;
+  }
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
@@ -120,7 +144,7 @@ export default function App() {
           </NavLink>
           <nav aria-label="Main navigation">
             {tabs.map(([path, title]) => (
-              <NavLink end={path === "/"} to={path} key={path}>
+              <NavLink end={path === "/"} to={tabPath(path)} key={path}>
                 {title}
               </NavLink>
             ))}
@@ -129,12 +153,20 @@ export default function App() {
             <span className="status-dot" />
             Local <span className="environment-divider" />
             <Badge>
-              {route === "/live" || (route === "/" && state?.live_snapshot)
-                ? "Live · Real money"
-                : route === "/portfolio" ||
-                    (route === "/" && state?.account.connected)
-                  ? "Paper"
-                  : "Research"}
+              {route === "/performance" &&
+              new URLSearchParams(location.search).get("view") === "compare"
+                ? "Live + Paper"
+                : route === "/live" ||
+                    (monitoring &&
+                      account === "live" &&
+                      !(route === "/" && researchOnly))
+                  ? "Live · Real money"
+                  : route === "/portfolio" ||
+                      (monitoring &&
+                        account === "paper" &&
+                        !(route === "/" && researchOnly))
+                    ? "Paper"
+                    : "Research"}
             </Badge>
           </div>
         </div>
@@ -189,20 +221,29 @@ export default function App() {
                 </button>
               </div>
             )}
-            {route === "/" && (
-              <TradingEnvironment
-                value={state.live_snapshot ? "live" : "paper"}
-                key={state.live_snapshot ? "live" : "paper"}
-              >
-                <Overview
-                  state={state}
-                  onPrepare={() => start("review")}
-                  onResearch={() => navigate("/research")}
-                  onData={() => navigate("/data")}
-                  onPortfolio={() =>
-                    navigate(state.live_snapshot ? "/live" : "/portfolio")
-                  }
-                />
+            {monitoring && (
+              <TradingEnvironment value={account}>
+                {route === "/performance" ? (
+                  <PerformancePage
+                    liveKey={state.live_snapshot?.account_key}
+                    paperKey={state.account.snapshot?.account_key}
+                    accountKey={snapshot?.account_key}
+                    period={period}
+                    setPeriod={setPeriod}
+                  />
+                ) : (
+                  <Overview
+                    period={period}
+                    setPeriod={setPeriod}
+                    state={state}
+                    onPrepare={() => start("review")}
+                    onResearch={() => navigate("/research")}
+                    onData={() => navigate("/data")}
+                    onPortfolio={() =>
+                      navigate(account === "live" ? "/live" : "/portfolio")
+                    }
+                  />
+                )}
               </TradingEnvironment>
             )}
             {route === "/research" && (
@@ -265,14 +306,19 @@ function Overview({
   onResearch,
   onData,
   onPortfolio,
-}: {
+  period,
+  setPeriod,
+}: RangeProps & {
   state: State;
   onPrepare: () => void;
   onResearch: () => void;
   onData: () => void;
   onPortfolio: () => void;
 }) {
-  const snapshot = state.live_snapshot ?? state.account.snapshot;
+  const { env, label, live } = useEnvironment();
+  const snapshot = live ? state.live_snapshot : state.account.snapshot;
+  const researchOnly = !state.live_snapshot && !state.account.snapshot;
+  const navigate = useNavigate();
   const connected = !!snapshot;
   const latest = state.reviews[0];
   const cash = usePaperCash(snapshot);
@@ -286,29 +332,37 @@ function Overview({
           <h1>
             Your week, in focus<span>.</span>
           </h1>
+          <AccountSwitch />
         </div>
         <div className="portfolio-value">
           <span>
-            {connected
-              ? state.live_snapshot
-                ? "Live portfolio value"
-                : "Paper portfolio value"
-              : "Planning capital"}{" "}
+            {researchOnly ? "Planning capital" : label + " portfolio value"}{" "}
             <Badge>USD</Badge>
           </span>
           <strong>
-            {money(snapshot?.equity ?? state.account.planning_capital)}
+            {snapshot
+              ? money(snapshot.equity)
+              : researchOnly
+                ? money(state.account.planning_capital)
+                : "—"}
           </strong>
           <small>
             {connected
-              ? `${state.live_snapshot ? "Live" : "Paper"} · ${snapshot?.source ?? "Alpaca"} · last synced ${new Date(snapshot!.checked_at).toLocaleString()}`
-              : "Research only · No brokerage account connected"}
+              ? `${label} · ${snapshot?.source ?? "Alpaca"} · last synced ${new Date(snapshot!.checked_at).toLocaleString()}`
+              : researchOnly
+                ? "Research only · No brokerage account connected"
+                : "No " + env + " snapshot yet"}
           </small>
           <MarginStatus {...cash} />
         </div>
       </div>
       {connected ? (
-        <PaperPerformance />
+        <AccountPerformance
+          summary
+          accountKey={snapshot.account_key}
+          period={period}
+          setPeriod={setPeriod}
+        />
       ) : (
         <section className="card overview-performance">
           <MetricStrip account />
@@ -317,18 +371,27 @@ function Overview({
               <Activity size={25} />
             </span>
             <div>
-              <h3>Paper performance</h3>
-              <p>Account returns appear after paper trading is connected.</p>
+              <h3>{label} performance</h3>
+              <p>Connect or refresh the {env} account to see returns here.</p>
             </div>
-            <button className="button small secondary" onClick={onResearch}>
-              Explore research <ArrowUpRight size={14} />
+            <button
+              className="button small secondary"
+              onClick={researchOnly ? onResearch : onPortfolio}
+            >
+              {researchOnly
+                ? "Explore research"
+                : "Open " + label + " portfolio"}{" "}
+              <ArrowUpRight size={14} />
             </button>
           </div>
         </section>
       )}
       <div className="overview-grid">
         {connected ? (
-          <PaperWeekly onPortfolio={onPortfolio} />
+          <PaperWeekly
+            key={env + snapshot.account_key}
+            onPortfolio={onPortfolio}
+          />
         ) : (
           <section className="weekly-card">
             <div className="weekly-overline">
@@ -352,7 +415,14 @@ function Overview({
             <div className="weekly-bottom">
               <button
                 className="button light"
-                onClick={latest ? onPortfolio : onPrepare}
+                onClick={
+                  latest
+                    ? () =>
+                        navigate(
+                          "/portfolio?review=" + encodeURIComponent(latest.id),
+                        )
+                    : onPrepare
+                }
               >
                 {latest ? "View allocation review" : "Prepare weekly review"}
                 <ArrowRight size={16} />

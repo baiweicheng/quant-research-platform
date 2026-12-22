@@ -31,7 +31,7 @@ For frontend development, run `npm --prefix web run dev` alongside the Python se
 6. Use **Research → Validation** for a frozen hypothesis, chronological windows, sensitivity trials and a one-time final-test reservation.
 7. For actual paper operation, follow the account/approval sequence below.
 
-A fresh workspace opens without a dataset. Account metrics appear once paper-account history is available.
+A fresh workspace opens without a dataset. Overview defaults to Live and can switch to Paper. Open [Performance](docs/TRADING_PERFORMANCE.md) for returns, calendar, risk, attribution, execution and matched Live vs. Paper results.
 
 ## Supported workflows
 

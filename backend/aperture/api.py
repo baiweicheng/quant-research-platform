@@ -437,6 +437,12 @@ def create_app(
 
         return retire(store, identifier)
 
+    @app.get("/api/performance/compare")
+    def compare_accounts(period: str = "All"):
+        from .performance_monitor import compare_accounts
+
+        return compare_accounts(store, period)
+
     trading_routes(app, store)
     trading_routes(app, store.live())
 
@@ -732,6 +738,18 @@ def trading_routes(app, store):
 
             return display_state(store, state)
         return state
+
+    @router.get("/performance/monitor")
+    def performance_monitor(period: str = "All"):
+        from .performance_monitor import analyze
+
+        return analyze(store, period)
+
+    @router.post("/performance/attribution")
+    def attribution(start: date, end: date):
+        from .performance_attribution import attribute
+
+        return attribute(store, str(start), str(end))
 
     @router.post("/performance/model")
     def compare_model():

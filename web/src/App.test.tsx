@@ -118,6 +118,9 @@ it("shows the current broker debit on Overview and Portfolio until cash recovers
   );
 
   render(wrapper(<App />, client));
+  expect(await screen.findByText("No live snapshot yet")).toBeVisible();
+  expect(screen.queryByText("Paper portfolio value")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Paper" }));
   expect(await screen.findByText("Margin in use · $123.45")).toBeVisible();
   await userEvent.click(screen.getByRole("link", { name: "Paper" }));
   expect(await screen.findByText("Margin in use · $123.45")).toBeVisible();
@@ -593,4 +596,61 @@ it("queues SEC enrichment for the chosen saved dataset through Data", async () =
     (c) => c[0] === "/api/fundamentals/prices",
   );
   expect(call).toBeDefined();
+});
+
+it("starts with Live, keeps the chosen account in Performance and leaves trading controls out", async () => {
+  const makeSnapshot = (account_key: string, equity: string) => ({
+    account_key,
+    equity,
+    checked_at: "2026-11-27T21:00:00Z",
+    cash: equity,
+    buying_power: equity,
+    spendable_cash: equity,
+    unsettled_sales: "0",
+    issues: [],
+    positions: [],
+    open_orders: [],
+  });
+  const live = makeSnapshot("funded", "2567"),
+    paper = makeSnapshot("simulated", "9876");
+  const fetcher = vi.fn(async (path: string) => {
+    const snapshot = path.startsWith("/api/live") ? live : paper;
+    const body =
+      path === "/api/state"
+        ? {
+            ...state,
+            live_snapshot: live,
+            account: {
+              ...state.account,
+              connected: true,
+              mode: "paper",
+              snapshot: paper,
+            },
+          }
+        : path.endsWith("/cash")
+          ? snapshot
+          : { snapshot, plans: [], orders: [], events: [] };
+    return { ok: true, json: async () => body };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(wrapper(<App />));
+  expect(await screen.findByText("$2,567.00")).toBeVisible();
+  expect(screen.queryByText("Attribution")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Paper" }));
+  expect(await screen.findByText("$9,876.00")).toBeVisible();
+  await userEvent.click(
+    await screen.findByRole("link", { name: "View performance" }),
+  );
+  expect(screen.getByRole("button", { name: "Paper" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Execution" }));
+  expect(await screen.findByText("Paper execution")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Live" }));
+  expect(await screen.findByText("Live execution")).toBeVisible();
+  expect(screen.queryByText("Paper execution")).toBeNull();
+  expect(fetcher.mock.calls.some(([path]) => path.includes("/actions/"))).toBe(
+    false,
+  );
 });
