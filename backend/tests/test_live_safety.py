@@ -685,3 +685,65 @@ def test_adjustments_require_evidence_for_every_changed_listing(mixed, symbol):
             json={"acknowledge": True, "reference": both["reference"]},
         ).is_success
         assert trading.plan(live, plan["id"])["state"] == "complete"
+
+
+@pytest.mark.parametrize("status", ["difference", "unavailable", "match"])
+def test_advice_never_gates_adjustment_confirmation(mixed, monkeypatch, status):
+    from types import SimpleNamespace
+
+    live, client, _, broker, plan, opening = mixed
+    assert submit(client, plan["id"]).is_success
+    broker.at = opening
+    broker.fill_all(D(100))
+    broker.held["AAPL"] *= 2
+    if status == "difference":
+        broker.held["AAPL"] -= 1
+    split_day = calendar.next_session(date.fromisoformat(plan["execute_session"]))
+    broker.at = calendar.available_time(split_day)
+    activities = [
+        {
+            "id": "split",
+            "activity_type": "SSP",
+            "date": str(split_day),
+            "symbol": "AAPL",
+        }
+    ]
+    activities.extend(
+        {
+            "activity_type": "FILL",
+            "transaction_time": opening.isoformat(),
+            "order_id": order["id"],
+            "symbol": order["symbol"],
+        }
+        for order in broker.book.values()
+    )
+    snapshot = broker.snapshot
+    broker.snapshot = lambda: {**snapshot(), "broker_activities": activities}
+
+    def prices(store, rows, assets):
+        if status == "unavailable":
+            raise ResearchError("Offline")
+        return {"AAPL": {row["session"]: SimpleNamespace(split=2) for row in rows}}
+
+    monkeypatch.setattr("aperture.split_advice.verified_prices", prices)
+    staging.fill_check(live, broker, performance=False)
+    check = live.preference("paper_fill_check")
+    reference = check["adjustment_review"]["reference"]
+    response = client.post(
+        "/api/live/adjustments/split-advice", params={"reference": reference}
+    )
+    assert response.json()[0]["status"] == status
+    assert (
+        client.post(
+            "/api/paper/adjustments/split-advice", params={"reference": reference}
+        ).json()
+        == []
+    )
+    assert live.preference("paper_fill_check") == check
+    assert trading.plan(live, plan["id"])["state"] == "waiting_reconciliation"
+    assert client.post(
+        "/api/live/adjustments/confirm",
+        json={"reference": reference, "acknowledge": True},
+    ).is_success
+    assert trading.plan(live, plan["id"])["state"] == "complete"
+    assert len(broker.submissions) == 2

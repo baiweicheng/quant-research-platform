@@ -3401,3 +3401,138 @@ main > .card + .disclosure-card {
     flex-basis: 21%;
   }
 }
+
+/* Weekly review and current exposure share the trading page's disclosures. */
+#paper-positions > .disclosure-card {
+  margin: 0 clamp(0.75rem, 2vw, 1.6rem) 1rem;
+  box-shadow: none;
+}
+.weekly-caption,
+.weekly-insights,
+.split-advice {
+  color: #425e50;
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.weekly-caption {
+  margin: 0.8rem 1.4rem;
+}
+.weekly-insights > p {
+  margin: 0 0 0.7rem;
+}
+.weekly-explanation,
+.exposure-row {
+  display: grid;
+  align-items: baseline;
+  gap: 0.7rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid #e3ebe4;
+}
+.weekly-explanation {
+  grid-template-columns: minmax(6.5rem, 22%) minmax(0, 1fr);
+}
+.weekly-explanation strong,
+.exposure-row strong {
+  color: #173a2c;
+}
+.weekly-explanation span,
+.weekly-explanation p,
+.exposure-row small {
+  color: #566e62;
+  font-size: 0.83rem;
+  margin: 0;
+}
+.weekly-explanation > div:first-child span,
+.exposure-row small {
+  display: block;
+}
+.exposure-row {
+  grid-template-columns:
+    minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 1fr)
+    minmax(0, 1fr);
+}
+.exposure-bar {
+  height: 6px;
+  position: relative;
+  align-self: center;
+  background: #e7ede9;
+  border-radius: 4px;
+}
+.exposure-bar span {
+  display: block;
+  height: 100%;
+  background: #468367;
+  border-radius: inherit;
+}
+.exposure-bar span.exposure-over {
+  background: #bf6a32;
+}
+.exposure-bar i {
+  position: absolute;
+  top: -4px;
+  height: 14px;
+  width: 2px;
+  background: #1a352c;
+  transform: translateX(-50%);
+}
+.split-advice .text-link {
+  display: block;
+}
+.exposure-row > div:not(:first-child) {
+  text-align: right;
+}
+.exposure-list h4 {
+  color: #254e3e;
+  font-weight: 650;
+  margin: 1rem 0 0.35rem;
+}
+.exposure-row .policy-warning,
+.exposure-row .policy-warning small,
+.split-advice .policy-warning {
+  color: #914216;
+  font-weight: 650;
+}
+.split-advice {
+  background: #fff;
+  padding: 0.875rem 1rem;
+  border: 1px solid #dce6df;
+  border-radius: 9px;
+  margin: 0.8rem 0;
+}
+.split-advice > div {
+  border-top: 1px solid #e3ebe4;
+  margin: 0.5rem 0;
+  padding-top: 0.5rem;
+}
+.split-advice p {
+  margin: 0.2rem 0;
+}
+@media (max-width: 540px) {
+  .weekly-explanation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+  .weekly-explanation > div:first-child span {
+    display: inline;
+    margin-left: 0.55rem;
+  }
+  .exposure-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+  }
+  .exposure-row > div:first-child {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: space-between;
+  }
+  .exposure-bar {
+    grid-column: 1 / -1;
+    margin: 0.4rem 0;
+  }
+  .exposure-row > div:nth-child(3) {
+    text-align: left;
+  }
+}

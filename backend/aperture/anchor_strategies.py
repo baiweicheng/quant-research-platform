@@ -450,9 +450,14 @@ class AnchorStrategy(WeeklyMarket):
             weight_scales={s: Decimal(str(scales.get(s, 1))) for s in order},
         )
         if self.identifier != OLS_TRACKER:
+            # Keep ranks for departures in trading reviews only. Research
+            # retains its compact target-only audit and identical allocation.
+            reviewed = set(targets)
+            if paper_labels is not None:
+                reviewed.update(previous_targets)
             for field in ("size_ranks", "yield_ranks"):
                 audit[field] = {
-                    s: rank for s, rank in audit[field].items() if s in targets
+                    s: rank for s, rank in audit[field].items() if s in reviewed
                 }
             audit["net_share_reduction"] = {
                 s: {

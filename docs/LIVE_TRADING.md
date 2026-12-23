@@ -33,6 +33,8 @@ Open **Performance → Live → Returns** for [drawdown versus SPY and the model
 
 ### Plan reports
 
+Open **Weekly review → Why the portfolio changed** for the evidence behind changes since the prior completed review. **Current positions → Portfolio drift** compares the full account snapshot with the last completed targets. [Weekly reports and calculations](PAPER_TRADING.md#weekly-changes-split-checks-and-drift)
+
 **Live → Weekly review** shows a cash stress test and links to the [execution report](PAPER_TRADING.md#cash-stress-test-and-execution-report) in **Performance → Live → Execution**. Check the reserve and potential debit before submission. After the regular session, refresh to see confirmed fills, differences from reference prices, incomplete orders and reconstructed weights. Inspect remaining-trades reviews separately. Opening these reports never stages orders or changes a limit. Verify unresolved fills and actual cash directly at Alpaca.
 
 ## Replacement orders and rejections in 0.23.1
@@ -77,6 +79,8 @@ Targets use actual broker equity, up to 20 listings, a 6% target cap per issuer,
 During cancellation, Aperture looks up missing orders by client reference and, if needed, by known broker ID. Check any unresolved order directly at Alpaca. A missing entry in the open list does not confirm cancellation.
 
 Even after Stop, unresolved full or partial fills must reconcile with cash and holdings before a new review, Live dry run or submission. Each changed holding needs fresh broker evidence naming that symbol before you can confirm a share adjustment. Verify the quantities and cash amounts yourself at Alpaca. Aperture does not infer a split ratio or a successor ticker from an activity label.
+
+For pending split adjustments, **Split quantity check** independently compares expected shares with Alpaca using verified market data. Check any difference at the broker, including cash in lieu. The check is advisory only. It cannot confirm an adjustment, change permissions or block the workflow, even when data is unavailable.
 
 ## Running both accounts
 

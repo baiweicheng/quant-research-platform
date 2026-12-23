@@ -743,6 +743,12 @@ def trading_routes(app, store):
             return display_state(store, state)
         return state
 
+    @router.post("/adjustments/split-advice")
+    def adjustment_advice(reference: str):
+        from .split_advice import split_advice
+
+        return split_advice(store, reference)
+
     @router.get("/performance/monitor")
     def performance_monitor(period: str = "All"):
         from .performance_monitor import analyze

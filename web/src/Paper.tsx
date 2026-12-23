@@ -41,6 +41,7 @@ import {
   performancePath,
   type ReviewReports,
 } from "./TradingReports";
+import { WeeklyChanges, PortfolioDrift, SplitAdvice } from "./WeeklyInsights";
 import { LiveRehearsal } from "./TradingInsights";
 import { SignalAudit } from "./Fundamentals";
 import type { AccountCash, Decision, Run, State, Strategy } from "./types";
@@ -55,6 +56,7 @@ export type PaperSnapshot = AccountCash & {
   recent_funding_reserve?: string;
   issues: string[];
   positions: {
+    asset_id?: string;
     symbol: string;
     qty: string;
     market_value: string;
@@ -89,6 +91,8 @@ type Config = {
   funding_policy?: "cash_only" | "paper_margin" | "live_staging";
 };
 export type Plan = ReviewReports & {
+  config_hash?: string;
+  asset_ids?: Record<string, string>;
   account_key?: string;
   id: string;
   state: string;
@@ -1154,6 +1158,15 @@ export default function PaperWorkspace({ state }: { state: State }) {
               </span>
             ))}
           </p>
+          {adjustment.activities.some((a) =>
+            ["SSP", "SPLIT"].includes(a.activity_type),
+          ) && (
+            <SplitAdvice
+              env={env}
+              reference={adjustment.reference}
+              account={snap?.account_key}
+            />
+          )}
           <label className="check-label">
             <input
               type="checkbox"
@@ -1840,6 +1853,15 @@ export default function PaperWorkspace({ state }: { state: State }) {
                     submissions.
                   </Notice>
                 )}
+                {!p.hidden_strategy &&
+                  !p.catch_up &&
+                  p.account_key === snap?.account_key && (
+                    <WeeklyChanges
+                      key={"why-" + p.id}
+                      plan={p}
+                      plans={data?.plans ?? []}
+                    />
+                  )}
                 <PlanPreview key={`preview-${p.id}`} plan={p} />
                 {p.execution_report !== undefined && (
                   <a
@@ -2026,6 +2048,13 @@ export default function PaperWorkspace({ state }: { state: State }) {
             </div>
             <Badge>{snap.positions.length} positions</Badge>
           </div>
+          {cfg && (
+            <PortfolioDrift
+              snapshot={snap}
+              plans={data?.plans ?? []}
+              hash={cfg.hash}
+            />
+          )}
           {snap.positions.length ? (
             <div
               className="table-scroll"

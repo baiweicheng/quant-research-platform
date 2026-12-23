@@ -1952,6 +1952,11 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
     assert set(draft["sleeve_targets"]["anchors"]) == model.anchors
     assert set(draft["sleeve_targets"]["satellites"]) == model.satellites
     broker.held = {s: D(1) for s in list(expected)[1:]}
+    # Keep the ranks of eligible non-target holdings for the exit explanation.
+    if identifier == domain.FASTER_ROTATION:
+        broker.held.update(
+            {s: D(1) for s in research.sectors if s not in expected and s != "SPY"}
+        )
     following = date(2025, 7, 3)
     broker.at = calendar.available_time(following)
     current.update(coverage_start=str(following), captured_at=broker.at.isoformat())
@@ -1974,5 +1979,8 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
 
     monkeypatch.setattr(AnchorStrategy, "decision", verify)
     again = prepared((Store(store.path), broker, cfg))
+    if identifier == domain.FASTER_ROTATION:
+        exits = broker.held.keys() - {t["symbol"] for t in again["targets"]}
+        assert exits and exits <= again["factor_coverage"]["size_ranks"].keys()
     assert again["execute_session"] == "2025-07-07"
     assert not broker.submissions
