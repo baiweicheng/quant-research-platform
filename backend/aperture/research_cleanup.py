@@ -282,6 +282,18 @@ def preview(store, targets):
 
 def record_exposures(db, job_ids, trial_ids):
     # Deleting a report must never turn an already explored period unseen.
+    covered = set()
+    for identifier in trial_ids:
+        row = db.execute(
+            "SELECT summary,created_at,job_id FROM trials WHERE id=?", (identifier,)
+        ).fetchone()
+        s = json.loads(row[0])
+        if s.get("start") and s.get("end"):
+            covered.add((row["job_id"], s["start"], s["end"]))
+            db.execute(
+                "INSERT OR IGNORE INTO research_exposures VALUES (?,?,?,?,?)",
+                (identifier, "trial", s["start"], s["end"], row[1]),
+            )
     for identifier in job_ids:
         row = db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone()
         p = json.loads(row["payload"])
@@ -291,31 +303,18 @@ def record_exposures(db, job_ids, trial_ids):
                 "SELECT body FROM protocols WHERE id=?", (p.get("protocol_id"),)
             ).fetchone()
             if owner:
-                owner = json.loads(owner[0])
-                start = (
-                    owner["holdout_start"]
-                    if p.get("phase") == "holdout"
-                    else owner["start"]
-                )
-                end = (
-                    owner["end"]
-                    if p.get("phase") == "holdout"
-                    else owner["development_end"]
-                )
+                from .experiments import validation_period
+
+                start, end = validation_period(json.loads(owner[0]), p.get("phase"))
         if row["kind"] in {"backtest", "validation"} and start and end:
+            # Keep the job for workspace totals, but count its trials alone
+            # for overlap when a retained trial covers the full phase.
+            kind = row["kind"]
+            if kind == "validation" and (identifier, start, end) in covered:
+                kind = "validation_with_trials"
             db.execute(
                 "INSERT OR IGNORE INTO research_exposures VALUES (?,?,?,?,?)",
-                (identifier, row["kind"], start, end, row["created_at"]),
-            )
-    for identifier in trial_ids:
-        row = db.execute(
-            "SELECT summary,created_at FROM trials WHERE id=?", (identifier,)
-        ).fetchone()
-        s = json.loads(row[0])
-        if s.get("start") and s.get("end"):
-            db.execute(
-                "INSERT OR IGNORE INTO research_exposures VALUES (?,?,?,?,?)",
-                (identifier, "trial", s["start"], s["end"], row[1]),
+                (identifier, kind, start, end, row["created_at"]),
             )
 
 

@@ -581,3 +581,68 @@ def test_backtest_api_rejects_current_membership_dataset_before_queuing(
             json={"dataset_id": "paper-u", "strategy_id": "momentum"},
         )
         assert review.status_code == 202
+
+
+@pytest.mark.parametrize("phase", ["development", "holdout"])
+@pytest.mark.parametrize("state", ["queued", "running", "interrupted", "complete"])
+def test_validation_exposure_before_first_trial(momentum_experiment, phase, state):
+    store, _, data = momentum_experiment
+    first = create(store, data)
+    job = enqueue(store, first["id"], "development")
+    if phase == "holdout":
+        assert process_one(store) and store.jobs()[0]["state"] == "complete"
+        job = enqueue(store, first["id"], "holdout", True)
+        second = {**data, "name": "Overlapping test"}
+    else:
+        second = {
+            **data,
+            "name": "Earlier test",
+            "holdout_start": "2024-03-01",
+            "end": "2024-07-31",
+        }
+    if state in {"running", "interrupted"}:
+        assert store.claim()["id"] == job["id"]
+        if state == "interrupted":
+            store.recover()
+    elif state == "complete":
+        assert process_one(store) and store.jobs()[0]["state"] == "complete"
+    if state in {"queued", "running"}:
+        with pytest.raises(ResearchError, match="queued or running validation"):
+            create(store, second)
+        if state == "queued":
+            assert process_one(store) and store.jobs()[0]["state"] == "complete"
+        else:
+            store.recover()
+    saved = create(store, second)
+    if state in {"running", "interrupted"}:
+        assert saved["prior_exposures"] == [job["id"]]
+    else:
+        overlapping = [
+            t["id"]
+            for t in history(store, first["id"])
+            if t["start"] <= saved["end"] and t["end"] >= saved["holdout_start"]
+        ]
+        assert overlapping and saved["prior_exposures"] == sorted(overlapping)
+    assert saved["holdout_label"] == "Previously explored period"
+
+
+def test_existing_queue_respects_later_holdout_on_worker_start(momentum_experiment):
+    store, _, data = momentum_experiment
+    first = create(store, data)
+    enqueue(store, first["id"], "development")
+    # Simulate a conflicting reservation persisted by a previous release.
+    other = {
+        **first,
+        "id": "older-conflict",
+        "holdout_start": "2024-05-01",
+        "end": "2024-07-31",
+    }
+    with store.connect() as db:
+        db.execute(
+            "INSERT INTO protocols (id,created_at,body) VALUES (?,?,?)",
+            (other["id"], other["created_at"], json.dumps(other)),
+        )
+    assert process_one(store)
+    assert store.jobs()[0]["state"] == "failed"
+    assert "locked holdout" in store.jobs()[0]["message"]
+    assert not history(store, first["id"])

@@ -375,3 +375,49 @@ def test_incomplete_receipt_blocks_attribution_before_price_request(tmp_path):
     store.set_preference(key, archive)
     result = attribution.attribute(store, "2026-01-02", "2026-06-30")
     assert "disagree" in result["issue"] and "stocks" not in result
+
+
+@pytest.mark.parametrize("kind", ["SSP", "SPLIT"])
+@pytest.mark.parametrize("factor", [D(2), D("0.5")])
+def test_split_activity_uses_market_factor_exactly_once(
+    tmp_path, monkeypatch, kind, factor
+):
+    from dataclasses import replace
+
+    live = Store(tmp_path / "split.sqlite").live()
+    marks = synthetic(live)
+    key, report = monitor.history(live)
+    archive_key = "paper_equity_archive_" + key
+    archive = live.preference(archive_key)
+    monkeypatch.setattr(attribution, "verified_prices", lambda *args: marks)
+
+    def calculate():
+        return attribution.attribute(live, report["start"], report["end"])
+
+    before = calculate()
+    split_day = "2026-02-02"
+    archive["activities"]["split"] = {
+        "id": "split",
+        "activity_type": kind,
+        "date": split_day,
+        "symbol": "ABC",
+    }
+    live.set_preference(archive_key, archive)
+    assert "Cannot verify" in calculate()["issue"]
+    for day, b in list(marks["ABC"].items()):
+        if day >= split_day:
+            marks["ABC"][day] = replace(
+                b,
+                split=factor if day == split_day else D(1),
+                open=b.open / factor,
+                high=b.high / factor,
+                low=b.low / factor,
+                close=b.close / factor,
+            )
+    assert calculate()["stocks"] == before["stocks"]
+    archive["activities"]["split"]["symbol"] = None
+    live.set_preference(archive_key, archive)
+    assert "Missing stock split symbol" in calculate()["issue"]
+    archive["activities"]["split"]["activity_type"] = "SSO"
+    live.set_preference(archive_key, archive)
+    assert "Verify the SSO" in calculate()["issue"]

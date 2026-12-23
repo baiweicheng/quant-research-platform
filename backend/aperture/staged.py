@@ -356,7 +356,7 @@ def update_fill_check(store, snapshot, saved, batches):
         UNCERTAIN,
         set_state,
     )
-    from .paper_adjustments import differences, proposed_review
+    from .paper_adjustments import fill_issue, last_filled_batch, proposed_review
 
     latest_batch = next(
         (p["id"] for p in batches if any(o["plan_id"] == p["id"] for o in saved)), None
@@ -370,15 +370,15 @@ def update_fill_check(store, snapshot, saved, batches):
     counts = {}
     for o in latest_orders:
         counts[o["state"]] = counts.get(o["state"], 0) + 1
+    baseline = last_filled_batch(batches, saved)
     for p in batches:
         if not is_market_batch(p.get("config", {})):
             continue
         own = [o for o in saved if o["plan_id"] == p["id"]]
         if p["state"] in ("complete", "prepared") or not own:
             continue
-        if any(o["state"] in TERMINAL - {"filled"} for o in own):
-            if p["state"] in ("stopped", "expired", "superseded"):
-                continue
+        ended = any(o["state"] in TERMINAL - {"filled"} for o in own)
+        if ended and p["state"] not in ("stopped", "expired", "superseded"):
             set_state(
                 store,
                 p["id"],
@@ -386,41 +386,28 @@ def update_fill_check(store, snapshot, saved, batches):
                 "A staged instruction ended without a full fill. Actual fills are retained. Reconcile before preparing a fresh review.",
                 expected_state=p["state"],
             )
-        elif len(own) == len(p.get("staged_orders", [])) and all(
-            o["state"] == "filled" for o in own
-        ):
-            if any(
-                decimal((o.get("broker") or {}).get("filled_qty", "0")) <= ZERO
-                or decimal((o.get("broker") or {}).get("filled_avg_price") or "0")
-                <= ZERO
-                for o in own
+        # Compare only the latest executed batch against current holdings.
+        # Earlier reconciled partial fills are already in the next starting account.
+        if p is not baseline or any(o["state"] not in TERMINAL for o in own):
+            continue
+        complete = not ended and len(own) == len(p.get("staged_orders", []))
+        if issue := fill_issue(store, p, own, snapshot):
+            issues.append(issue)
+            if complete and p["state"] not in (
+                "blocked",
+                "stopped",
+                "expired",
+                "superseded",
             ):
-                issues.append(
-                    "A filled order lacks a positive confirmed quantity/price. Reconcile broker details before continuing."
+                set_state(
+                    store,
+                    p["id"],
+                    "waiting_reconciliation",
+                    issue,
+                    expected_state=p["state"],
                 )
-                if p["state"] not in ("blocked", "stopped", "expired", "superseded"):
-                    set_state(
-                        store,
-                        p["id"],
-                        "waiting_reconciliation",
-                        issues[-1],
-                        expected_state=p["state"],
-                    )
-                continue
-            cash, positions = differences(store, p, own, snapshot)
-            if positions or abs(cash) > ONE:
-                issues.append(
-                    "Filled orders do not yet reconcile to actual cash/positions. Refresh before another rebalance."
-                )
-                if p["state"] not in ("blocked", "stopped", "expired", "superseded"):
-                    set_state(
-                        store,
-                        p["id"],
-                        "waiting_reconciliation",
-                        issues[-1],
-                        expected_state=p["state"],
-                    )
-                continue
+            continue
+        if complete:
             set_state(
                 store,
                 p["id"],
@@ -545,6 +532,7 @@ def _execute(store, p, broker, at):
         reconcile,
         require_runnable_plan,
         set_state,
+        still_active,
         verify_asset,
     )
 
@@ -577,6 +565,10 @@ def _execute(store, p, broker, at):
         if 0 < count < len(intended)
         else fill_check(store, broker, performance=False)
     )
+    if not count:
+        from .paper_adjustments import require_reconciled
+
+        require_reconciled(store, snap)
     cfg = configuration(store)
     allowed = approval(store, cfg, snap)
     if not cfg or cfg["hash"] != p["config_hash"] or cfg["paused"] or not allowed:
@@ -622,6 +614,10 @@ def _execute(store, p, broker, at):
     if any(o["state"] in TERMINAL - {"filled"} for o in own):
         raise ResearchError(
             "A broker order failed or expired. Actual partial fills remain; prepare a fresh review after reconciliation."
+        )
+    if any(o["state"] not in ACCEPTED for o in own):
+        raise ReconciliationPending(
+            "A prior order no longer has confirmed acceptance. Check cancellation or replacement status before continuing."
         )
     actual = {
         r["symbol"]: decimal(r["qty"])
@@ -744,9 +740,13 @@ def _execute(store, p, broker, at):
             require_service(store)
         except ResearchError as error:
             raise SubmissionNotSent(str(error)) from error
-        if configuration(store) != cfg or not approval(store, cfg, snap):
+        if (
+            configuration(store) != cfg
+            or approval(store, cfg, snap) != allowed
+            or not still_active(store, p)
+        ):
             raise SubmissionNotSent(
-                "Paper settings or approval changed before submission."
+                "Paper settings, approval or plan changed before submission."
             )
 
     def save_receipt(state, response):

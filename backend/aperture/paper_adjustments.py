@@ -69,6 +69,52 @@ def differences(store, p, own, snapshot):
     return cash, deltas
 
 
+def last_filled_batch(batches, saved):
+    """Drafts, unsent instructions and no-fill retries cannot reset the baseline."""
+    filled = {
+        o["plan_id"]
+        for o in saved
+        if o["state"] == "filled"
+        or decimal((o.get("broker") or {}).get("filled_qty") or "0") != ZERO
+    }
+    return next((p for p in batches if p["id"] in filled), None)
+
+
+def fill_issue(store, batch, own, snapshot):
+    for order in own:
+        receipt = order.get("broker") or {}
+        qty = decimal(receipt.get("filled_qty") or "0")
+        if (
+            qty < ZERO
+            or (order["state"] == "filled" and qty == ZERO)
+            or (qty and decimal(receipt.get("filled_avg_price") or "0") <= ZERO)
+        ):
+            return "A filled order lacks a positive confirmed quantity/price. Reconcile broker details before continuing."
+    cash, positions = differences(store, batch, own, snapshot)
+    if positions or abs(cash) > ONE:
+        return "Filled orders do not yet reconcile to actual cash/positions. Refresh before another rebalance."
+    return None
+
+
+def require_reconciled(store, snapshot):
+    """Recompute from durable receipts, including stopped or partially filled plans."""
+    from .paper import account_orders, plans
+    from .staged import is_market_batch
+
+    batches = plans(store)
+    saved = account_orders(store, snapshot["account_key"], batches=batches)
+    if any(o["state"] not in TERMINAL | {"planned"} for o in saved):
+        raise ResearchError(
+            "Unresolved Aperture orders remain. Refresh or cancel pending orders, or review an uncertain client reference in the order lifecycle."
+        )
+    batch = last_filled_batch(batches, saved)
+    if batch and batch["state"] != "complete" and is_market_batch(batch["config"]):
+        own = [o for o in saved if o["plan_id"] == batch["id"]]
+        if issue := fill_issue(store, batch, own, snapshot):
+            raise ResearchError(issue)
+    return saved
+
+
 def proposed_review(store, snapshot, saved, batches):
     try:
         return _proposed_review(store, snapshot, saved, batches)
@@ -87,7 +133,7 @@ def _proposed_review(store, snapshot, saved, batches):
     ):
         return None
     account_plans = [p for p in batches if p["account_key"] == snapshot["account_key"]]
-    p = account_plans[0] if account_plans else None
+    p = last_filled_batch(account_plans, saved)
     if any(
         row["state"] not in FINAL | {"waiting_reconciliation", "broker_staged"}
         for row in account_plans
@@ -160,17 +206,24 @@ def _proposed_review(store, snapshot, saved, batches):
                     for a in rows
                     if a["activity_type"] not in FUNDING_TYPES | {"FILL"}
                     and a.get("id") not in used_ids
+                    and a.get("id") not in prior
                     and a.get("date")
-                    and date.fromisoformat(a["date"][:10]) >= baseline.date()
+                    and baseline.date()
+                    <= date.fromisoformat(a["date"][:10])
+                    <= observed.date()
                 ]
                 evidence.extend(deposits)
                 corporate = [
                     a for a in evidence if a["activity_type"] in CORPORATE_ACTIVITY
                 ]
-                if positions and not corporate:
-                    return None
-                named = {a["symbol"] for a in corporate if a.get("symbol")}
-                if positions and named and not named.intersection(positions):
+                # A name change alone cannot explain a change in share count.
+                # Never infer a second security from a single named action.
+                named = {
+                    a["symbol"]
+                    for a in corporate
+                    if a.get("symbol") and a["activity_type"] != "NC"
+                }
+                if positions.keys() - named:
                     return None
                 # Cash is tied to the amounts on the actual broker receipts.
                 total = sum(

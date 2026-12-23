@@ -378,7 +378,11 @@ def create_app(
         hidden = {p["id"] for p in saved if p["strategy_id"] in HIDDEN_STRATEGIES}
         with store.connect() as db:
             attempts = db.execute(
-                "SELECT count(*) FROM (SELECT id FROM jobs WHERE kind IN ('backtest','validation') UNION SELECT id FROM research_exposures WHERE kind IN ('backtest','validation'))"
+                """SELECT count(*) FROM (
+                       SELECT id FROM jobs WHERE kind IN ('backtest','validation')
+                       UNION SELECT id FROM research_exposures
+                       WHERE kind IN ('backtest','validation','validation_with_trials')
+                   )"""
             ).fetchone()[0]
         return {
             "protocols": [p for p in saved if p["id"] not in hidden],

@@ -81,6 +81,8 @@ Automatic mode uses the same pipeline with matching explicit automatic permissio
 
 If submission remains uncertain, refresh the paper account and check the client reference and account directly at Alpaca. Use **Review uncertain order** in the order lifecycle when Alpaca has no matching record. Aperture requires the same account, repeated absence checks at least 30 seconds apart, a five-minute buffer after the planned DAY execution window, and cash and positions that match confirmed fills. The reviewed client reference stays in history. Prepare a fresh plan for any remaining trades. Contact Alpaca if the reference or account balance is still ambiguous.
 
+**Resume** leaves stopped plans closed. As in [Live](LIVE_TRADING.md#stopping-and-reconciling-a-batch), pending cancellations or replacements block further submissions. Aperture checks missing orders individually during cancellation. Unresolved cash or position differences from full or partial fills still block a new review after Stop. Each changed holding needs fresh corporate action evidence naming that symbol. Verify each quantity directly with the broker.
+
 ## Actual-account reporting
 
 On **Overview**, switch from Live to Paper. The prominent portfolio value is the last reconciled broker equity, with its timestamp. Daily performance is a separate completed-session series. Tracking starts with the first completed session captured for that account; pre-use broker seed history is excluded. Observations accumulate locally, while each refresh requests the latest year from the broker; raw history and activity responses are archived privately. A new account gets a separate baseline and no inherited strategy approval.

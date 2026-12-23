@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 from . import calendar, live, paper, staged
 from .domain import ONE, ZERO, ResearchError, decimal
-from .paper_adjustments import guard
+from .paper_adjustments import guard, require_reconciled
 
 
 def rehearse(store, identifier):
@@ -57,6 +57,7 @@ def _inspect(store, plan, broker):
             store, key, outstanding=True
         ):
             raise ResearchError("Refresh and reconcile outstanding orders first.")
+        require_reconciled(store, snapshot)
         actual = {r["symbol"]: decimal(r["qty"]) for r in snapshot["positions"]}
         if (
             actual != paper.expected_positions(plan, [])

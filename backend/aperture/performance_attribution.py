@@ -201,13 +201,18 @@ def stock_detail(store, rows, start, plans, events):
         raise ResearchError("Missing closes prevent position reconstruction.")
     initial = positions(origin)
     trades = defaultdict(list)
+    splits = set()
     filled_by_order = defaultdict(lambda: ZERO)
     symbols = set(initial)
     for d, e in events:
         if not anchor < d <= end:
             continue
         kind = e["activity_type"]
-        if kind in account.INTERNAL_ACTIONS - {"SPLIT", "CIL"}:
+        if kind in {"SSP", "SPLIT"}:
+            if not e.get("symbol"):
+                raise ResearchError(f"Missing stock split symbol on {d}.")
+            splits.add((e["symbol"], d))
+        elif kind in account.INTERNAL_ACTIONS - {"CIL"}:
             raise ResearchError(
                 f"Verify the {kind} event on {d} before attributing stock gains."
             )
@@ -296,6 +301,11 @@ def stock_detail(store, rows, start, plans, events):
                 (e["order_id"], day, e["symbol"], e["side"])
             )
     prices = verified_prices(store, path, ids)
+    # Broker events corroborate the bar. Only replay applies the share factor.
+    for symbol, day in splits:
+        bar = prices.get(symbol, {}).get(day)
+        if not bar or bar.split <= ZERO or bar.split == 1:
+            raise ResearchError(f"Cannot verify the {symbol} stock split on {day}.")
     return replay(path, start, initial, trades, prices, sectors, checkpoints)
 
 

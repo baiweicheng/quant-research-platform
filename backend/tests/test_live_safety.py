@@ -493,3 +493,195 @@ def test_missing_middle_link_cannot_shorten_replacement_chain(
     assert not trading.orders(reopen(), outstanding=True) and not sim.cancellations
     other = Store(live.path) if environment == "live" else Store(live.path).live()
     assert not trading.orders(other) and not other.preference("paper_cancellation")
+
+
+@pytest.mark.parametrize("sent", [0, 1])
+def test_resume_during_clock_read_cannot_revive_stopped_batch(mixed, sent):
+    live, client, _, broker, plan, _ = mixed
+    clock = broker.clock
+
+    def delayed_clock():
+        if len(broker.submissions) == sent:
+            assert client.post("/api/live/actions/stop").is_success
+            assert client.post("/api/live/actions/resume").is_success
+        return clock()
+
+    broker.clock = delayed_clock
+    assert submit(client, plan["id"]).status_code == 422
+    assert len(broker.submissions) == sent
+    assert trading.plan(live, plan["id"])["state"] == "stopped"
+    assert not trading.configuration(live)["paused"]
+    assert any(o["state"] == "not_sent" for o in trading.orders(live))
+
+
+@pytest.mark.parametrize(
+    "status", ["pending_cancel", "pending_replace", "suspended", "unrecognized"]
+)
+def test_unconfirmed_sale_never_funds_next_buy(mixed, status):
+    live, client, _, broker, plan, _ = mixed
+    snapshot = broker.staging_snapshot
+
+    def pending():
+        next(iter(broker.book.values()))["status"] = status
+        return snapshot()
+
+    broker.staging_snapshot = pending
+    assert D(plan["staged_orders"][1]["notional"]) > broker.cash
+    assert submit(client, plan["id"]).status_code == 422
+    assert [o["side"] for o in broker.submissions] == ["sell"]
+    assert trading.plan(live, plan["id"])["state"] == "blocked"
+
+
+@pytest.mark.parametrize(
+    "outcome", ["accepted", "id_only", "canceled", "missing", "wrong_id", "wrong_asset"]
+)
+def test_unlisted_accepted_orders_require_verified_cancellation(mixed, outcome):
+    live, client, _, broker, plan, _ = mixed
+    assert submit(client, plan["id"]).is_success
+    trading.stop(live)
+    views = iter([[], [], list(broker.book.values())])
+    broker.cancellation_view = lambda: (broker.account_key, next(views))
+    find = broker.find_order
+    first, second = broker.book.values()
+    if outcome == "canceled":
+        first["status"] = "canceled"
+
+    def lookup(key):
+        receipt = find(key)
+        if receipt["id"] == first["id"]:
+            if outcome in {"missing", "id_only"}:
+                return None
+            if outcome == "wrong_id":
+                receipt["id"] = "other"
+            if outcome == "wrong_asset":
+                receipt["asset_id"] = "reassigned"
+        return receipt
+
+    broker.find_order = lookup
+    if outcome == "missing":
+        broker.order_by_id = lambda _: None
+    if outcome in {"accepted", "id_only", "canceled"}:
+        trading.cancel_pending(live, broker, expected_account=broker.account_key)
+        assert live.preference("paper_cancellation")["status"] == "confirmed"
+        assert not trading.orders(live, outstanding=True)
+        assert broker.cancellations == (
+            [first["id"]] if outcome != "canceled" else []
+        ) + [second["id"]]
+    else:
+        with pytest.raises(ResearchError):
+            trading.cancel_pending(live, broker, expected_account=broker.account_key)
+        assert broker.cancellations == [second["id"]]
+        assert live.preference("paper_cancellation")["status"] == "attention"
+
+
+@pytest.mark.parametrize("problem", ["cash", "shares", "partial", "missing_price"])
+def test_unreconciled_fills_block_new_reviews_after_stop_and_restart(
+    mixed, monkeypatch, problem
+):
+    from dataclasses import replace
+
+    live, client, clock, broker, plan, opening = mixed
+    assert submit(client, plan["id"]).is_success
+    broker.at = clock.at = opening
+    broker.fill_all(D(100))
+    sell, buy = broker.book.values()
+    if problem == "cash":
+        broker.cash -= D(4)
+    elif problem == "missing_price":
+        sell["filled_avg_price"] = None
+    else:
+        if problem == "partial":
+            buy.update(status="canceled", filled_qty="1")
+            broker.cash += (broker.held["MSFT"] - 1) * 100
+            broker.held["MSFT"] = D(1)
+        broker.held["MSFT"] += 4
+    staging.fill_check(live, broker, performance=False)
+    assert live.preference("paper_fill_check")["issues"]
+    trading.stop(live)
+    live = Store(live.path).live()
+    trading.resume(live)
+    broker.at = clock.at = opening + timedelta(days=5)
+    ds = live.dataset("prices")
+    bars = {
+        s: rows
+        + tuple(
+            replace(rows[-1], session=t, available_at=calendar.available_time(t))
+            for t in calendar.sessions(date(2026, 11, 3), date(2026, 11, 6))
+        )
+        for s, rows in ds.bars.items()
+    }
+    saved = live.save_dataset(
+        replace(ds, id="week-two", digest="second-week", bars=bars), b"second-week", []
+    )
+    monkeypatch.setattr("aperture.bundles.download", lambda *args, **kwargs: saved)
+    session = (live, broker, trading.configuration(live))
+    with pytest.raises(ResearchError, match="reconcile|positive confirmed"):
+        prepared(session)
+    assert len(trading.plans(live)) == 1 and len(broker.submissions) == 2
+    if problem == "cash":
+        broker.cash += D(4)
+    elif problem == "missing_price":
+        return
+    else:
+        broker.held["MSFT"] -= 4
+    staging.fill_check(live, broker, performance=False)
+    assert not live.preference("paper_fill_check")["issues"]
+    new = prepared(session)
+    assert new["id"] != plan["id"]
+    if problem == "partial":
+        # A fresh change after preparation must also fail rehearsal and dispatch.
+        broker.cash -= D(5)
+        checks = client.post(f"/api/live/plans/{new['id']}/rehearse").json()["checks"]
+        assert any(
+            c["label"] == "Account" and "do not yet reconcile" in c["detail"]
+            for c in checks
+        )
+        response = submit(client, new["id"])
+        assert response.status_code == 422 and "do not yet reconcile" in response.text
+        assert len(broker.submissions) == 2
+
+
+@pytest.mark.parametrize("symbol", ["AAPL", None])
+def test_adjustments_require_evidence_for_every_changed_listing(mixed, symbol):
+    live, client, _, broker, plan, opening = mixed
+    assert submit(client, plan["id"]).is_success
+    broker.at = opening
+    broker.fill_all(D(100))
+    broker.held["AAPL"] *= 2
+    rows = [
+        {"id": "split", "activity_type": "SSP", "date": "2026-11-02", "symbol": symbol}
+    ]
+    snapshot = broker.snapshot
+    broker.snapshot = lambda: {**snapshot(), "broker_activities": rows}
+    staging.fill_check(live, broker, performance=False)
+    review = live.preference("paper_fill_check").get("adjustment_review")
+    assert bool(review) == bool(symbol)
+    broker.held["MSFT"] += 4
+    staging.fill_check(live, broker, performance=False)
+    assert "adjustment_review" not in live.preference("paper_fill_check")
+    if review:
+        assert (
+            client.post(
+                "/api/live/adjustments/confirm",
+                json={"acknowledge": True, "reference": review["reference"]},
+            ).status_code
+            == 422
+        )
+    assert trading.plan(live, plan["id"])["state"] == "waiting_reconciliation"
+    if symbol:
+        rows.append(
+            {**rows[0], "id": "rename", "symbol": "MSFT", "activity_type": "NC"}
+        )
+        staging.fill_check(live, broker, performance=False)
+        assert "adjustment_review" not in live.preference("paper_fill_check")
+        broker.held["MSFT"] -= 4
+        broker.held["MSFT"] *= 2
+        rows.append({**rows[0], "id": "second", "symbol": "MSFT"})
+        staging.fill_check(live, broker, performance=False)
+        both = live.preference("paper_fill_check")["adjustment_review"]
+        assert set(both["positions"]) == {"AAPL", "MSFT"}
+        assert client.post(
+            "/api/live/adjustments/confirm",
+            json={"acknowledge": True, "reference": both["reference"]},
+        ).is_success
+        assert trading.plan(live, plan["id"])["state"] == "complete"

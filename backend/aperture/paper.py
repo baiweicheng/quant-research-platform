@@ -1307,12 +1307,10 @@ def prepare(store, job, progress, broker):
         raise ResearchError(
             "Review or stop the current paper plan before preparing another."
         )
+    from .paper_adjustments import require_reconciled
+
     snap = reconcile(store, broker)
-    saved_orders = account_orders(store, snap["account_key"])
-    if any(o["state"] not in TERMINAL | {"planned"} for o in saved_orders):
-        raise ResearchError(
-            "Unresolved Aperture orders remain. Refresh or cancel pending orders, or review an uncertain client reference in the order lifecycle."
-        )
+    saved_orders = require_reconciled(store, snap)
     ensure_account(snap, cfg)
     incumbents = {p["symbol"] for p in snap["positions"]}
     original_signature = signature(snap) if uses_close_weights else None
@@ -1742,6 +1740,7 @@ def prepare(store, job, progress, broker):
     ).get("eps_policy"):
         notes.append(ds.metadata["fundamentals"]["share_basis"])
     snap = reconcile(store, broker, performance=True, dataset=ds)
+    require_reconciled(store, snap)
     ensure_account(snap, cfg)
     if model is not None and incumbents != {p["symbol"] for p in snap["positions"]}:
         raise ResearchError(
@@ -2210,17 +2209,38 @@ def retry_quote(store, identifier):
 
 
 def stop(store):
-    cfg = configuration(store)
-    if cfg:
-        store.set_preference("paper_config", {**cfg, "paused": True})
-    for p in plans(store):
-        if p["state"] not in FINAL:
-            set_state(
-                store,
-                p["id"],
-                "stopped",
-                "Stopped future submissions. Existing broker orders may still fill; reconcile or cancel them.",
+    # Resume may restore the account permission, never an interrupted plan.
+    # Commit both changes together without waiting on a broker request.
+    message = "Stopped future submissions. Existing broker orders may still fill; reconcile or cancel them."
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        key = store.scoped_key("paper_config")
+        row = db.execute("SELECT value FROM preferences WHERE key=?", (key,)).fetchone()
+        if row and (cfg := json.loads(row[0])):
+            db.execute(
+                "UPDATE preferences SET value=? WHERE key=?",
+                (json.dumps({**cfg, "paused": True}), key),
             )
+        stamp = now()
+        changed = db.execute(
+            f"""UPDATE {store.environment}_plans SET state='stopped',message=?,updated_at=?
+                WHERE state NOT IN (SELECT value FROM json_each(?))""",
+            (message, stamp, json.dumps(sorted(FINAL))),
+        )
+        if changed.rowcount:
+            db.execute(
+                f"INSERT INTO {store.environment}_events(created_at,message) VALUES (?,?)",
+                (stamp, message),
+            )
+
+
+def still_active(store, batch):
+    """Check the durable plan at dispatch, even after a quick pause/resume."""
+    with store.connect() as db:
+        row = db.execute(
+            f"SELECT state FROM {store.environment}_plans WHERE id=?", (batch["id"],)
+        ).fetchone()
+    return bool(row and row[0] == batch["state"] and row[0] not in FINAL)
 
 
 def resume(store):
@@ -2306,9 +2326,13 @@ def cancel_pending(store, broker, *, expected_account=None):
                 "The connected paper account changed. Reconnect the account with the affected orders."
             )
         account_key = connected
+        batches = plans(store)
+        listings = {p["id"]: p.get("asset_ids", {}) for p in batches}
         own = {
             o["client_id"]: o
-            for o in account_orders(store, account_key, outstanding=True)
+            for o in account_orders(
+                store, account_key, outstanding=True, batches=batches
+            )
         }
         client_ids.update(own)
         visible = {receipt.get("client_order_id"): receipt for receipt in open_orders}
@@ -2317,10 +2341,20 @@ def cancel_pending(store, broker, *, expected_account=None):
                 continue
             try:
                 receipt = visible.get(client_id)
-                if receipt is None and check_unlisted and order["state"] in UNCERTAIN:
+                if receipt is None and check_unlisted:
                     receipt = broker.find_order(client_id)
+                    known_id = (order.get("broker") or {}).get("id")
+                    if receipt is None and known_id:
+                        receipt = broker.order_by_id(known_id)
                 if receipt is None:
                     continue
+                asset = listings[order["plan_id"]].get(order["symbol"])
+                if receipt.get("client_order_id") != client_id or (
+                    asset and receipt.get("asset_id") not in (None, asset)
+                ):
+                    raise ResearchError(
+                        "Cancellation lookup returned a different order."
+                    )
                 record_order_observation(store, order, receipt, open_orders=open_orders)
                 if (
                     receipt.get("status") in TERMINAL
@@ -2359,6 +2393,13 @@ def cancel_pending(store, broker, *, expected_account=None):
             )
         reconcile_orders(store, broker, account_key, open_orders)
         update_cancellation(store, account_key)
+        if any(
+            o["client_id"] not in attempted and o["state"] != "replacement_pending"
+            for o in account_orders(store, account_key, outstanding=True)
+        ):
+            errors.append(
+                "An outstanding order could not be verified for cancellation."
+            )
         if errors and store.preference("paper_cancellation")["status"] != "confirmed":
             raise ResearchError(errors[0])
     except ResearchError as error:
@@ -2742,7 +2783,8 @@ def execute_plan(store, p, broker, at=None):
             not current
             or current["paused"]
             or current["hash"] != cfg["hash"]
-            or not approval(store)
+            or approval(store) != a
+            or not still_active(store, p)
         ):
             raise ResearchError(
                 "Submission stopped because paper approval or settings changed."

@@ -96,6 +96,12 @@ def trial(store: Store, identifier: str) -> dict:
     return decode(row[0])
 
 
+def validation_period(owner, phase):
+    if phase == "holdout":
+        return owner["holdout_start"], owner["end"]
+    return owner["start"], owner["development_end"]
+
+
 def create(store: Store, data: dict) -> dict:
     if len(data["hypothesis"].strip()) < 10 or not data["name"].strip():
         raise ResearchError(
@@ -214,32 +220,46 @@ def create(store: Store, data: dict) -> dict:
                 "The selected dataset was deleted. Choose an available snapshot."
             )
         guard(db, body["start"], body["end"])
-        exposed = []
+        exposed = set()
         for j in db.execute(
-            "SELECT id,kind,payload FROM jobs WHERE kind IN ('backtest','validation')"
+            """SELECT j.id,j.kind,j.payload,j.state,p.body AS owner
+               FROM jobs j LEFT JOIN protocols p
+               ON j.kind='validation' AND p.id=json_extract(j.payload,'$.protocol_id')
+               WHERE j.kind IN ('backtest','validation')"""
         ):
             payload = json.loads(j["payload"])
-            if (
-                j["kind"] == "backtest"
-                and payload.get("start", "9999") <= body["end"]
-                and payload.get("end", "") >= body["holdout_start"]
-            ):
-                exposed.append(j["id"])
-        # Prior trial windows from any protocol are exposure, regardless of outcome.
-        for t in db.execute("SELECT id,summary FROM trials"):
+            if j["kind"] == "validation":
+                if not j["owner"]:
+                    continue  # Deleted protocols retain their exposure separately.
+                first, last = validation_period(
+                    json.loads(j["owner"]), payload["phase"]
+                )
+            else:
+                first, last = payload.get("start", "9999"), payload.get("end", "")
+            if first > body["end"] or last < body["holdout_start"]:
+                continue
+            if j["kind"] == "validation" and j["state"] in {"queued", "running"}:
+                raise ResearchError(
+                    "A queued or running validation overlaps this final test. Wait for it to finish or choose different dates."
+                )
+            exposed.add(j["id"])
+        # A validation job is a fallback until there are matching trial records.
+        # Count each attempted trial once, including failures and interruptions.
+        for t in db.execute("SELECT id,job_id,summary FROM trials"):
             s = json.loads(t["summary"])
             if (
                 s.get("start", "9999") <= body["end"]
                 and s.get("end", "") >= body["holdout_start"]
             ):
-                exposed.append(t["id"])
+                exposed.discard(t["job_id"])
+                exposed.add(t["id"])
         for previous in db.execute(
-            "SELECT id FROM research_exposures WHERE start<=? AND end>=?",
+            """SELECT id FROM research_exposures WHERE start<=? AND end>=?
+               AND kind != 'validation_with_trials'""",
             (body["end"], body["holdout_start"]),
         ):
-            exposed.append(previous["id"])
-        exposed = sorted(set(exposed))
-        body["prior_exposures"] = exposed
+            exposed.add(previous["id"])
+        body["prior_exposures"] = sorted(exposed)
         body["holdout_label"] = (
             "Previously explored period"
             if exposed
@@ -370,7 +390,10 @@ def execute(store: Store, job: dict, progress) -> dict:
     p = protocol(store, job["payload"]["protocol_id"])
     recipe = _frozen_recipe(p)
     phase = job["payload"]["phase"]
-    data_end = p["end"] if phase == "holdout" else p["development_end"]
+    first, data_end = validation_period(p, phase)
+    # Older workspaces may already have an overlapping job and reservation.
+    with store.connect() as db:
+        guard(db, first, data_end)
     ds = research_dataset(
         store, p["dataset_id"], recipe, end=date.fromisoformat(data_end)
     )

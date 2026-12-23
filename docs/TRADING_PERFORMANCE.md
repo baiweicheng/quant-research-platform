@@ -24,7 +24,7 @@ Check the dollar reconciliation before ranking winners. Starting shares are reba
 
 Posted dividends, fees, interest and other cash are separate. Unexplained includes unavailable components, pricing and timing differences. Actual fill prices already affect gains. The estimated cash weight uses equity less marked holdings. The approximate cash effect sums the negative of each prior close's cash weight times SPY's next daily return, before interest or compounding. Neither the cash estimate nor execution comparisons are deducted again.
 
-Reconstruction needs a saved starting portfolio, consistent listing identities, dated [broker activities](https://docs.alpaca.markets/us/docs/account-activities) and verified market prices. Refresh the account to populate fill details for older records within the broker retrieval window. A shorter period may help if evidence is missing. Splits adjust share counts. Unsupported actions, contradictory receipts or holdings can leave the stock breakdown unavailable.
+Reconstruction needs a saved starting portfolio, consistent listing identities, dated [broker activities](https://docs.alpaca.markets/us/docs/account-activities) and verified market prices. Refresh the account to populate fill details for older records within the broker retrieval window. A shorter period may help if evidence is missing. Both `SSP` and `SPLIT` require a verified split factor for the same symbol and date. Reconstruction applies the price record's factor once. Missing factors, unsupported actions, contradictory receipts or holdings can leave the stock breakdown unavailable.
 
 ## Execution
 

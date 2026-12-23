@@ -3,14 +3,13 @@ import json
 from dataclasses import replace
 
 import pytest
-from fastapi.testclient import TestClient
-
 from aperture.api import create_app
 from aperture.domain import ResearchError
 from aperture.experiments import create, enqueue, protocol
 from aperture.ingest import parse_csv
-from aperture.research_cleanup import preview, delete, inventory
+from aperture.research_cleanup import delete, inventory, preview
 from aperture.store import Store, encode, now
+from fastapi.testclient import TestClient
 from test_experiments import experiment as base_experiment
 
 HEADER = {"X-Aperture-Client": "1"}
@@ -204,7 +203,7 @@ def test_dataset_needed_by_paper_audit_cannot_be_deleted(saved):
 
 
 def test_delete_validation_preserves_prior_exposure_and_consumed_state(experiment):
-    store, ds, data = experiment
+    store, _ds, data = experiment
     p = create(store, data)
     development = enqueue(store, p["id"], "development")
     with store.connect() as db:
@@ -223,8 +222,26 @@ def test_delete_validation_preserves_prior_exposure_and_consumed_state(experimen
     assert holdout["id"] in fresh["prior_exposures"]
 
 
+def test_deleted_validation_preserves_attempt_count_without_double_count(experiment):
+    from aperture.experiments import history
+    from aperture.worker import process_one
+
+    store, _, data = experiment
+    p = create(store, data)
+    enqueue(store, p["id"], "development")
+    assert process_one(store)
+    enqueue(store, p["id"], "holdout", True)
+    assert process_one(store)
+    final = history(store, p["id"])[-1]
+    assert final["state"] == "complete" and final["phase"] == "holdout"
+    remove(store, [{"kind": "protocol", "id": p["id"]}])
+    assert create(store, data)["prior_exposures"] == [final["id"]]
+    with TestClient(create_app(store.path, None), headers=HEADER) as client:
+        assert client.get("/api/research/protocols").json()["workspace_attempts"] == 2
+
+
 def test_locked_protocol_preview_explains_retirement(experiment):
-    store, ds, data = experiment
+    store, _ds, data = experiment
     p = create(store, data)
     targets = [{"kind": "protocol", "id": p["id"]}]
     assert preview(store, targets)["locked_protocols"] == 1
@@ -276,7 +293,7 @@ def test_api_requires_local_header_and_preview_and_supports_bulk(
 
 
 def test_paper_jobs_and_results_are_protected_even_with_direct_request(saved):
-    store, ds = saved
+    store, _ds = saved
     job = store.enqueue("paper_sync", {})
     store.finish(job, {})
     with store.connect() as db:

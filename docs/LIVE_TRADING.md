@@ -70,6 +70,14 @@ Targets use actual broker equity, up to 20 listings, a 6% target cap per issuer,
 
 [Market DAY orders](https://docs.alpaca.markets/us/docs/orders-at-alpaca) have no price cap. Extended hours are disabled. Eligible buys use dollar amounts and sells use quantities. Sales are submitted first in the same sitting, but acceptance and fill order are not guaranteed. Failed sales, price gaps or partial fills may leave a real debit and interest charges. Aperture does not automatically liquidate positions, transfer cash or resolve the debit. Use the broker directly when action is needed.
 
+## Stopping and reconciling a batch
+
+**Resume** allows a new review. A stopped plan stays stopped. A submission already in flight can still fill. Aperture checks the plan and approval again before dispatch and pauses further submissions if a prior order loses confirmed acceptance, including during cancellation or replacement.
+
+During cancellation, Aperture looks up missing orders by client reference and, if needed, by known broker ID. Check any unresolved order directly at Alpaca. A missing entry in the open list does not confirm cancellation.
+
+Even after Stop, unresolved full or partial fills must reconcile with cash and holdings before a new review, Live dry run or submission. Each changed holding needs fresh broker evidence naming that symbol before you can confirm a share adjustment. Verify the quantities and cash amounts yourself at Alpaca. Aperture does not infer a split ratio or a successor ticker from an activity label.
+
 ## Running both accounts
 
 The worker queues downloads and preparation jobs in sequence. The other account can reuse a matching completed price and filing capture once within 24 hours. Repeating the review in the same account runs the input checks again. The request includes the universe, applicable membership captures, symbols and dates. Different inputs can require additional work. Matching annual filing histories are shared by data fingerprint, issuer set, calculation version and decision date. Each plan retains its own references and account state. Separate account cancellations can run while a download is underway.
