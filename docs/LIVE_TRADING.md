@@ -12,6 +12,8 @@ Live uses real money. Paper remains available in the same app. Each account has 
 
 ## Review and submit
 
+Check [weekly readiness](PAPER_TRADING.md#weekly-readiness) on Overview before preparing. The panel shows stored evidence and the next action. Live preparation and order confirmation remain manual.
+
 - Select the strategy and save Live settings. The only Live choice is [Buffered Shareholder Yield - Faster Rotation v2.0.0](ANCHOR_STRATEGIES.md#faster-rotation). Earlier choices remain in saved history. If an old selection is unavailable, reconcile outstanding orders and use **Edit settings** to select Faster Rotation. Saving does not grant trading permission.
 - After the final trading session's data becomes available and before the next regular open, prepare the weekly review. Inspect eligibility, exclusions, target weights, quantities, dollar limits and projected cash. Check Activity for failures. You can stop here without approving anything.
 - For an account you intend to trade, refresh the account, review the policy and record the rationale, typed Live strategy/version phrase and acknowledgment. A Paper approval never grants Live permission. The approval binds the strategy version, policy, universe and account.

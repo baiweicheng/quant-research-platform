@@ -115,13 +115,13 @@ def gap_exhaustion(o, h, low, c, previous_close, prior_usable, action):
     return on_usable(values, valid & np.isfinite(gap), 51, np.nanmean)
 
 
-def candle_efficiency(o, h, low, c):
+def candle_efficiency(o, h, low, c, *, floor=0.5, ceiling=2):
     valid = valid_ohlc(o, h, low, c)
     with np.errstate(divide="ignore", invalid="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         ranges = (h - low) / c
         med = np.nanmedian(np.where(valid, ranges, np.nan), axis=0)
-        value = (c - o) / (h - low) * np.clip(ranges / med, 0.5, 2)
+        value = (c - o) / (h - low) * np.clip(ranges / med, floor, ceiling)
     return on_usable(value, valid, 51, np.nanmean)
 
 
@@ -307,7 +307,15 @@ class PriceVolumeStrategy:
             raw, count, quiet = quiet_liquidity(log, spy_log, dollars[-126:])
             audit["quiet_dates"] = [str(self.days[end - 126 + i]) for i in quiet]
         else:
-            raw, count = candle_efficiency(o, h, low, c)
+            params = getattr(self, "variation", {})
+            raw, count = candle_efficiency(
+                o,
+                h,
+                low,
+                c,
+                floor=params.get("floor", 0.5),
+                ceiling=params.get("ceiling", 2),
+            )
         return raw, count, leaders, audit
 
     def decision(self, day, policy, previous_targets):
@@ -328,6 +336,12 @@ class PriceVolumeStrategy:
         screen = eligible_listing_indices(
             symbols, labels, prices[-1, -1, :-1], adv, returns[:, :-1]
         )
+        if getattr(self, "omit", ()):
+            screen = [
+                i
+                for i in screen
+                if issuer_cik(symbols[i], labels[symbols[i]][1]) not in self.omit
+            ]
         symbols = [symbols[i] for i in screen]
         adv = adv[screen]
         ciks = [issuer_cik(s, labels[s][1]) for s in symbols]
@@ -359,7 +373,13 @@ class PriceVolumeStrategy:
         for indices in groups.values():
             ranks[indices] = midrank(raw[indices])
         incumbent = np.array([s in previous_targets for s in symbols])
-        scores = 0.48 * anchor + 0.52 * ranks + 0.22 * incumbent
+        params = getattr(self, "variation", {})
+        blend = params.get("blend", 0.48)
+        scores = (
+            blend * anchor
+            + (1 - blend) * ranks
+            + params.get("incumbent", 0.22) * incumbent
+        )
 
         targets = sampler_targets(symbols, adv, groups, initial, scores)
 

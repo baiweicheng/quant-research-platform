@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import date
 from uuid import uuid4
 
-from . import __version__, annual_income, calendar
+from . import __version__, annual_income, calendar, robustness
 from .backtest import run
 from .domain import (
     ANCHOR_IDS,
@@ -62,9 +62,22 @@ def guard(db, start: str, end: str):
             )
 
 
+# Hold the scored windows together until the complete development suite is saved.
+# A failed attempt stays in the audit trail, without revealing partial scores.
+_VISIBLE_TRIAL = """
+    NOT EXISTS (
+        SELECT 1 FROM protocols p JOIN jobs j ON j.id=t.job_id
+        WHERE p.id=t.protocol_id AND json_extract(p.body,'$.robustness')=1
+          AND t.phase='development' AND t.state!='failed' AND j.state!='complete'
+    )
+"""
+
+
 def history(store: Store, identifier: str | None = None) -> list[dict]:
     with store.connect() as db:
-        rows = db.execute("SELECT * FROM trials ORDER BY created_at,id").fetchall()
+        rows = db.execute(
+            f"SELECT * FROM trials t WHERE {_VISIBLE_TRIAL} ORDER BY created_at,id"
+        ).fetchall()
     return [
         {
             **json.loads(r["summary"]),
@@ -88,7 +101,9 @@ def history(store: Store, identifier: str | None = None) -> list[dict]:
 
 def trial(store: Store, identifier: str) -> dict:
     with store.connect() as db:
-        row = db.execute("SELECT body FROM trials WHERE id=?", (identifier,)).fetchone()
+        row = db.execute(
+            f"SELECT body FROM trials t WHERE id=? AND {_VISIBLE_TRIAL}", (identifier,)
+        ).fetchone()
     if not row or row[0] is None:
         raise ResearchError(
             "This trial has no completed result. Inspect its failure in the registry."
@@ -122,7 +137,23 @@ def create(store: Store, data: dict) -> dict:
     start, split, end = (
         date.fromisoformat(data[k]) for k in ("start", "holdout_start", "end")
     )
-    ds = research_dataset(store, data["dataset_id"], recipe, end=end)
+    stress = data.get("robustness", False)
+    if stress and (
+        cost_profile != "higher"
+        or data.get("coverage_mode") != "strict"
+        or data.get("dividend_model") != "ex_date"
+        or start != date(2017, 1, 1)
+        or split != date(2024, 1, 1)
+    ):
+        raise ResearchError(
+            "Use the standard dates, Strict coverage, Higher costs and ex-date accounting for robustness."
+        )
+    ds = research_dataset(
+        store,
+        data["dataset_id"],
+        recipe,
+        end=STANDARD_DEVELOPMENT_END if stress else end,
+    )
     days = calendar.sessions(start, end)
     dev = [d for d in days if d < split]
     final = [d for d in days if d >= split]
@@ -137,30 +168,36 @@ def create(store: Store, data: dict) -> dict:
         raise ResearchError(
             "Use dataset coverage with at least 252 development sessions and 63 final-test sessions. Keep earlier warm-up data in the snapshot."
         )
+    if stress:
+        if final[-1] != available[-1]:
+            raise ResearchError(
+                "Use the latest available closing date for the robustness protocol."
+            )
+        data = {**data, "stress": robustness.registration(recipe["id"])}
     if recipe.get("requires_insider_research"):
         from .insider_data import require_inputs
 
-        require_inputs(ds, days[-1])
+        require_inputs(ds, dev[-1] if stress else days[-1])
     elif recipe.get("requires_filed_shares"):
         from .sector_balanced_index_sampling import require_inputs
 
-        require_inputs(ds, days[-1])
+        require_inputs(ds, dev[-1] if stress else days[-1])
     elif recipe.get("requires_cashflow_facts"):
         from .fundamental_momentum_quality import require_inputs
 
-        require_inputs(ds, days[-1])
+        require_inputs(ds, dev[-1] if stress else days[-1])
     elif recipe["id"] in REFERENCE_SIGNAL_IDS | ANCHOR_IDS:
         from .reference_signals import require_inputs
 
-        require_inputs(ds, days[-1], recipe["id"])
+        require_inputs(ds, dev[-1] if stress else days[-1], recipe["id"])
     elif recipe["id"] in PRICE_VOLUME_STRATEGY_IDS:
         from .price_volume_strategies import require_inputs
 
-        require_inputs(ds, days[-1])
+        require_inputs(ds, dev[-1] if stress else days[-1])
     elif recipe.get("requires_dated_sectors"):
         from .dated_sectors import require_inputs
 
-        require_inputs(ds, days[-1])
+        require_inputs(ds, dev[-1] if stress else days[-1])
     from .fundamentals import FUNDAMENTAL_STRATEGIES
 
     if recipe["id"] in FUNDAMENTAL_STRATEGIES and not ds.fundamentals:
@@ -325,17 +362,21 @@ def enqueue(
             raise ResearchError(
                 "This protocol already has a queued or running evaluation."
             )
+        completed = db.execute(
+            "SELECT 1 FROM jobs WHERE kind='validation' AND state='complete' AND json_extract(payload,'$.protocol_id')=? AND json_extract(payload,'$.phase')='development'",
+            (identifier,),
+        ).fetchone()
         if phase == "development":
+            if p.get("stress") and completed:
+                raise ResearchError(
+                    "Development is complete. Inspect the saved robustness scorecard."
+                )
             if p["holdout_state"] != "locked":
                 raise ResearchError(
                     "The final test has been released. Further tuning requires a new protocol and new unseen data."
                 )
             guard(db, p["start"], p["development_end"])
         else:
-            completed = db.execute(
-                "SELECT 1 FROM jobs WHERE kind='validation' AND state='complete' AND json_extract(payload,'$.protocol_id')=? AND json_extract(payload,'$.phase')='development'",
-                (identifier,),
-            ).fetchone()
             if not completed:
                 raise ResearchError(
                     "Complete development validation before releasing the final test."
@@ -455,8 +496,52 @@ def execute(store: Store, job: dict, progress) -> dict:
                     alternative,
                 ),
             ]
+    stress = p.get("stress")
+    groups = {}
+    options = {}
+    contributions = None
+    leaders = []
+    if stress and phase == "development":
+        contributions = robustness.Contributions()
+        options = {
+            "Base": {},
+            "Double costs": {},
+            "One session later": {"delay": True},
+            "Exclude top two": {},
+        }
+        for variant in stress["variants"]:
+            key, value = next(iter(variant.items()))
+            options[f"Sensitivity · {key.replace('_', ' ')} {value}"] = {
+                "variation": variant
+            }
+        doubled = replace(
+            policy,
+            slippage_bps=policy.slippage_bps * 2,
+            fee_bps=policy.fee_bps * 2,
+            cost_model="liquidity-2x",
+        )
+        specs = [specs[0], specs[4]]
+        for group in options:
+            for index, fold in enumerate(p["folds"], 1):
+                specs.append(
+                    (
+                        f"{group} · {index}",
+                        fold["start"],
+                        fold["end"],
+                        doubled if group == "Double costs" else policy,
+                        regular,
+                    )
+                )
     saved = []
     for i, (label, start, end, limits, frequency) in enumerate(specs):
+        group = label.rsplit(" · ", 1)[0] if options and i >= 2 else None
+        scenario = options.get(group, {})
+        if group == "Exclude top two":
+            scenario = {"omit": [item["issuer"] for item in leaders]}
+        if group == "Base":
+            contributions.previous = {}
+            contributions.labels = {}
+            opening_gain = sum(contributions.totals.values(), decimal("0"))
         identifier = str(uuid4())
         summary = {
             "start": start,
@@ -464,6 +549,8 @@ def execute(store: Store, job: dict, progress) -> dict:
             "frequency": frequency,
             "policy": {k: str(v) for k, v in vars(limits).items()},
         }
+        if group:
+            summary.update(scenario=scenario, group=group)
         with store.connect() as db:
             db.execute(
                 "INSERT INTO trials VALUES (?,?,?,?,?,?,?,?,?)",
@@ -493,7 +580,27 @@ def execute(store: Store, job: dict, progress) -> dict:
                 ),
                 dividend_model=p.get("dividend_model"),
                 coverage_mode=p.get("coverage_mode", "strict"),
+                **scenario,
+                **({"contributions": contributions} if group == "Base" else {}),
             )
+            if group:
+                groups.setdefault(group, []).append(output["curve"])
+                output["scenario"] = scenario
+                if group == "Base":
+                    gain = (
+                        sum(contributions.totals.values(), decimal("0")) - opening_gain
+                    )
+                    net = decimal(output["curve"][-1]["equity"]) - decimal(p["capital"])
+                    if abs(net - gain) > decimal("0.01"):
+                        raise ResearchError(
+                            "Issuer gains do not reconcile to the forward window."
+                        )
+                    if len(groups[group]) == 3:
+                        leaders = contributions.leaders()
+                if i == len(specs) - 1:
+                    summary["scorecard"] = robustness.score(groups, leaders)
+            if stress and phase == "holdout":
+                summary["confirmation"] = robustness.confirmation(output["curve"])
             output.update(
                 id=identifier, created_at=now(), protocol_id=p["id"], trial_label=label
             )

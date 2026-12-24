@@ -12,6 +12,17 @@ Investment gain equals ending equity less opening equity and net external fundin
 
 **Compare returns** shows the account, saved target model and SPY over matching dates. Check for shorter model history, unsubmitted plans, missing reviews and the Paper sensitivity without dividends. Read the [model assumptions](PAPER_TRADING.md#account-performance-diagnostics) before interpreting a gap. Open **Sources, cash flows & comparison** to inspect notices and export the account history.
 
+### What explains the gap?
+
+Open **Compare returns** and select a period. Contributions are percentage points of the account return minus the model return on the same dates. Positive values favored the account.
+
+- **Fill prices** compare actual buys and sells to the opening print on their fill date. Price effects already include slippage.
+- **Missed and partial orders** capture differences in exposure to those stocks, including deferred buys and any recovery fills, up to the next model rebalance. For the remaining stocks, **cash exposure** values the difference in invested weight at the model basket’s return. **Other weight differences** capture the remaining stock mix.
+- **Dividend difference** compares posted cash with ex-date model income. Paper omits dividend credits. Posted fees, interest and other recognized cash entries use the account history. Deposits and withdrawals are external flows.
+- **Unexplained** is the remainder after daily contributions are compounded over the selected period. Timing, broker marks and incomplete evidence can matter. Displayed numbers may round.
+
+Refresh the account if the breakdown is unavailable. Missing fill details, unresolved orders or conflicting listing evidence can leave the comparison visible without a breakdown.
+
 ## Calendar and Risk
 
 Switch the calendar between account return and differences against SPY or the model. Select a month to inspect its weeks, executions and stock contributors. Months use the prior close and weeks are clipped to the selected month. Asterisks mark partial periods or gaps. Only complete months with matching benchmark data count toward the win rate.

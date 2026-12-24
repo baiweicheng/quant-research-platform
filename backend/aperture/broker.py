@@ -15,7 +15,7 @@ import httpx
 
 from . import calendar
 from .config import DATA_URL, PAPER_URL, settings
-from .domain import ZERO, ResearchError, decimal
+from .domain import ZERO, ResearchError, TemporaryReadFailure, decimal
 
 NY = ZoneInfo("America/New_York")
 TERMINAL = {
@@ -97,6 +97,10 @@ CASH_ADJUSTMENT_ACTIVITY = {
 
 class ReconciliationPending(ResearchError):
     """A moving account must be read again before any new order."""
+
+
+class BrokerReadFailure(ReconciliationPending, TemporaryReadFailure):
+    """A read failed before any broker write."""
 
 
 class SubmissionNotSent(ResearchError):
@@ -197,7 +201,7 @@ class Broker:
                 if attempt < 2:
                     time.sleep(0.5 * (2**attempt))
                     continue
-                failure = ResearchError if data else ReconciliationPending
+                failure = TemporaryReadFailure if data else BrokerReadFailure
                 raise failure(
                     "Paper broker could not be reached. No order was retried."
                 ) from None
@@ -210,10 +214,10 @@ class Broker:
                 if attempt < 2 and delay <= 4:
                     time.sleep(delay)
                     continue
-                if not data:
-                    raise ReconciliationPending(
-                        f"Paper broker temporarily returned HTTP {r.status_code}. Reconcile before continuing."
-                    )
+                failure = TemporaryReadFailure if data else BrokerReadFailure
+                raise failure(
+                    f"Paper broker temporarily returned HTTP {r.status_code}. Reconcile before continuing."
+                )
             if not r.is_success:
                 raise ResearchError(
                     f"Paper broker returned HTTP {r.status_code}. Check access and retry reconciliation."

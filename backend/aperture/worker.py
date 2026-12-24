@@ -15,6 +15,7 @@ from .domain import (
     TECHNICAL_BASELINE_WARMUPS,
     Policy,
     ResearchError,
+    TemporaryReadFailure,
     backtest_policy,
     decimal,
     runnable_strategy,
@@ -398,6 +399,10 @@ def trading_job(store, job, update):
     )
 
     if action == "prepare" and (cfg := configuration(store)):
+        if payload.get("automatic") and payload.get("approval_id"):
+            from .paper_automation import check_permission
+
+            check_permission(store, cfg, payload)
         recipe = configured_strategy(store, cfg)
         if not payload.get("recover_from") and (
             "decision_session" in payload
@@ -439,6 +444,7 @@ def trading_job(store, job, update):
                     and not cfg["paused"]
                     and allowed
                     and allowed["allow_automatic"]
+                    and payload.get("approval_id", allowed["id"]) == allowed["id"]
                     and plan(store, body["plan_id"])["state"] == "prepared"
                 ):
                     schedule(store, body["plan_id"])
@@ -465,7 +471,11 @@ def process_one(store: Store, *, cancellation=False) -> bool:
 
             error = wording(str(error))
             store.live().set_preference("paper_error", error)
-        store.fail(job["id"], str(error))
+        store.fail(
+            job["id"],
+            str(error),
+            temporary_read=isinstance(error, TemporaryReadFailure),
+        )
     except Exception:
         LOG.exception("Task %s failed", job["id"])
         store.fail(

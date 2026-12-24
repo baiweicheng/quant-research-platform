@@ -12,7 +12,31 @@ import { RunDetail } from "./Research";
 import type { Metrics, Period, Run, State } from "./types";
 import { DeleteResearchButton } from "./ResearchManager";
 
+type Grade = {
+  lead: number;
+  relative: number;
+  checks: Record<string, boolean>;
+};
+type Scorecard = {
+  checks: Record<string, boolean>;
+  leaders: { issuer: string; symbols: string[]; gain: number }[];
+  results: Record<
+    string,
+    {
+      lead: number;
+      relative: number;
+      decline: number;
+      worst: number;
+      ir: number | null;
+      wins: number;
+    }
+  >;
+  positive: number;
+  count: number;
+  median: number;
+};
 type Protocol = {
+  stress?: { variants: Record<string, number>[]; base: Record<string, number> };
   id: string;
   name: string;
   hypothesis: string;
@@ -37,6 +61,8 @@ type Protocol = {
   fingerprint: string;
 };
 type Trial = {
+  scorecard?: Scorecard;
+  confirmation?: Grade;
   id: string;
   protocol_id: string;
   job_id: string;
@@ -66,6 +92,95 @@ function defaults(start: string, end: string) {
     split: b.toISOString().slice(0, 10),
   };
 }
+function Checks({ checks }: { checks: Record<string, boolean> }) {
+  return (
+    <dl>
+      {Object.entries(checks).map(([key, ok]) => (
+        <div key={key}>
+          <dt>{key}</dt>
+          <dd>{ok ? "Pass" : "Miss"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+export function StressSummary({ trials }: { trials: Trial[] }) {
+  const card = trials
+    .slice()
+    .reverse()
+    .find((t) => t.scorecard)?.scorecard;
+  const final = trials
+    .slice()
+    .reverse()
+    .find((t) => t.confirmation)?.confirmation;
+  if (!card)
+    return (
+      <Notice>
+        The scorecard appears after every development replay finishes. A partial
+        set is inconclusive.
+      </Notice>
+    );
+  const base = card.results.Base;
+  return (
+    <section className="robust-summary" aria-label="Robustness scorecard">
+      <h3>
+        Development ·{" "}
+        {Object.values(card.checks).every(Boolean)
+          ? "All measured checks passed"
+          : "Some checks missed"}
+      </h3>
+      <p>
+        Annual lead {points(base.lead)} · Relative drawdown{" "}
+        {percent(base.relative)} · Absolute drawdown {percent(base.decline)}
+      </p>
+      <Checks checks={card.checks} />
+      <p>
+        {base.wins}/3 winning windows · Worst annual lead {points(base.worst)} ·
+        Information ratio {base.ir?.toFixed(2) ?? "Undefined"}
+      </p>
+      <p>
+        Excluded issuers by gain:{" "}
+        {card.leaders
+          .map(
+            (item) => item.symbols.join(" / ") + " (CIK " + item.issuer + ")",
+          )
+          .join(", ")}
+        .
+      </p>
+      <p>
+        {card.positive}/{card.count} variations ahead of SPY · Median annual
+        lead {points(card.median)}
+      </p>
+      <details>
+        <summary>Annual lead and relative drawdown by scenario</summary>
+        <dl>
+          {Object.entries(card.results).map(([name, metrics]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>
+                {points(metrics.lead)} · {percent(metrics.relative)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      {final && (
+        <>
+          <h3>Final test</h3>
+          <p>
+            Annual lead {points(final.lead)} · Relative drawdown{" "}
+            {percent(final.relative)}
+          </p>
+          <Checks checks={final.checks} />
+        </>
+      )}
+      <p>
+        Scores use unrounded results. Review the hypothesis, coverage and prior
+        exposure separately. Passing these checks grants no trading approval.
+      </p>
+    </section>
+  );
+}
 export default function Validation({ state }: { state: State }) {
   const client = useQueryClient();
   const registry = useQuery({
@@ -88,6 +203,8 @@ export default function Validation({ state }: { state: State }) {
     validationStrategies.find((s) => s.id === requestedStrategy) ??
     validationStrategies[0];
   const fixedInputs = strategy?.validation_inputs;
+  const [stress, setStress] = useState(false);
+  const preset = !!fixedInputs && stress;
   const [selected, setSelected] = useState("");
   const [trialId, setTrial] = useState("");
   const [period, setPeriod] = useState<Period>("All");
@@ -136,7 +253,7 @@ export default function Validation({ state }: { state: State }) {
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.currentTarget));
-    create.mutate({ ...values, capital: "100000" });
+    create.mutate({ ...values, capital: "100000", robustness: preset });
   }
   return (
     <div className="validation-workspace">
@@ -246,14 +363,45 @@ export default function Validation({ state }: { state: State }) {
                   </label>
                 </>
               )}
-              <div className="form-row">
+              {fixedInputs && (
+                <label>
+                  Validation plan
+                  <select
+                    value={preset ? "stress" : "custom"}
+                    onChange={(e) => setStress(e.target.value === "stress")}
+                  >
+                    <option value="custom">
+                      Custom dates · standard trials
+                    </option>
+                    <option value="stress">
+                      Robustness · 2017-2023 development
+                    </option>
+                  </select>
+                </label>
+              )}
+              {preset && (
+                <Notice>
+                  Design in 2017-2018. Score three 2019-2023 windows with
+                  doubled costs, one extra session of delay, top-two issuer
+                  exclusion and one-at-a-time parameter changes. This takes
+                  longer. January 2024 onward stays locked until you release it.
+                </Notice>
+              )}
+              <div className="form-row" key={String(preset)}>
                 <label>
                   Development start
                   <input
                     name="start"
                     type="date"
                     required
-                    defaultValue={ds ? defaults(ds.start, ds.end).start : ""}
+                    readOnly={preset}
+                    defaultValue={
+                      preset
+                        ? "2017-01-01"
+                        : ds
+                          ? defaults(ds.start, ds.end).start
+                          : ""
+                    }
                   />
                 </label>
                 <label>
@@ -262,7 +410,14 @@ export default function Validation({ state }: { state: State }) {
                     name="holdout_start"
                     type="date"
                     required
-                    defaultValue={ds ? defaults(ds.start, ds.end).split : ""}
+                    readOnly={preset}
+                    defaultValue={
+                      preset
+                        ? "2024-01-01"
+                        : ds
+                          ? defaults(ds.start, ds.end).split
+                          : ""
+                    }
                   />
                 </label>
                 <label>
@@ -271,6 +426,7 @@ export default function Validation({ state }: { state: State }) {
                     name="end"
                     type="date"
                     required
+                    readOnly={preset}
                     defaultValue={ds?.end}
                   />
                 </label>
@@ -397,11 +553,40 @@ export default function Validation({ state }: { state: State }) {
                   Each window starts with cash. Earlier observations supply
                   signal warm-up.
                 </p>
+                {protocol.stress && (
+                  <>
+                    <details className="details">
+                      <summary>
+                        Frozen stress plan ·{" "}
+                        {14 + 3 * protocol.stress.variants.length} trials
+                      </summary>
+                      <p>
+                        Three independent windows per scenario. Costs double on
+                        both sides. Only strategy orders move in the delay test.
+                        Each parameter changes separately from its frozen value,
+                        rounded to distinct settings.
+                      </p>
+                      {Object.entries(protocol.stress.base).map(([name, v]) => (
+                        <p key={name}>
+                          {name.replaceAll("_", " ")} · {v} →{" "}
+                          {protocol.stress?.variants
+                            .flatMap((x) =>
+                              x[name] !== undefined ? [x[name]] : [],
+                            )
+                            .join(" / ")}
+                        </p>
+                      ))}
+                    </details>
+                    <StressSummary trials={trials} />
+                  </>
+                )}
                 <div className="validation-actions">
                   <button
                     className="button secondary"
                     disabled={
-                      evaluate.isPending || protocol.holdout_state !== "locked"
+                      evaluate.isPending ||
+                      protocol.holdout_state !== "locked" ||
+                      (!!protocol.stress && trials.some((t) => t.scorecard))
                     }
                     onClick={() => evaluate.mutate("development")}
                   >
@@ -420,7 +605,12 @@ export default function Validation({ state }: { state: State }) {
                       </label>
                       <button
                         className="button"
-                        disabled={!acknowledge || evaluate.isPending}
+                        disabled={
+                          !acknowledge ||
+                          evaluate.isPending ||
+                          (!!protocol.stress &&
+                            !trials.some((t) => t.scorecard))
+                        }
                         onClick={() => evaluate.mutate("holdout")}
                       >
                         Release final test once
@@ -433,8 +623,9 @@ export default function Validation({ state }: { state: State }) {
             {evaluate.error && <Notice error>{evaluate.error.message}</Notice>}
             {evaluate.isSuccess && (
               <Notice>
-                Evaluation queued. Progress is saved in Activity; trials appear
-                below as they finish.
+                Evaluation queued. Follow progress in Activity.
+                {protocol?.stress &&
+                  " Development results appear together once all replays finish."}
               </Notice>
             )}
             <div className="table-scroll">

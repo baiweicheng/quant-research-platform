@@ -193,6 +193,24 @@ type Performance = {
   actions?: { date: string; type: string }[];
 };
 type PaperState = {
+  readiness?: {
+    opens: string;
+    deadline: string;
+    exact: boolean;
+    action: string;
+    latest: string;
+    stale: boolean;
+    checked: string | null;
+    broker: number | null;
+    unresolved: number | null;
+    inputs?: {
+      market: string;
+      roster: string | null;
+      filings: string | null;
+      needs_filings: boolean;
+      captured?: string;
+    } | null;
+  } | null;
   connected?: boolean;
   config?: Config | null;
   frequency?: "monthly" | "weekly";
@@ -386,6 +404,92 @@ function useAction() {
   });
 }
 
+const weeklyTime = (stamp: string) =>
+  new Date(stamp).toLocaleString("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+export function WeeklyReadiness({
+  status: r,
+}: {
+  status: NonNullable<PaperState["readiness"]>;
+}) {
+  const inputs = r.inputs;
+  function asOf(day?: string | null) {
+    return day
+      ? shortDate(day) + (day < r.latest ? " · prior" : "")
+      : "Unknown";
+  }
+  return (
+    <section className="weekly-readiness" aria-label="Weekly readiness">
+      <strong>{r.action}</strong>
+      <dl>
+        <div>
+          <dt>Review opens</dt>
+          <dd>{weeklyTime(r.opens)} ET</dd>
+        </div>
+        <div>
+          <dt>{r.exact ? "Stage before" : "Next open"}</dt>
+          <dd>{weeklyTime(r.deadline)} ET</dd>
+        </div>
+        <div>
+          <dt>Account check</dt>
+          <dd>
+            {r.checked
+              ? weeklyTime(r.checked) + " ET" + (r.stale ? " · stale" : "")
+              : "Unknown"}
+          </dd>
+        </div>
+        <div>
+          <dt>Orders</dt>
+          <dd>
+            {r.broker === null
+              ? "Unknown"
+              : r.broker + " open · " + r.unresolved + " pending locally"}
+          </dd>
+        </div>
+      </dl>
+      <details>
+        <summary>
+          Last input checks · {inputs ? asOf(inputs.market) : "Unknown"}
+        </summary>
+        <dl>
+          <div>
+            <dt>Market session</dt>
+            <dd>{asOf(inputs?.market)}</dd>
+          </div>
+          <div>
+            <dt>S&amp;P 500</dt>
+            <dd>{asOf(inputs?.roster)}</dd>
+          </div>
+          <div>
+            <dt>SEC inputs</dt>
+            <dd>
+              {inputs && !inputs.needs_filings
+                ? "Not required"
+                : asOf(inputs?.filings)}
+            </dd>
+          </div>
+          <div>
+            <dt>Data capture</dt>
+            <dd>
+              {inputs?.captured
+                ? weeklyTime(inputs.captured) + " ET"
+                : "Unknown"}
+            </dd>
+          </div>
+        </dl>
+        <p>
+          Dates show inputs checked for the last saved review. Preparation
+          verifies sources again. Allow time before the open for the full batch.
+        </p>
+      </details>
+    </section>
+  );
+}
 export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
   const { env, label } = useEnvironment();
   const q = usePaper();
@@ -431,6 +535,7 @@ export function PaperWeekly({ onPortfolio }: { onPortfolio: () => void }) {
           Latest plan: {latest.state.replaceAll("_", " ")} · {latest.message}
         </p>
       )}
+      {data?.readiness && <WeeklyReadiness status={data.readiness} />}
       <div className="weekly-bottom">
         <button
           className="button light"

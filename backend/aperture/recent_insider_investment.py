@@ -194,7 +194,14 @@ class RecentInsiderInvestment:
                 break
             by_owner[owner] += amount
         return (
-            sum(value for value in by_owner.values() if value >= MIN_OWNER_PURCHASE)
+            sum(
+                value
+                for value in by_owner.values()
+                if value
+                >= getattr(self, "variation", {}).get(
+                    "minimum_purchase", MIN_OWNER_PURCHASE
+                )
+            )
             / candidate.capitalization
         )
 
@@ -214,11 +221,14 @@ class RecentInsiderInvestment:
             purchase_rank[list(active)] = 0.5 + 0.5 * centered_ranks(
                 list(active.values())
             )
-        merit = 0.4 * size_rank + 0.6 * purchase_rank
+        size_weight = getattr(self, "variation", {}).get("size_weight", 0.4)
+        merit = size_weight * size_rank + (1 - size_weight) * purchase_rank
         anchors = [
             i
             for i, row in enumerate(rows)
-            if row.capitalization >= SIZE_ANCHOR * market_size
+            if row.capitalization
+            >= getattr(self, "variation", {}).get("size_anchor", SIZE_ANCHOR)
+            * market_size
         ][:slots]
         choices = sorted(
             (i for i in range(len(rows)) if i not in anchors),
@@ -227,7 +237,10 @@ class RecentInsiderInvestment:
         vacancies = slots - len(anchors)
         retained = [
             i
-            for i in choices[: vacancies + RETENTION_RANKS]
+            for i in choices[
+                : vacancies
+                + getattr(self, "variation", {}).get("retention_ranks", RETENTION_RANKS)
+            ]
             if rows[i].symbol in previous
         ][:vacancies]
         chosen = [
@@ -240,6 +253,8 @@ class RecentInsiderInvestment:
     def decision(self, day, policy, previous_targets, *, market=None):
         if market is None:
             market = self.candidates(day)
+        if getattr(self, "omit", ()):
+            market = [r for r in market if r.issuer not in self.omit]
         sector_size = Counter()
         groups = defaultdict(list)
         for stock in market:

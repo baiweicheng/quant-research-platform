@@ -166,7 +166,21 @@ export function RelativeRisk({
   );
 }
 
+function gapPoints(value: number) {
+  return points(Math.abs(value) < 0.00005 ? 0 : value);
+}
+const gapLabels = {
+  fills: "Fill prices vs. open",
+  incomplete: "Missed and partial orders",
+  cash: "Cash exposure",
+  mix: "Other weight differences",
+  dividends: "Dividend difference",
+  fees: "Posted fees",
+  other: "Interest and other cash",
+  residual: "Unexplained",
+};
 export type Comparison = {
+  gap_issue?: string | null;
   account_key: string;
   name: string;
   version: string;
@@ -177,6 +191,7 @@ export type Comparison = {
   windows: Record<
     Period,
     Run["windows"][Period] & {
+      gap?: Record<keyof typeof gapLabels, number>;
       model_return?: number;
       without_dividends_return?: number;
     }
@@ -314,7 +329,7 @@ export function ModelComparison({
                   <div className="model-gaps">
                     <span>
                       Account minus model{" "}
-                      <strong>{points(actual - model)}</strong>
+                      <strong>{gapPoints(actual - model)}</strong>
                     </span>
                     <span>
                       Model minus SPY{" "}
@@ -323,6 +338,41 @@ export function ModelComparison({
                       </strong>
                     </span>
                   </div>
+                  {window?.gap ? (
+                    <details className="gap-detail" open>
+                      <summary>What explains the gap?</summary>
+                      <dl>
+                        {(
+                          Object.keys(gapLabels) as (keyof typeof gapLabels)[]
+                        ).map((k) => (
+                          <div key={k}>
+                            <dt>{gapLabels[k]}</dt>
+                            <dd>{gapPoints(window.gap![k])}</dd>
+                          </div>
+                        ))}
+                        <div>
+                          <dt>Account minus model</dt>
+                          <dd>{gapPoints(actual - model)}</dd>
+                        </div>
+                      </dl>
+                      <p>
+                        Positive values helped the account. Missed and partial
+                        orders include weight differences in those stocks until
+                        the next rebalance, including recovery effects. The
+                        remaining exposure is split between cash and stock
+                        weights. Estimates include timing differences and may
+                        round.
+                      </p>
+                      {env === "paper" && (
+                        <p>
+                          Paper omits dividend credits. The model accrues them
+                          on the ex-date.
+                        </p>
+                      )}
+                    </details>
+                  ) : report.gap_issue ? (
+                    <p>Gap breakdown unavailable. {report.gap_issue}</p>
+                  ) : null}
                   <Suspense fallback={<p>Loading comparison chart…</p>}>
                     <Chart
                       run={{

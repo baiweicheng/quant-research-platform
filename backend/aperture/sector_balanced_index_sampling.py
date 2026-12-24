@@ -270,14 +270,18 @@ class SectorBalancedIndexSampling:
     def decision(self, day, policy, _previous, *, market=None):
         if market is None:
             market = self.candidates(day)
+        params = getattr(self, "variation", {})
+        if getattr(self, "omit", ()):
+            market = [r for r in market if r.issuer not in self.omit]
         sector_size = Counter()
         eligible = defaultdict(list)
         for row in market:
             sector_size[row.sector] += row.capitalization
             if row.usable and row.volume >= MIN_DOLLAR_VOLUME:
                 eligible[row.sector].append(row)
+        shortlist = params.get("shortlist", SHORTLIST)
         sectors = sorted(eligible)
-        pool = [row for sector in sectors for row in eligible[sector][:SHORTLIST]]
+        pool = [row for sector in sectors for row in eligible[sector][:shortlist]]
         identities = {row.symbol: (row.sector, row.issuer) for row in pool}
         month = day.year, day.month
         if month == self.month and all(
@@ -309,7 +313,7 @@ class SectorBalancedIndexSampling:
         )
         slots = sector_slots(
             demand,
-            np.array([min(len(eligible[s]), SHORTLIST) for s in sectors]),
+            np.array([min(len(eligible[s]), shortlist) for s in sectors]),
             policy.positions,
             stock_cap,
         )
@@ -321,7 +325,7 @@ class SectorBalancedIndexSampling:
         held = np.array([row.symbol in self.incumbents for row in pool])
         offset = 0
         for sector, count, budget in zip(sectors, slots, budgets, strict=True):
-            end = offset + min(len(eligible[sector]), SHORTLIST)
+            end = offset + min(len(eligible[sector]), shortlist)
             candidates = np.arange(offset, end)
             offset = end
             if count:
@@ -335,9 +339,8 @@ class SectorBalancedIndexSampling:
         centered -= centered.mean(axis=0)
         annualize = 252 / (len(spy) - 1)
         covariance = annualize * centered.T @ centered
-        covariance = (1 - SHRINKAGE) * covariance + SHRINKAGE * np.diag(
-            covariance.diagonal()
-        )
+        shrink = params.get("shrinkage", SHRINKAGE)
+        covariance = (1 - shrink) * covariance + shrink * np.diag(covariance.diagonal())
         cross = annualize * centered.T @ (spy - spy.mean())
         selected = tracking_swaps(
             groups,
@@ -345,7 +348,7 @@ class SectorBalancedIndexSampling:
             np.asarray(weights),
             covariance,
             cross,
-            RETENTION * held,
+            params.get("retention", RETENTION) * held,
         )
         targets, ranked = {}, []
         for index, weight in zip(selected, weights, strict=True):

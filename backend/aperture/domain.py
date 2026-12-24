@@ -28,6 +28,10 @@ class ResearchError(ValueError):
     """An actionable domain failure safe to display in the interface."""
 
 
+class TemporaryReadFailure(ResearchError):
+    """Exhausted retries on an idempotent provider read."""
+
+
 def decimal(value: object, label: str = "Value") -> Decimal:
     try:
         number = Decimal(str(value))
@@ -155,10 +159,10 @@ class Policy:
     cash_reserve: Decimal = DEFAULT_CASH_RESERVE
     slippage_bps: Decimal = Decimal(5)
     fee_bps: Decimal = Decimal(1)
-    cost_model: Literal["fixed", "liquidity-v1"] = "fixed"
+    cost_model: Literal["fixed", "liquidity-v1", "liquidity-2x"] = "fixed"
 
     def __post_init__(self):
-        if self.cost_model not in ("fixed", "liquidity-v1"):
+        if self.cost_model not in ("fixed", "liquidity-v1", "liquidity-2x"):
             raise ResearchError("Unknown trading cost model.")
         for name in (
             "max_weight",

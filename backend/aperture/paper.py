@@ -889,7 +889,26 @@ def public_state(store):
                 batch["batch_status"] = batch_status(batch, own)
             if snap and batch.get("account_key") == snap["account_key"]:
                 batch.update(review_reports(batch, own))
+    from .readiness import weekly_status
+
+    cancellation = (
+        {"status": "pending"}
+        if store.pending_cancellation()
+        else store.preference("paper_cancellation")
+    )
     return {
+        "readiness": weekly_status(
+            datetime.now(UTC),
+            cfg,
+            snap,
+            saved_plans,
+            saved_orders,
+            fill_status,
+            cancellation,
+            settings_issue or archived_strategy or store.preference("paper_error"),
+        )
+        if frequency == "weekly"
+        else None,
         "config": cfg,
         "frequency": frequency,
         "weekly_recovery": {
@@ -1932,6 +1951,13 @@ def prepare(store, job, progress, broker):
         "account": snap,
         "dataset_id": ds.id,
         "dataset_name": ds.name,
+        "input_checks": {
+            "market": str(latest),
+            "roster": str(decision) if follows_index else None,
+            "filings": str(decision) if (anchor or sampling) and not previous else None,
+            "needs_filings": bool(anchor or sampling),
+            "captured": saved.get("capture_time"),
+        },
         "source_digest": ds.digest,
         "strategy": recipe,
         "decision_session": str(decision),
@@ -2845,6 +2871,14 @@ def tick(store, at=None, broker=None):
     pending = pending_plans(store, plans(store), at)
     active = next((p for p in pending if p["state"] != "prepared"), None)
     if active:
+        from .paper_automation import defer_poll
+
+        if (
+            active["state"] == "broker_staged"
+            and broker is None
+            and defer_poll(store, active, at)
+        ):
+            return
         b = broker
         try:
             require_runnable_plan(store, active)
@@ -2931,20 +2965,10 @@ def tick(store, at=None, broker=None):
             else "The weekly execution session was missed. Prepare a manual current review; no stale catch-up order will be submitted.",
         )
         return
-    key = "paper_auto_" + cfg["hash"] + "_" + str(latest)
-    if store.preference(key):
+    from .paper_automation import enqueue_due
+
+    if pending or not enqueue_due(store, cfg, a, latest, at):
         return
-    if pending:
-        return
-    store.set_preference(key, now())
-    store.enqueue(
-        "paper_prepare",
-        {
-            "config_hash": cfg["hash"],
-            "automatic": True,
-            "decision_session": str(latest),
-        },
-    )
     store.set_preference(
         "paper_auto_status",
         f"{frequency.capitalize()} preparation queued after {latest}. Keep Aperture running until all orders are confirmed accepted at Alpaca."

@@ -17,7 +17,7 @@ import httpx
 
 from . import calendar, membership
 from .config import DATA_URL, PAPER_URL, Settings, settings
-from .domain import ZERO, Bar, Dataset, ResearchError, decimal
+from .domain import ZERO, Bar, Dataset, ResearchError, TemporaryReadFailure, decimal
 from .ingest import WARNING
 from .store import Store, now
 
@@ -260,7 +260,7 @@ class Provider:
                 if attempt < 2:
                     time.sleep(0.3 * (attempt + 1))
                     continue
-                raise ResearchError(
+                raise TemporaryReadFailure(
                     f"{provider.title()} could not be reached. Check the connection and retry; existing snapshots are unchanged."
                 ) from None
             if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
@@ -282,7 +282,12 @@ class Provider:
                     raise ResourceMissing(
                         f"{provider.title()} {explanation}. No fallback feed or partial dataset was used."
                     )
-                raise ResearchError(
+                failure = (
+                    TemporaryReadFailure
+                    if response.status_code in (429, 500, 502, 503, 504)
+                    else ResearchError
+                )
+                raise failure(
                     f"{provider.title()} {explanation}. No fallback feed or partial dataset was used."
                 )
             if len(response.content) > 32 * 1024 * 1024:

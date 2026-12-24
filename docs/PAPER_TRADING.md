@@ -6,6 +6,12 @@ Paper shares the [staging cutoff, listing checks, funding reserve and replacemen
 
 The [replacement and rejection checks](LIVE_TRADING.md#replacement-orders-and-rejections-in-0230) apply to Paper using only Paper records and its connected account. A previously confirmed cancellation may need another check after upgrading.
 
+## Weekly readiness
+
+On **Overview**, select Paper or Live. The weekly panel uses that account's saved evidence. It shows when the week’s final exchange close becomes available, the next regular open and, once a plan supplies one, the earlier staging cutoff. Times are Eastern. The account check shows as stale after five minutes. Broker open orders and local unresolved orders can overlap. Do not add the counts.
+
+Expand **Last input checks** to see the market, S&P 500 and applicable SEC decision dates from the last saved original review with matching settings. The capture timestamp records the dataset download. An older review can lack this information. Unknown means there is no recorded check. Preparation still verifies the sources. This display makes no new trading decision.
+
 ## Weekly changes, split checks and drift
 
 These reports work in both Paper and Live. Each uses the selected account's records.
@@ -70,6 +76,10 @@ For S&P settings, preparation refreshes both membership sources. Weekly preparat
 Manual is the initial mode. Prepare and approve Friday/Sunday night or after another completed close, before the intended next regular open. Keep Aperture running through downloads and submission until the plan says **all orders accepted**. Then the Mac may be off: Alpaca holds accepted orders. Acceptance is distinct from filling. On the next launch the worker automatically reads owned orders and reconciles fills, cash and positions; reopening the interface also requests a read-only check if the last check is stale. No new plan can bypass unresolved owned orders. Actual average fill, reference price and percentage difference are shown in the lifecycle table.
 
 Automatic mode uses the same pipeline with matching explicit automatic permission, after the strategy period's final exchange close and availability delay. It still needs a running Mac through preparation and confirmed broker acceptance. It does not wake a stopped Mac. Instructions not submitted before their intended regular open expire locally. Hosting and broader operational hardening remain future milestones.
+
+If a temporary provider or broker read fails **before a plan exists**, automatic Paper preparation can retry twice, after one minute and then five minutes. Activity keeps each attempt. The worker rechecks the decision window, approval, settings and pending work. A stopped, revoked, interrupted or ineligible preparation needs review. This retry never resends an order. Live and manual preparation are unchanged.
+
+For fully staged Paper batches, background checks run at most once every five minutes until the last minute before the open. Cancellation, explicit refresh and startup reconciliation retain their own immediate paths.
 
 ## Order construction and lifecycle
 

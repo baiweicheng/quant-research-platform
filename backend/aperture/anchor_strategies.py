@@ -286,6 +286,11 @@ class Universe:
                 s for s, ok in zip(self.names, complete) if ok and s in set_eligible
             ]
         # Count data coverage on the full index, then rank one listing per issuer.
+        omitted = getattr(self.market, "omit", ())
+        if omitted:
+            self.eligible = [
+                s for s in self.eligible if self.ids[s].lstrip("0") not in omitted
+            ]
         self.one_class_per_issuer(incumbents)
         # An excluded listing must not move another listing's rank.
         members = set(self.eligible)
@@ -307,7 +312,14 @@ class Universe:
     def tracker_inputs(self):
         m, t = self.market, self.t
         volumes = dict(zip(self.names, self.liquidity))
-        liquid = sorted(self.eligible, key=lambda s: -volumes[s])[:150]
+        liquid = sorted(
+            (
+                s
+                for s in self.eligible
+                if self.ids[s].lstrip("0") not in getattr(m, "omit", ())
+            ),
+            key=lambda s: -volumes[s],
+        )[: getattr(m, "variation", {}).get("pool", 150)]
         for horizon in (504, 252):
             if t < horizon:
                 continue
@@ -356,6 +368,7 @@ class AnchorStrategy(WeeklyMarket):
                 f"{day}: only {audit['complete_filings']}/{audit['roster']} members have joint market, filing and ordinary payout inputs. At least 95% required. Update the dataset before retrying."
             )
         ordered = sorted(universe.eligible, key=lambda s: -size[s])
+        params = getattr(self, "variation", {})
         n, ka, ks = 8, 0, 0
         if self.identifier == "anchor_satellite_buffer":
             n, ka, ks = 10, 16, 40
@@ -366,14 +379,18 @@ class AnchorStrategy(WeeklyMarket):
                 raise ResearchError(
                     "The drawdown buffer needs 252 consecutive SPY closing prices."
                 )
-            widen = 1 - spy[-1] / max(spy) > 0.10
+            widen = 1 - spy[-1] / max(spy) > params.get("drawdown", 0.10)
             ka = 20 if widen else 14
             if self.identifier == FASTER_ROTATION:
                 ks = 23 if widen else 18
             else:
                 ks = 54 if widen else 36
+        n = params.get("anchors", n)
+        wide = self.identifier in DRAWDOWN_BUFFER_IDS and widen
+        ka = params.get("wide_anchor" if wide else "anchor_rank", ka)
+        ks = params.get("wide_satellite" if wide else "satellite_rank", ks)
         anchors = sleeve(ordered, self.anchors, ka, n, universe.sectors)
-        pool = [s for s in ordered[n:150] if s not in anchors]
+        pool = [s for s in ordered[n : params.get("pool", 150)] if s not in anchors]
         pool.sort(key=lambda s: -sy[s])
         satellites = sleeve(pool, self.satellites, ks, 20 - n, universe.sectors)
         universe.audit.update(

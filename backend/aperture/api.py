@@ -70,6 +70,7 @@ class DownloadRequest(BaseModel):
 
 
 class ProtocolRequest(TaskRequest):
+    robustness: bool = False
     name: str = Field(min_length=1, max_length=100)
     hypothesis: str = Field(min_length=10, max_length=2000)
     start: date

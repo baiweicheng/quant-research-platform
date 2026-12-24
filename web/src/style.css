@@ -3536,3 +3536,70 @@ main > .card + .disclosure-card {
     text-align: left;
   }
 }
+
+.weekly-readiness {
+  position: relative;
+  z-index: 1;
+  margin-top: 16px;
+  font-size: var(--font-small);
+  line-height: 1.45;
+}
+.weekly-readiness dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.weekly-readiness dt,
+.weekly-readiness p {
+  color: #d0e1d2;
+}
+.weekly-readiness dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.weekly-readiness summary {
+  cursor: pointer;
+  color: #edf3bf;
+}
+
+.gap-detail,
+.robust-summary {
+  margin: 16px 0;
+  padding: 16px;
+  background: #f3f6f2;
+  border: 1px solid #dce5dc;
+  border-radius: 12px;
+  color: #244c3b;
+  font-size: var(--font-small);
+}
+.gap-detail summary,
+.robust-summary h3 {
+  font-weight: 650;
+}
+.gap-detail summary {
+  cursor: pointer;
+}
+.gap-detail dl,
+.robust-summary dl {
+  margin: 12px 0;
+}
+.gap-detail dl > div,
+.robust-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+}
+.gap-detail dd,
+.robust-summary dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+.gap-detail dl > div:last-child {
+  border-top: 1px solid #ccd9cf;
+  font-weight: 650;
+}

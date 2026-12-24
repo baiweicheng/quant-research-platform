@@ -747,7 +747,7 @@ class Store:
                 (value, message, now(), identifier),
             )
 
-    def fail(self, identifier: str, message: str):
+    def fail(self, identifier: str, message: str, *, temporary_read=False):
         with self.connect() as db:
             db.execute(
                 "UPDATE jobs SET state='failed',message=?,updated_at=? WHERE id=?",
@@ -757,6 +757,10 @@ class Store:
             job = db.execute(
                 "SELECT kind,payload FROM jobs WHERE id=?", (identifier,)
             ).fetchone()
+            if temporary_read and job and job["kind"] == "paper_prepare":
+                from .paper_automation import record_failure
+
+                record_failure(db, identifier, json.loads(job["payload"]))
             if job and job["kind"] in ("paper_cancel", "live_cancel"):
                 key = job["kind"].removesuffix("_cancel") + "_cancellation"
                 row = db.execute(

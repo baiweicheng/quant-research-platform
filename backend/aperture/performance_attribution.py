@@ -166,7 +166,7 @@ def replay(rows, start, initial, trades, prices, sectors, checkpoints):
     }
 
 
-def stock_detail(store, rows, start, plans, events):
+def stock_detail(store, rows, start, plans, events, *, comparison=None):
     end = rows[-1]["session"]
     originals = [
         p
@@ -300,13 +300,23 @@ def stock_detail(store, rows, start, plans, events):
             e["reference"] = references.get(
                 (e["order_id"], day, e["symbol"], e["side"])
             )
-    prices = verified_prices(store, path, ids)
+    if comparison is None:
+        prices = verified_prices(store, path, ids)
+    else:
+        prices, model_ids = comparison
+        if any(model_ids.get(s) != asset for s, asset in ids.items()):
+            raise ResearchError(
+                "The model and reconstructed holdings need matching listing evidence."
+            )
     # Broker events corroborate the bar. Only replay applies the share factor.
     for symbol, day in splits:
         bar = prices.get(symbol, {}).get(day)
         if not bar or bar.split <= ZERO or bar.split == 1:
             raise ResearchError(f"Cannot verify the {symbol} stock split on {day}.")
-    return replay(path, start, initial, trades, prices, sectors, checkpoints)
+    result = replay(path, start, initial, trades, prices, sectors, checkpoints)
+    if comparison is not None:
+        return initial, trades
+    return result
 
 
 def attribute(store, start, end):

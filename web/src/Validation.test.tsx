@@ -31,14 +31,14 @@ const protocol = {
   prior_exposures: ["old"],
   fingerprint: "abc",
 };
-function mount() {
+function mount(input = state) {
   render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <Validation state={state} />
+      <Validation state={input} />
     </QueryClientProvider>,
   );
 }
@@ -93,4 +93,58 @@ it("submits the exact form dates rather than stale display state", async () => {
     (c) => c[0] === "/api/research/protocols" && c[1],
   );
   expect(JSON.parse(call![1].body).start).toBe("2023-02-01");
+});
+
+it("pins the optional robustness plan and keeps custom dates available", async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ protocols: [], trials: [], workspace_attempts: 0 }),
+  });
+  vi.stubGlobal("fetch", fetch);
+  mount({
+    ...state,
+    datasets: [{ ...state.datasets[0], start: "2016-01-04" }],
+    strategies: [
+      {
+        ...state.strategies[0],
+        validation_inputs: {
+          cost_profile: "higher",
+          coverage_mode: "strict",
+          dividend_model: "ex_date",
+        },
+      },
+    ],
+  });
+  const plan = screen.getByLabelText("Validation plan");
+  expect(plan).toHaveValue("custom");
+  await userEvent.selectOptions(plan, "stress");
+  expect(screen.getByLabelText("Final test starts")).toHaveValue("2024-01-01");
+  expect(screen.getByLabelText("Development start")).toHaveAttribute(
+    "readonly",
+  );
+  await userEvent.selectOptions(plan, "custom");
+  expect(screen.getByLabelText("Development start")).not.toHaveAttribute(
+    "readonly",
+  );
+  await userEvent.selectOptions(plan, "stress");
+  await userEvent.type(screen.getByLabelText("Protocol name"), "Checks");
+  await userEvent.type(
+    screen.getByLabelText("Research hypothesis"),
+    "Test the release.",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Freeze protocol" }),
+  );
+  const body = fetch.mock.calls.find(
+    (c) => c[0] === "/api/research/protocols" && c[1],
+  )![1].body;
+  expect(JSON.parse(body)).toMatchObject({
+    robustness: true,
+    start: "2017-01-01",
+    holdout_start: "2024-01-01",
+    end: "2026-11-02",
+    coverage_mode: "strict",
+    dividend_model: "ex_date",
+    cost_profile: "higher",
+  });
 });

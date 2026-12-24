@@ -81,12 +81,13 @@ def fee(notional: Decimal, policy: Policy) -> Decimal:
 def slippage_bps(policy, order_value, dollar_volume):
     if policy.cost_model == "fixed":
         return policy.slippage_bps
+    multiplier = 2 if policy.cost_model == "liquidity-2x" else 1
     if not dollar_volume:
-        return policy.slippage_bps + 10
+        return policy.slippage_bps + 10 * multiplier
     # A scenario with 1% daily volatility and unit impact coefficient. Limit
     # the modeled rate at one full day's volume and flag large orders in results.
     rate = min(ONE, order_value / dollar_volume).sqrt() * 100
-    return policy.slippage_bps + rate.quantize(Decimal("0.0001"))
+    return policy.slippage_bps + multiplier * rate.quantize(Decimal("0.0001"))
 
 
 def trade_record(
@@ -111,7 +112,7 @@ def trade_record(
         "notional": str(quantity * price),
         "fee": str(commission),
     }
-    if policy.cost_model == "liquidity-v1":
+    if policy.cost_model in ("liquidity-v1", "liquidity-2x"):
         record.update(
             reference_open=str(opening),
             slippage_bps=str(rate),

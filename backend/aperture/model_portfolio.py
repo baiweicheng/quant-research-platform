@@ -104,7 +104,8 @@ def compare(store):
             "Account history or reviews changed while loading. Compare again."
         )
     held = paper.expected_positions(series[0], [])
-    model = simulate(rows, held, targets, prices, dividends=True)
+    trace = {}
+    model = simulate(rows, held, targets, prices, dividends=True, trace=trace)
     without = (
         None
         if store.is_live
@@ -138,6 +139,11 @@ def compare(store):
         for p in series
         if p.get("staged_orders") and p["id"] not in recorded
     ]
+    from .model_gap import explain
+
+    issue = explain(store, key, series, curve, periods, prices, identities, trace)
+    if _history(store) != (key, series, rows):
+        raise ResearchError("Account history changed. Load the comparison again.")
     recipe = series[0]["strategy"]
     return {
         "account_key": key,
@@ -145,13 +151,14 @@ def compare(store):
         "version": recipe["version"],
         "curve": curve,
         "windows": periods,
+        "gap_issue": issue,
         "reviews": reviews,
         "unsubmitted": unsubmitted,
         "missing": missing,
     }
 
 
-def simulate(rows, initial, targets, prices, *, dividends):
+def simulate(rows, initial, targets, prices, *, dividends, trace=None):
     """Match opening holdings, unitize end-of-day flows, and reinvest via weekly sizing."""
     held = initial.copy()
 
@@ -175,6 +182,8 @@ def simulate(rows, initial, targets, prices, *, dividends):
     units = [ONE]
     for row in rows[1:]:
         day = row["session"]
+        if trace is not None:
+            trace[day] = {"before": held.copy(), "prior": previous}
         for symbol in held:
             mark = bar(symbol, day)
             held[symbol] *= mark.split
@@ -189,6 +198,8 @@ def simulate(rows, initial, targets, prices, *, dividends):
             equity = cash + value(day, "open")
             held = {s: equity * w / bar(s, day).open for s, w in weights.items() if w}
             cash = equity * (ONE - sum(weights.values(), ZERO))
+        if trace is not None:
+            trace[day]["after"] = held.copy()
         close = cash + value(day, "close")
         units.append(units[-1] * close / previous)
         flow = decimal(row["net_external_flow"])

@@ -165,6 +165,11 @@ def run(
     progress: Callable[[int, str], None] | None = None,
     dividend_model: str | None = None,
     coverage_mode: str = "strict",
+    *,
+    delay=False,
+    variation=None,
+    omit=(),
+    contributions=None,
 ) -> dict:
     dividend_model = dividend_model or dataset.metadata.get(
         "default_dividend_model", "pay_date"
@@ -297,7 +302,7 @@ def run(
     pending: tuple[date, dict[str, Decimal]] | None = None
     curve, trades, decision_log, benchmark_trades = [], [], [], []
     dividend_income_by_session = {}
-    liquidity_costs = policy.cost_model == "liquidity-v1"
+    liquidity_costs = policy.cost_model in ("liquidity-v1", "liquidity-2x")
     cash_targets = []
     notes = {
         HISTORY_NOTE
@@ -376,6 +381,9 @@ def run(
         else None
     )
     tracker = weekly_model(dataset, recipe)
+    if variation or omit:
+        tracker.variation = variation or {}
+        tracker.omit = omit
     previous_targets = {}
     roster = dataset.metadata.get("membership")
     decision_scope = set()
@@ -426,6 +434,14 @@ def run(
                 + ", ".join(sorted(blocked)[:12])
                 + f" on {day}."
             )
+        if contributions is not None:
+            prior = portfolio.positions.copy()
+            before = len(trades)
+        if delay and pending and pending[0] > day:
+            pending = (
+                pending[0],
+                {s: w for s, w in pending[1].items() if s not in ceased},
+            )
         fresh = security_events(portfolio, day, corporate, today, dividend_model)
         opening_income = {
             s: decimal(v)
@@ -468,7 +484,13 @@ def run(
                 if fill is not None:
                     benchmark_trades.append(fill)
         if dividend_model == "ex_date":
+            if contributions is not None:
+                contributions.close(
+                    today, portfolio, trades[before:], current_mergers, prior
+                )
             reinvest_research_income(portfolio, day, today)
+            if contributions is not None:
+                contributions.mark(portfolio, today)
             if benchmark_ready:
                 reinvest_research_income(
                     benchmark, day, {"SPY": all_by_day["SPY"][day]}
@@ -558,7 +580,17 @@ def run(
                 note for note in allocation_notes if "stays in cash because" not in note
             )
             cash_targets.append(ONE - sum(targets.values(), ZERO))
-            pending = (calendar.next_session(day), targets)
+            if contributions is not None:
+                contributions.decision(ranked, targets)
+            if delay and pending:
+                raise ResearchError(
+                    "Delayed weekly baskets overlap. Review the decision calendar."
+                )
+            execution = calendar.next_session(day)
+            pending = (
+                calendar.next_session(execution) if delay else execution,
+                targets,
+            )
             decision_log.append(
                 {
                     "session": str(day),
@@ -715,6 +747,14 @@ def run(
     }
     from .exposure import summarize as summarize_exposure
 
+    if delay:
+        result["execution_model"] = (
+            "Weekly targets fill one extra session later at the second open. SPY timing stays fixed. Beyond-window orders remain unfilled."
+        )
+    if policy.cost_model == "liquidity-2x":
+        result["execution_model"] = result["execution_model"].replace(
+            "10 bps", "20 bps"
+        )
     result["exposure"] = summarize_exposure(result)
     if recipe.get("calendar_year_comparison"):
         result["calendar_year_returns"] = calendar_year_returns(curve)
