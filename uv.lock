@@ -43,7 +43,7 @@ wheels = [
 
 [[package]]
 name = "aperture-research"
-version = "0.32.0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
