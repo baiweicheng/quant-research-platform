@@ -4,6 +4,12 @@ A local research and trading workspace for weekly and monthly long-only US equit
 
 Includes captured market/SEC inputs, reproducible backtests and research validation, manual or automatic **Alpaca Paper trading**, and [manual Alpaca Live trading](docs/LIVE_TRADING.md). Each strategy, policy and account needs explicit approval; building or backtesting a strategy never activates it.
 
+## Repository names
+
+[Aperture](https://github.com/baiweicheng/quant-research-platform) was previously named `quant-research-platform-v2`. The [original Streamlit project](https://github.com/baiweicheng/quant-research-platform-old) is archived.
+
+If you cloned either project before the rename, check `git remote -v` before fetching or pushing. The original Streamlit clone may still point to the address now used by Aperture. Its SSH remote should be `git@github.com:baiweicheng/quant-research-platform-old.git`.
+
 ## Run on a Mac
 
 Requires [uv](https://docs.astral.sh/uv/) and Node.js 22.12+ with npm. Dependencies and the Python runtime are downloaded on first setup; subsequent research runs are local.
