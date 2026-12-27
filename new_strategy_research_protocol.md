@@ -10,6 +10,8 @@ Use **Higher costs** unless specified otherwise. Compare unrounded results. Requ
 
 ### 1. Data coverage
 
+You may use data already available in the platform, obtain additional data from free external sources, or combine both. The same coverage and data-quality requirements apply regardless of source.
+
 At **every scored rebalance**, at least **95%** of stocks eligible that day must have all required signal inputs by the decision close. Count all eligible stocks under the preregistered rules before dropping or filling missing values. A verified absence of an event counts as observed. A missing feed does not.
 
 ### 2. Candidate vs. SPY
