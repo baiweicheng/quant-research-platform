@@ -135,11 +135,13 @@ def test_refresh_snapshots_are_immutable_with_observation_times_and_diffs(tmp_pa
     assert Store(store.path).membership("current", first["id"]) == first
     assert store.membership("current")["id"] == newer["id"]
     assert datetime.fromisoformat(first["captured_at"]).tzinfo is not None
-    with httpx.Client(
-        transport=httpx.MockTransport(lambda r: httpx.Response(503))
-    ) as client:
-        with pytest.raises(ResearchError, match="unchanged"):
-            membership.refresh(store, "current", client)
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(lambda r: httpx.Response(503))
+        ) as client,
+        pytest.raises(ResearchError, match="Wikipedia .*HTTP 503.*unchanged"),
+    ):
+        membership.refresh(store, "current", client)
     assert store.membership("current") == newer
     store.set_preference("watchlist", {"symbols": ["EXTRA"]})
     frozen = {"symbols": ["MANUAL", "SPY"], "hash": "approved-frozen-universe"}
@@ -148,6 +150,26 @@ def test_refresh_snapshots_are_immutable_with_observation_times_and_diffs(tmp_pa
         defaults = api.get("/api/providers").json()["paper_default_symbols"]
         assert len(defaults) == 505 and {"EXTRA", "SPY", "NEW"} <= set(defaults)
     assert store.preference("paper_config") == frozen
+
+
+def test_weekly_review_stops_on_missing_archive_without_reusing_old_roster(tmp_path):
+    store = Store(tmp_path / "a.sqlite")
+    prior = refresh_fixture(store, "historical", history_csv())
+    current = refresh_fixture(store, "current", html())
+    with (
+        patch.object(
+            httpx.Client,
+            "get",
+            return_value=httpx.Response(
+                404, request=httpx.Request("GET", membership.HISTORY_URL)
+            ),
+        ) as get,
+        pytest.raises(ResearchError, match="historical archive on GitHub .*HTTP 404"),
+    ):
+        membership.weekly_current(store, date(2024, 5, 13), current["id"])
+    assert get.call_count == 1
+    assert store.membership("historical") == prior
+    assert store.membership("current") == current
 
 
 def test_history_has_explicit_bounds_and_no_extension_from_current(tmp_path):

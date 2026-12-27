@@ -21,7 +21,7 @@ from .domain import Dataset, ResearchError
 from .store import Store, now
 
 CURRENT_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-HISTORY_URL = "https://raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components%20%26%20Changes%20(Updated).csv"
+HISTORY_URL = "https://raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components.csv"
 HISTORY_NOTE = "Retrospective public S&P 500 rosters: effective-date filtering is applied, but original announcement timestamps, historical security identities, delisted prices and sector histories are not certified. Not survivorship-safe."
 MAX_SYMBOLS = 1500
 MAX_BARS = 4_000_000
@@ -162,9 +162,19 @@ def refresh(store: Store, kind: str, client=None):
                 },
             )
             response.raise_for_status()
-        except httpx.HTTPError:
+        except httpx.HTTPError as error:
+            source = {
+                HISTORY_URL: "historical archive on GitHub",
+                CURRENT_URL: "current roster on Wikipedia",
+            }.get(url, "S&P announcement archive")
+            reason = (
+                f"HTTP {error.response.status_code}"
+                if isinstance(error, httpx.HTTPStatusError)
+                else "connection failed"
+            )
             raise ResearchError(
-                "S&P 500 membership could not be refreshed. Existing snapshots are unchanged; no fallback roster was substituted."
+                f"S&P 500 membership could not be refreshed from the {source} ({reason}). "
+                "Existing snapshots are unchanged. No fallback roster was substituted."
             ) from None
         if len(response.content) > 16 * 1024 * 1024:
             raise ResearchError("Membership response exceeded the 16 MB limit.")

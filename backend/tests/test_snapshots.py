@@ -477,7 +477,8 @@ def test_reviewed_replacements_repair_only_the_identified_lagging_roster(
     listing = membership_sources.PRESS_URL + "&o=0"
     bodies = {
         membership.CURRENT_URL: html(before),
-        membership.HISTORY_URL: archive,
+        # Match the publisher's December 2026 rename independently of the client.
+        "https://raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components.csv": archive,
         listing: '<a href="https://press.spglobal.com/2026-09-01-Earlier">Earlier</a>'
         + "".join(f'<a href="{change["source"]}">Notice</a>' for change in notices),
     }
