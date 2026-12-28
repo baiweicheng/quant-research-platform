@@ -38,7 +38,10 @@ def test_catalog_and_direct_requests(tmp_path, monkeypatch):
         create_app(store.path, None), headers={"X-Aperture-Client": "1"}
     ) as client:
         recipes = client.get("/api/state").json()["strategies"]
-        assert len(recipes) == 9
+        assert len(recipes) == 10
+        assert next(r for r in recipes if r["id"] == domain.LOW_ACCRUAL)[
+            "research_only"
+        ]
         for env, allowed in [("paper", PAPER), ("live", LIVE)]:
             assert {r["id"] for r in recipes if r[env + "_enabled"]} == allowed
             account = store.live() if env == "live" else store

@@ -13,6 +13,7 @@ from .domain import (
     ANCHOR_IDS,
     ARCHIVED_STRATEGIES,
     HIDDEN_STRATEGIES,
+    LOW_ACCRUAL,
     PRICE_VOLUME_STRATEGY_IDS,
     REFERENCE_SIGNAL_IDS,
     ResearchError,
@@ -138,6 +139,8 @@ def create(store: Store, data: dict) -> dict:
         date.fromisoformat(data[k]) for k in ("start", "holdout_start", "end")
     )
     stress = data.get("robustness", False)
+    if stress and not recipe.get("robustness_available", True):
+        raise ResearchError("Choose custom dates and standard trials for this strategy.")
     if stress and (
         cost_profile != "higher"
         or data.get("coverage_mode") != "strict"
@@ -176,6 +179,10 @@ def create(store: Store, data: dict) -> dict:
         data = {**data, "stress": robustness.registration(recipe["id"])}
     if recipe.get("requires_insider_research"):
         from .insider_data import require_inputs
+
+        require_inputs(ds, dev[-1] if stress else days[-1])
+    elif recipe["id"] == LOW_ACCRUAL:
+        from .low_accrual import require_inputs
 
         require_inputs(ds, dev[-1] if stress else days[-1])
     elif recipe.get("requires_filed_shares"):

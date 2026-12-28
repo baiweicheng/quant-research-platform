@@ -130,6 +130,16 @@ function evidence(
   const sector =
     p.targets.find((x) => x.symbol === symbol)?.sector ??
     prior?.targets.find((x) => x.symbol === symbol)?.sector;
+  if (p.strategy.id === "low_accrual_sector_sampler") {
+    const score = p.signals?.find((x) => x.symbol === symbol)?.score;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit || score == null
+        ? "Outside the new tracking sample"
+        : "Cash flow less income / average assets " + percent(score))
+    );
+  }
   if (p.strategy.id === "sector_balanced_index_sampling")
     return (
       (sector ?? "Sector") +

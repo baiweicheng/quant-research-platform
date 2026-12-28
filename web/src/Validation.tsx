@@ -202,9 +202,11 @@ export default function Validation({ state }: { state: State }) {
   const strategy =
     validationStrategies.find((s) => s.id === requestedStrategy) ??
     validationStrategies[0];
+  const lowAccrual = strategy?.id === "low_accrual_sector_sampler";
   const fixedInputs = strategy?.validation_inputs;
   const [stress, setStress] = useState(false);
-  const preset = !!fixedInputs && stress;
+  const canStress = !!fixedInputs && strategy?.robustness_available !== false;
+  const preset = canStress && stress;
   const [selected, setSelected] = useState("");
   const [trialId, setTrial] = useState("");
   const [period, setPeriod] = useState<Period>("All");
@@ -363,7 +365,7 @@ export default function Validation({ state }: { state: State }) {
                   </label>
                 </>
               )}
-              {fixedInputs && (
+              {canStress && (
                 <label>
                   Validation plan
                   <select
@@ -387,7 +389,10 @@ export default function Validation({ state }: { state: State }) {
                   longer. January 2024 onward stays locked until you release it.
                 </Notice>
               )}
-              <div className="form-row" key={String(preset)}>
+              <div
+                className="form-row"
+                key={String(preset) + String(lowAccrual)}
+              >
                 <label>
                   Development start
                   <input
@@ -399,7 +404,11 @@ export default function Validation({ state }: { state: State }) {
                       preset
                         ? "2017-01-01"
                         : ds
-                          ? defaults(ds.start, ds.end).start
+                          ? lowAccrual &&
+                            ds.end > "2019-01-02" &&
+                            defaults(ds.start, ds.end).start < "2019-01-02"
+                            ? "2019-01-02"
+                            : defaults(ds.start, ds.end).start
                           : ""
                     }
                   />

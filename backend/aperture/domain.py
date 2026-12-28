@@ -144,6 +144,7 @@ class Dataset:
     )
     dated_sector_history: tuple[dict, ...] | None = field(default=None, repr=False)
     insider_research: dict | None = field(default=None, repr=False)
+    accrual_history: dict | None = field(default=None, repr=False)
     filed_share_history: dict | None = field(default=None, repr=False)
     sec_cashflow_facts: dict | None = field(default=None, repr=False)
     annual_signal_history: dict[str, list[dict]] | None = field(
@@ -325,6 +326,7 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 }
 
 
+LOW_ACCRUAL = "low_accrual_sector_sampler"
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
 FASTER_ROTATION = "buffered_yield_faster_rotation"
@@ -851,6 +853,25 @@ STRATEGIES = [
             "coverage_mode": "strict",
             "dividend_model": "ex_date",
         },
+    },
+    {
+        "id": LOW_ACCRUAL,
+        "version": "1.0.0",
+        "name": "Low Accrual Sector Sampler",
+        "category": "Technical + fundamental",
+        "description": "Track SPY with 20 stocks while favoring companies whose operating cash flow exceeds reported earnings relative to their assets.",
+        "definition": "Rank up to 18 large, liquid issuers in each sector by annual operating cash flow minus consolidated net income, divided by average total assets. Favor higher ranks in same-sector swaps that balance 252-session tracking error and turnover. Allocate by sector size, equally within sectors, with 6% per stock, 25% per sector and at least 3% cash. Review weekly and trade at the next open after the first weekly review of each month or a change in eligibility.",
+        "inputs": "Historical S&P 500 membership, dated sectors, 253 stock and SPY sessions and original annual SEC filings. From 2024, select a snapshot with dated sectors and SEC financials. At least 95% of members must have complete inputs.",
+        "risk": "Research only. The 2019-2023 development run qualified retrospectively under revised stress limits. Delaying trades raised relative drawdown to 8.57%. Working capital swings can distort cash flow.",
+        "implemented": True,
+        "requires_dated_sectors": True,
+        "requires_filed_shares": True,
+        "frequency": "weekly",
+        "calendar_year_comparison": True,
+        "fixed_construction": True,
+        "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "robustness_available": False,
     },
     {
         "id": "fundamental_momentum_quality",

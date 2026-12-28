@@ -93,6 +93,7 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
         assert [s["id"] for s in state["strategies"]] == [
             "recent_insider_investment",
             "sector_balanced_index_sampling",
+            "low_accrual_sector_sampler",
             "open_close_range_efficiency",
             "drawdown_state_buffer",
             "anchor_satellite_buffer",

@@ -377,7 +377,13 @@ def load_reports(store, dataset):
 def research_dataset(store, dataset_id, recipe, *, end=None):
     dataset = store.dataset(dataset_id)
     if recipe.get("requires_filed_shares"):
-        from . import calendar, dated_sectors, sector_balanced_index_sampling
+        from . import (
+            accrual_filings,
+            calendar,
+            dated_sectors,
+            sector_balanced_index_sampling,
+        )
+        from .domain import LOW_ACCRUAL
 
         last = max(rows[-1].session for rows in dataset.bars.values() if rows)
         end = min(end or last, last)
@@ -393,11 +399,21 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
                     store, dataset.metadata
                 ),
             )
-        return replace(
+        reports = {}
+
+        def collect(issuer, facts):
+            rows = accrual_filings.annual_reports(facts, end)
+            if rows:
+                reports[issuer] = rows
+
+        shares = sector_balanced_index_sampling.load_shares(
+            store,
             dataset,
-            filed_share_history=sector_balanced_index_sampling.load_shares(
-                store, dataset, end
-            ),
+            end,
+            collect=collect if recipe["id"] == LOW_ACCRUAL else None,
+        )
+        return replace(
+            dataset, filed_share_history=shares, accrual_history=reports or None
         )
     if recipe.get("requires_dated_sectors"):
         from .dated_sectors import load_extension

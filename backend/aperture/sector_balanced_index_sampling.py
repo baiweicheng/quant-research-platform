@@ -51,7 +51,7 @@ def require_inputs(dataset, end):
             raise ResearchError(SHARE_ERROR)
 
 
-def load_shares(store, dataset, end):
+def load_shares(store, dataset, end, *, collect=None):
     require_coverage(dataset.kind, dataset.metadata, end)
     if end <= dated_sectors.SEED_END:
         return {}
@@ -67,7 +67,11 @@ def load_shares(store, dataset, end):
         if row[1]
     }
     shares, captures = filed_shares.filed_extension(
-        store, set(dataset.metadata["fundamentals"]["observation_ids"]), issuers, end
+        store,
+        set(dataset.metadata["fundamentals"]["observation_ids"]),
+        issuers,
+        end,
+        collect=collect,
     )
     if not captures:
         raise ResearchError(SHARE_ERROR)
@@ -192,7 +196,9 @@ class SectorBalancedIndexSampling:
         self.incumbents = {}
 
     def estimate_size(self, symbol, issuer, day, close):
-        records = self.filings.get(issuer, ())
+        return self._estimate_from(self.filings.get(issuer, ()), symbol, day, close)
+
+    def _estimate_from(self, records, symbol, day, close):
         end = bisect_right(records, day, key=lambda row: row[0])
         for ready, filed, period, accession, shares, assets in reversed(records[:end]):
             if (day - filed).days > FILING_AGE:
@@ -214,7 +220,7 @@ class SectorBalancedIndexSampling:
                 )
         return None
 
-    def candidates(self, day, *, paper_labels=None):
+    def listings(self, day, *, paper_labels=None):
         market = self.history
         i = market.index[day]
         labels = (
@@ -230,7 +236,6 @@ class SectorBalancedIndexSampling:
             )
             - self.exclusions
         )
-        issuers = {}
         for symbol in dated:
             sector, issuer = labels[symbol]
             issuer = issuer.lstrip("0")
@@ -255,9 +260,14 @@ class SectorBalancedIndexSampling:
                 and np.isfinite(returns).all()
                 and market.volume[i, column] > 0
             )
-            current = Candidate(
+            yield Candidate(
                 symbol, sector, issuer, size, volume, returns, usable, filing
             )
+
+    def candidates(self, day, *, paper_labels=None):
+        issuers = {}
+        for current in self.listings(day, paper_labels=paper_labels):
+            issuer, volume = current.issuer, current.volume
             previous = issuers.get(issuer)
             if previous is None or (volume if isfinite(volume) else 0) > (
                 previous.volume if isfinite(previous.volume) else 0
@@ -266,6 +276,9 @@ class SectorBalancedIndexSampling:
         return sorted(
             issuers.values(), key=lambda row: (-row.capitalization, row.symbol)
         )
+
+    def preferences(self, pool):
+        return None
 
     def decision(self, day, policy, _previous, *, market=None):
         if market is None:
@@ -342,13 +355,17 @@ class SectorBalancedIndexSampling:
         shrink = params.get("shrinkage", SHRINKAGE)
         covariance = (1 - shrink) * covariance + shrink * np.diag(covariance.diagonal())
         cross = annualize * centered.T @ (spy - spy.mean())
+        incentives = params.get("retention", RETENTION) * held
+        preferences = self.preferences(pool)
+        if preferences is not None:
+            incentives += preferences
         selected = tracking_swaps(
             groups,
             np.asarray(picked),
             np.asarray(weights),
             covariance,
             cross,
-            params.get("retention", RETENTION) * held,
+            incentives,
         )
         targets, ranked = {}, []
         for index, weight in zip(selected, weights, strict=True):

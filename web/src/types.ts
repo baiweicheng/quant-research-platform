@@ -18,6 +18,7 @@ export type Strategy = {
   live_enabled?: boolean;
   paper_sp500_only?: boolean;
   validation_available?: boolean;
+  robustness_available?: boolean;
   validation_inputs?: FixedResearchInputs;
   backtest_inputs?: FixedResearchInputs;
   fixed_construction?: boolean;
@@ -63,6 +64,12 @@ export type Signal = {
   symbol: string;
   score: number;
   components: {
+    operating_cash_flow?: number;
+    net_income?: number;
+    opening_assets?: number;
+    closing_assets?: number;
+    available?: string;
+    period?: string;
     profitability?: string;
     earnings_yield?: string;
     momentum?: number;

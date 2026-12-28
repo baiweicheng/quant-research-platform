@@ -396,7 +396,11 @@ function CapitalDisciplineTable({ decision }: { decision: Decision }) {
             <td>{percent(Number(decision.targets?.[symbol]))}</td>
             <td>
               {components.source_url ? (
-                <a href={components.source_url} target="_blank" rel="noreferrer">
+                <a
+                  href={components.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   {components.form} · {components.filed}
                 </a>
               ) : (
@@ -437,7 +441,9 @@ export function SignalAudit({
           : undefined;
   const capitalDiscipline = strategyId === "cash_backed_sector_leaders";
   const operatingEfficiency = strategyId === "operating_efficiency_volatility";
+  const lowAccrual = strategyId === "low_accrual_sector_sampler";
   const available =
+    lowAccrual ||
     fundamental ||
     marketCapture ||
     pullbackRotation ||
@@ -466,6 +472,86 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
+  if (lowAccrual) {
+    const coverage = decision.factor_coverage;
+    const body = (
+      <>
+        <div className="card-body form">
+          <label>
+            Signal decision
+            <select
+              value={brief?.session}
+              onChange={(e) => setChosen(e.target.value)}
+            >
+              {available.map((d) => (
+                <option value={d.session} key={d.session}>
+                  {d.session}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="field-hint">
+            Higher scores favor cash flow over reported income relative to
+            average assets. Sector weights, tracking error and existing holdings
+            also affect selection.
+            {coverage?.assessed != null &&
+              ` Complete inputs for ${coverage.assessed} of ${coverage.members} members.`}
+          </p>
+          {details.error && <Notice error>{details.error.message}</Notice>}
+          {details.isFetching && <p>Loading saved decision inputs…</p>}
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Stock</th>
+                <th>Score</th>
+                <th>Operating cash flow</th>
+                <th>Net income</th>
+                <th>Average assets</th>
+                <th>Fiscal year end</th>
+                <th>Available</th>
+                <th>SEC accession</th>
+              </tr>
+            </thead>
+            <tbody>
+              {decision.signals?.map(({ symbol, score, components: c }) => (
+                <tr key={symbol}>
+                  <td>{symbol}</td>
+                  <td>{percent(score)}</td>
+                  <td>{money(Number(c.operating_cash_flow))}</td>
+                  <td>{money(Number(c.net_income))}</td>
+                  <td>
+                    {money(
+                      (Number(c.opening_assets) + Number(c.closing_assets)) / 2,
+                    )}
+                  </td>
+                  <td>{c.period}</td>
+                  <td>{c.available}</td>
+                  <td>{c.accession}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+    return collapsed ? (
+      <DisclosureCard
+        title="Why these stocks?"
+        summary="Cash flow and earnings by decision"
+      >
+        {body}
+      </DisclosureCard>
+    ) : (
+      <section className="card">
+        <div className="card-header">
+          <h2>Why these stocks?</h2>
+        </div>
+        {body}
+      </section>
+    );
+  }
   const trackerAudit =
     marketCapture ||
     pullbackRotation ||

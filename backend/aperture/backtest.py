@@ -11,6 +11,7 @@ from . import (
     dated_sectors,
     fundamental_momentum_quality,
     insider_data,
+    low_accrual,
     price_volume_strategies,
     reference_signals,
     sector_balanced_index_sampling,
@@ -23,6 +24,7 @@ from .cash_backed_sector_leaders import STRATEGY_ID as CASH_BACKED_SECTOR_LEADER
 from .cash_backed_sector_leaders import CashBackedSectorLeaders
 from .domain import (
     ANCHOR_IDS,
+    LOW_ACCRUAL,
     ONE,
     PRICE_VOLUME_STRATEGY_IDS,
     REFERENCE_SIGNAL_IDS,
@@ -94,6 +96,8 @@ def weekly_model(dataset, recipe):
         return price_volume_strategies.PriceVolumeStrategy(dataset, recipe["id"])
     if recipe["id"] == fundamental_momentum_quality.STRATEGY_ID:
         return fundamental_momentum_quality.FundamentalMomentumQuality(dataset)
+    if recipe["id"] == LOW_ACCRUAL:
+        return low_accrual.LowAccrualSampler(dataset)
     if recipe["id"] == SECTOR_BALANCED_INDEX_SAMPLING:
         return sector_balanced_index_sampling.SectorBalancedIndexSampling(dataset)
     if recipe["id"] == RECENT_INSIDER_INVESTMENT:
@@ -203,6 +207,16 @@ def run(
             price_volume_strategies.require_inputs(dataset, days[-1])
     elif recipe.get("requires_insider_research"):
         insider_data.require_inputs(dataset, days[-1])
+    elif identifier == LOW_ACCRUAL:
+        if (
+            frequency != "weekly"
+            or coverage_mode != "strict"
+            or dividend_model != "ex_date"
+        ):
+            raise ResearchError(
+                "Use weekly decisions, Strict coverage and ex-date accounting for Low Accrual."
+            )
+        low_accrual.require_inputs(dataset, days[-1])
     elif recipe.get("requires_filed_shares"):
         sector_balanced_index_sampling.require_inputs(dataset, days[-1])
     elif recipe.get("requires_cashflow_facts"):
@@ -273,6 +287,7 @@ def run(
         SECTOR_PEER_CATCHUP,
         RECENT_INSIDER_INVESTMENT,
         SECTOR_BALANCED_INDEX_SAMPLING,
+        LOW_ACCRUAL,
         fundamental_momentum_quality.STRATEGY_ID,
     ):
         raise ResearchError(
@@ -290,8 +305,10 @@ def run(
     from .lifecycles import event_session
 
     decisions = calendar.decision_sessions(days, frequency)
-    if identifier in ANCHOR_IDS or (
-        identifier == EARNINGS_WEIGHTED_DIVERSIFICATION and frequency == "weekly"
+    if (
+        identifier in ANCHOR_IDS
+        or identifier == LOW_ACCRUAL
+        or (identifier == EARNINGS_WEIGHTED_DIVERSIFICATION and frequency == "weekly")
     ):
         # A partial first week must not create an extra rebalance or refit.
         decisions = {day for day in decisions if calendar.is_week_end(day)}

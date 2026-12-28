@@ -95,7 +95,7 @@ def annual_shares(source, end, *, after=SEED_END):
     return output
 
 
-def filed_extension(store, pinned, issuers, end):
+def filed_extension(store, pinned, issuers, end, *, collect=None):
     if not pinned:
         raise ResearchError(
             "Refresh SEC financial data for this Research snapshot before running this strategy."
@@ -124,6 +124,8 @@ def filed_extension(store, pinned, issuers, end):
                 raise ResearchError(
                     "An original SEC companyfacts capture has an inconsistent issuer."
                 )
+            if collect is not None:
+                collect(issuer, facts)
             shares[issuer] = annual_shares(facts, end)
             source_digests[issuer] = item["digest"]
     return shares, source_digests

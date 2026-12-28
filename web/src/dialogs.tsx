@@ -121,9 +121,17 @@ export function TaskDialog({
   const olderEps =
     lightweightEps &&
     dataset?.metadata?.fundamentals?.eps_policy !== "structured-eps-v2";
-  const [start, setStart] = useState(
-    dataset ? afterWarmup(dataset.start, dataset.end) : "",
-  );
+  const lowAccrual = selectedStrategies.includes("low_accrual_sector_sampler");
+  const [chosenStart, setStart] = useState<string>();
+  const warmStart = dataset ? afterWarmup(dataset.start, dataset.end) : "";
+  const start =
+    chosenStart ??
+    (lowAccrual &&
+    dataset &&
+    dataset.end > "2019-01-02" &&
+    warmStart < "2019-01-02"
+      ? "2019-01-02"
+      : warmStart);
   const [end, setEnd] = useState(dataset?.end ?? "");
   const filingSignalsNeeded = datedStrategies.some(
     (s) => s.requires_filing_signals,
@@ -150,7 +158,7 @@ export function TaskDialog({
   function changeDataset(id: string) {
     setDatasetId(id);
     const next = state.datasets.find((d) => d.id === id)!;
-    setStart(afterWarmup(next.start, next.end));
+    setStart(undefined);
     setEnd(next.end);
     task.reset();
   }
@@ -386,7 +394,7 @@ export function TaskDialog({
               For tests in 2024 or later, add dated sectors in Data and select
               the resulting Research snapshot.
               {needsFiledShares &&
-                " Sector-Balanced Index Sampling also needs SEC financial data on the selected snapshot."}
+                " Sector samplers also need SEC financial data on the selected snapshot."}
               {needsCashflowFacts &&
                 " Fundamental Momentum & Cash Quality also needs SEC financial data on the selected snapshot."}
             </Notice>
@@ -450,8 +458,9 @@ export function TaskDialog({
                         )
                       ? "Signals need 20 earlier price sessions and an available annual filing."
                       : "Signals need 253 earlier price sessions."}{" "}
-              Dates default to leave warm-up history when available. Earlier
-              periods can remain in cash.
+              {lowAccrual
+                ? "Low Accrual needs complete inputs for 95% of members at every review. The study starts January 2, 2019."
+                : "Dates default to leave warm-up history when available. Earlier periods can remain in cash."}
             </p>
             {fixedBacktestInputs ? (
               <Notice>

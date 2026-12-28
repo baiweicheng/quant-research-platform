@@ -150,6 +150,12 @@ def test_double_wedges_and_chaining():
     for r in domain.STRATEGIES:
         if r["id"] in domain.ARCHIVED_STRATEGIES:
             continue
+        if r["id"] == domain.LOW_ACCRUAL:
+            # The fixed 2017 start predates the sampler's filing coverage.
+            assert r["robustness_available"] is False
+            with pytest.raises(domain.ResearchError, match="registered stress suite"):
+                robustness.registration(r["id"])
+            continue
         reg = robustness.registration(r["id"])
         for v in reg["variants"]:
             assert len(v) == 1 and all(
