@@ -4,7 +4,16 @@ from .domain import ResearchError
 from .providers import FilingUnavailable, Provider
 
 
-def download(store, payload, progress, provider=None, *, base=None, refresh=False):
+def download(
+    store,
+    payload,
+    progress,
+    provider=None,
+    *,
+    base=None,
+    refresh=False,
+    historical_id=None,
+):
     from .research_data import download as prices
     from .fundamentals import attach
     from .sectors import attach as attach_sectors
@@ -22,6 +31,7 @@ def download(store, payload, progress, provider=None, *, base=None, refresh=Fals
                 lambda n, t: progress(round(n * 0.70), t),
                 api,
                 base=base,
+                **({"historical_id": historical_id} if historical_id else {}),
             )
         except FilingUnavailable as error:
             raise ResearchError(

@@ -1048,3 +1048,97 @@ def test_reuse_requires_a_reviewed_exit_and_distinct_historical_cohort():
     assert not ticker_reuse(
         [{**link, "new_symbol": "UNKNOWN"}], {"UNKNOWN": date(2025, 1, 1)}, set()
     )
+
+
+def test_update_pins_extended_historical_base_even_when_actions_revalidate(
+    vendor, monkeypatch
+):
+    from dataclasses import replace
+
+    from aperture import membership, membership_sources
+    from aperture.dataset_updates import update
+
+    store, api, state = vendor
+    original_hist = {
+        "id": "orig-hist",
+        "kind": "historical",
+        "captured_at": "2017-02-01T22:00:00+00:00",
+        "history_version": membership_sources.VERSION,
+        "rosters": [{"effective": "2016-01-04", "symbols": ["ABC"]}],
+    }
+    extended_hist = {
+        **original_hist,
+        "id": "ext-hist",
+        "extended_from_membership_id": "orig-hist",
+    }
+    store.save_membership(original_hist, b"orig hist")
+    saved = download(store, payload(), lambda *a: None, api)
+    ds = store.dataset(saved["id"])
+    combined = replace(
+        ds,
+        id="combined-base",
+        digest="combined-base",
+        metadata={
+            **ds.metadata,
+            "membership": {
+                "kind": "combined",
+                "mode": "sp500",
+                "historical": {
+                    "id": "orig-hist",
+                    "identity_basis": {"original_membership_id": "orig-hist"},
+                    "rosters": original_hist["rosters"],
+                },
+                "historical_source": {"id": "orig-hist"},
+                "current": {"members": [{"symbol": "ABC"}]},
+                "additional_symbols": [],
+            },
+        },
+    )
+    store.save_dataset(combined, b"combined base", [])
+    seen = {}
+
+    def fake_refresh_all(store, *, historical_base=None):
+        seen["historical_base"] = historical_base
+        store.save_membership(extended_hist, b"ext hist")
+        return {"current": {"id": "cur"}, "historical": extended_hist}
+
+    def fake_combined(store, request, progress, provider, **kwargs):
+        seen["kwargs"] = kwargs
+        # Exercise the real download boundary with a changed action_digest.
+        def fake_resolve(store, req, start, end, *, historical_id=None):
+            seen["historical_id"] = historical_id
+            return (
+                ["ABC", "SPY"],
+                None,
+                {},
+            )
+
+        monkeypatch.setattr(membership, "resolve", fake_resolve)
+        state["events"] = {
+            "cash_dividends": [
+                {
+                    "id": "changed-div",
+                    "symbol": "ABC",
+                    "ex_date": "2017-01-12",
+                    "process_date": "2017-01-12",
+                    "payable_date": "2017-01-20",
+                    "rate": 0.5,
+                }
+            ]
+        }
+        return download(
+            store,
+            request,
+            progress,
+            provider,
+            base=kwargs["base"],
+            historical_id=kwargs["historical_id"],
+        )
+
+    monkeypatch.setattr(membership, "refresh_all", fake_refresh_all)
+    monkeypatch.setattr("aperture.bundles.download", fake_combined)
+    state["latest"] = date(2017, 2, 10)
+    update(store, combined.id, lambda *a: None, api)
+    assert seen["historical_base"]["id"] == "orig-hist"
+    assert seen["kwargs"]["historical_id"] == "ext-hist"
+    assert seen["historical_id"] == "ext-hist"

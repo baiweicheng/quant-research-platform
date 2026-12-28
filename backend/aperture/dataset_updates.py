@@ -21,11 +21,44 @@ RESEARCH_INPUTS = (
 )
 
 
-def refresh_roster(store, mode):
+def _historical_base(store, metadata):
+    from .membership_sources import VERSION as HISTORY_VERSION
+
+    audit = metadata.get("membership") or {}
+    hist = (
+        audit.get("historical")
+        if audit.get("kind") == "combined"
+        else (audit if audit.get("kind") == "historical" else None)
+    )
+    if not hist:
+        return None
+    original_id = (
+        (hist.get("identity_basis") or {}).get("original_membership_id")
+        or (audit.get("historical_source") or {}).get("id")
+        or hist.get("id")
+    )
+    if not original_id:
+        return None
+    saved = store.membership("historical", original_id)
+    if (
+        saved
+        and saved.get("rosters")
+        and saved.get("history_version") == HISTORY_VERSION
+    ):
+        return saved
+    return None
+
+
+def refresh_roster(store, mode, *, historical_base=None):
     if mode == "sp500_current":
-        membership.refresh(store, "current")
-    elif mode == "sp500":
-        membership.refresh_all(store)
+        return {"current": membership.refresh(store, "current")}
+    if mode == "sp500":
+        return (
+            membership.refresh_all(store, historical_base=historical_base)
+            if historical_base is not None
+            else membership.refresh_all(store)
+        )
+    return {}
 
 
 def update(store, identifier, progress, provider=None, *, complete=False):
@@ -150,9 +183,15 @@ def _update_market(store, requested, base, progress, provider, *, complete):
     }:
         from .bundles import download
 
+        historical_id = None
         if audit:
             progress(2, "Refreshing membership before the incremental update")
-            refresh_roster(store, mode)
+            hist_base = (
+                _historical_base(store, base.metadata) if mode == "sp500" else None
+            )
+            refreshed = refresh_roster(store, mode, historical_base=hist_base) or {}
+            if hist_base is not None and refreshed.get("historical"):
+                historical_id = refreshed["historical"]["id"]
         # Earlier input contracts froze vendor actions that reviewed records
         # now correct (duplicate dividends, distributions recorded as splits,
         # other securities' actions). Their first update revalidates the full
@@ -176,6 +215,7 @@ def _update_market(store, requested, base, progress, provider, *, complete):
             provider,
             base=incremental,
             refresh=True,
+            **({"historical_id": historical_id} if historical_id else {}),
         )
     if normalizer and normalizer.startswith("dated-research-inputs-"):
         raise ResearchError(

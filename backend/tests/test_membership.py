@@ -819,3 +819,138 @@ def test_stale_refresh_is_required_and_never_falls_back_to_an_old_roster(
         membership.fresh(stale, "current")
     assert called == [True]
     assert stale.membership("current")["id"] == "stale"
+
+
+def test_historical_extension_preserves_verified_prefix_without_refetching_archive(
+    tmp_path, monkeypatch
+):
+    from aperture import membership_sources
+
+    store = Store(tmp_path / "extend.sqlite")
+    base_names = sorted([f"S{i:03}" for i in range(501)] + ["OLD1", "OLD2"])
+    new_names = sorted([f"S{i:03}" for i in range(501)] + ["NEW1", "NEW2"])
+    earlier_event = {
+        "effective": "2024-05-01",
+        "action": "Addition",
+        "symbol": "OLD1",
+        "source": "https://press.spglobal.com/2024-04-20-Earlier-S-P-500",
+    }
+    base = {
+        "id": "verified-base",
+        "kind": "historical",
+        "captured_at": "2024-05-06T22:00:00+00:00",
+        "source": "https://example.invalid/original-archive.csv",
+        "source_digest": "base-digest",
+        "knowledge_basis": "retrospective_effective_dates",
+        "history_version": membership_sources.VERSION,
+        "archive_last_change": "2024-04-01",
+        "last_change": "2024-05-01",
+        "coverage_start": "2024-01-02",
+        "coverage_end": "2024-05-06",
+        "verified_through": "2024-05-06",
+        "rosters": [
+            {"effective": "2024-01-02", "symbols": base_names},
+            {"effective": "2024-05-01", "symbols": base_names},
+        ],
+        "events": [earlier_event],
+        "reviewed_symbol_changes": [
+            {
+                "effective": "2024-04-15",
+                "old_symbol": "AAA",
+                "new_symbol": "BBB",
+                "source": "https://example.invalid/rename",
+                "reviewed_on": "2024-04-15",
+            }
+        ],
+    }
+    store.save_membership(base, b"original base")
+    # Save a newer rewritten archive row that must never be picked up when
+    # extending or resolving the pinned base.
+    rewritten = {
+        **base,
+        "id": "rewritten-upstream",
+        "captured_at": "2024-05-10T22:00:00+00:00",
+        "rosters": [{"effective": "2024-01-02", "symbols": new_names}],
+    }
+    store.save_membership(rewritten, b"rewritten archive")
+
+    notice_url = "https://press.spglobal.com/2024-05-03-Changes-S-P-500"
+    listing_url = membership_sources.PRESS_URL + "&o=0"
+    responses = {
+        membership.CURRENT_URL: html(new_names),
+        listing_url: (
+            '<a href="https://press.spglobal.com/2024-03-01-Cutoff">Cutoff</a>'
+            f'<a href="{earlier_event["source"]}">Earlier</a>'
+            f'<a href="{notice_url}">May change</a>'
+        ),
+        earlier_event["source"]: (
+            "<table><tr><td>May 1, 2024</td><td>S&amp;P 500</td><td>Addition</td>"
+            "<td>Co</td><td>OLD1</td><td>Sector</td></tr></table>"
+        ),
+        notice_url: (
+            "<table>"
+            "<tr><td>May 8, 2024</td><td>S&amp;P 500</td><td>Deletion</td><td>Co</td><td>OLD1</td><td>Sector</td></tr>"
+            "<tr><td>May 8, 2024</td><td>S&amp;P 500</td><td>Deletion</td><td>Co</td><td>OLD2</td><td>Sector</td></tr>"
+            "<tr><td>May 8, 2024</td><td>S&amp;P 500</td><td>Addition</td><td>Co</td><td>NEW1</td><td>Sector</td></tr>"
+            "<tr><td>May 8, 2024</td><td>S&amp;P 500</td><td>Addition</td><td>Co</td><td>NEW2</td><td>Sector</td></tr>"
+            "</table>"
+        ),
+    }
+    requested = []
+
+    def handler(request):
+        url = str(request.url)
+        requested.append(url)
+        assert url != membership.HISTORY_URL, "Extension must not refetch GitHub CSV"
+        return httpx.Response(200, text=responses[url])
+
+    monkeypatch.setattr(membership, "now", lambda: "2024-05-10T23:00:00+00:00")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        extended = membership.refresh(
+            store, "historical", client, historical_base=base
+        )
+    assert membership.HISTORY_URL not in requested
+    assert extended["id"] not in (base["id"], rewritten["id"])
+    assert extended["extended_from_membership_id"] == base["id"]
+    assert extended["source"] == base["source"]
+    assert extended["archive_last_change"] == "2024-04-01"
+    assert extended["last_change"] == "2024-05-08"
+    assert extended["coverage_end"] == "2024-05-10"
+    assert membership.historical_names(extended, "2024-05-07") == set(base_names)
+    assert membership.historical_names(extended, "2024-05-08") == set(new_names)
+    assert len(extended["events"]) == 5
+    assert extended["reviewed_symbol_changes"] == base["reviewed_symbol_changes"]
+    assert store.membership("historical", base["id"]) == base
+
+    # Pinned resolve rejects a missing ID instead of falling back to latest.
+    with pytest.raises(ResearchError, match="not found"):
+        membership.resolve(
+            store,
+            {"universe": "sp500", "symbols": []},
+            date(2024, 5, 6),
+            date(2024, 5, 10),
+            historical_id="missing-id",
+        )
+    # Invalid base version fails closed before making network requests.
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda r: pytest.fail("Should not call network")
+            )
+        ) as client,
+        pytest.raises(ResearchError, match="cannot be extended"),
+    ):
+        membership.refresh(
+            store,
+            "historical",
+            client,
+            historical_base={**base, "history_version": "legacy"},
+        )
+    # Reconciliation failure leaves prior snapshots untouched.
+    responses[membership.CURRENT_URL] = html(base_names)
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(ResearchError, match="do not reconcile"),
+    ):
+        membership.refresh(store, "historical", client, historical_base=base)
+    assert store.membership("historical")["id"] == extended["id"]

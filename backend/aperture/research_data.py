@@ -551,7 +551,9 @@ def action_history(api, names, first, last, base):
     raise ResearchError("Corporate action dependencies exceed the supported depth.")
 
 
-def download(store, payload, progress, provider=None, base=None):
+def download(
+    store, payload, progress, provider=None, base=None, *, historical_id=None
+):
     """Acquire raw prices with dated symbol mapping and complete event evidence."""
     from .config import PAPER_URL
     from .providers import Provider, batch_pages
@@ -564,7 +566,13 @@ def download(store, payload, progress, provider=None, base=None):
     if first < date(2016, 1, 4) or last > calendar.latest_complete() or first >= last:
         raise ResearchError("Choose a completed-session interval from 2016 onward.")
     try:
-        names, audit, sectors = membership.resolve(store, payload, first, last)
+        names, audit, sectors = (
+            membership.resolve(
+                store, payload, first, last, historical_id=historical_id
+            )
+            if historical_id is not None
+            else membership.resolve(store, payload, first, last)
+        )
         progress(3, "Reading dated identities and corporate-action evidence")
         # Gather the entire action universe before building the dated identity
         # map and comparing digests. Secondary symbols never become primary ranks.

@@ -146,9 +146,11 @@ def summary(snapshot):
     return result
 
 
-def refresh(store: Store, kind: str, client=None):
+def refresh(store: Store, kind: str, client=None, *, historical_base=None):
     if kind not in ("current", "historical"):
         raise ResearchError("Choose current or historical S&P 500 membership.")
+    if historical_base is not None and kind != "historical":
+        raise ResearchError("Only historical S&P 500 membership can be extended.")
     url = CURRENT_URL if kind == "current" else HISTORY_URL
     owned = client is None
     client = client or httpx.Client(timeout=45, follow_redirects=False)
@@ -181,9 +183,85 @@ def refresh(store: Store, kind: str, client=None):
         return response
 
     try:
+        captured = now()
+        if kind == "historical" and historical_base is not None:
+            from .membership_sources import VERSION as HISTORY_VERSION
+            from .membership_sources import extend
+
+            if (
+                historical_base.get("kind") != "historical"
+                or not historical_base.get("rosters")
+                or historical_base.get("history_version") != HISTORY_VERSION
+            ):
+                raise ResearchError(
+                    "Historical S&P 500 membership base cannot be extended safely."
+                )
+            base_rosters = list(historical_base["rosters"])
+            anchor = base_rosters[-1]["effective"]
+            through = calendar.latest_complete(datetime.fromisoformat(captured))
+            if anchor > str(through):
+                raise ResearchError(
+                    "Historical S&P 500 membership base is ahead of the latest completed session."
+                )
+            rosters, verification, evidence = extend(base_rosters, captured, fetch)
+            # Keep prior primary-event lineage without duplicating entries
+            # re-parsed across the 45-day lookback window.
+            prior_events = [
+                e for e in historical_base.get("events", []) if e["effective"] <= anchor
+            ]
+            merged_events = {
+                (e["effective"], e["action"], e["symbol"], e["source"]): e
+                for e in [*prior_events, *verification["events"]]
+            }
+            merged_symbol_changes = {
+                (c["effective"], c["old_symbol"], c["new_symbol"], c["source"]): c
+                for c in [
+                    *historical_base.get("reviewed_symbol_changes", []),
+                    *verification["reviewed_symbol_changes"],
+                ]
+            }
+            raw = json.dumps(
+                {
+                    "extended_from_membership_id": historical_base["id"],
+                    "archive_source_digest": historical_base.get("source_digest"),
+                    "evidence": evidence,
+                },
+                sort_keys=True,
+            ).encode()
+            body = {
+                "kind": kind,
+                "captured_at": captured,
+                "source": historical_base["source"],
+                "source_digest": hashlib.sha256(raw).hexdigest(),
+                "knowledge_basis": historical_base.get(
+                    "knowledge_basis", "retrospective_effective_dates"
+                ),
+                "rosters": rosters,
+                "member_count": len(rosters[-1]["symbols"]),
+                "coverage_start": rosters[0]["effective"],
+                "coverage_end": rosters[-1]["effective"],
+                "roster_count": len(rosters),
+                "limitation": HISTORY_NOTE,
+                **verification,
+                "archive_last_change": historical_base.get(
+                    "archive_last_change", anchor
+                ),
+                "extended_from_membership_id": historical_base["id"],
+                "events": sorted(
+                    merged_events.values(),
+                    key=lambda e: (e["effective"], e["action"], e["symbol"]),
+                ),
+                "reviewed_symbol_changes": sorted(
+                    merged_symbol_changes.values(),
+                    key=lambda c: (c["effective"], c["old_symbol"], c["new_symbol"]),
+                ),
+            }
+            body["id"] = hashlib.sha256(
+                json.dumps(body, sort_keys=True).encode()
+            ).hexdigest()[:24]
+            return store.save_membership(body, raw)
         response = fetch(url)
         raw = response.content
-        captured = now()
         body = {
             "kind": kind,
             "captured_at": captured,
@@ -311,11 +389,15 @@ def fresh(store, kind, *, include_paper=False):
     return refresh(store, kind)
 
 
-def refresh_all(store):
+def refresh_all(store, *, historical_base=None):
     saved = {}
     try:
         for kind in ("current", "historical"):
-            saved[kind] = refresh(store, kind)
+            saved[kind] = (
+                refresh(store, kind, historical_base=historical_base)
+                if kind == "historical" and historical_base is not None
+                else refresh(store, kind)
+            )
     except ResearchError as error:
         raise ResearchError(
             "The two-source membership refresh did not complete. Any successful "
@@ -397,7 +479,7 @@ def weekly_current(store, day, previous_id):
     }
 
 
-def resolve(store, payload, start, end):
+def resolve(store, payload, start, end, *, historical_id=None):
     # Legacy internal paper requests deliberately retain their explicitly
     # approved, frozen list. Membership refresh cannot widen an approval.
     mode = payload.get("universe", "custom")
@@ -406,7 +488,15 @@ def resolve(store, payload, start, end):
         return sorted(set(extra) | {"SPY"}), None, {}
     if mode == "sp500":
         current = fresh(store, "current")
-        historical = fresh(store, "historical")
+        historical = (
+            store.membership("historical", historical_id)
+            if historical_id is not None
+            else fresh(store, "historical")
+        )
+        if historical is None:
+            raise ResearchError(
+                "The pinned historical S&P 500 membership snapshot was not found."
+            )
         history = history_slice(historical, start, end)
         names = {m["symbol"] for m in current["members"]}
         if history:
@@ -427,11 +517,18 @@ def resolve(store, payload, start, end):
     if mode not in ("sp500_current", "sp500_historical"):
         raise ResearchError("Choose an S&P 500 universe or an explicit custom list.")
     kind = "historical" if mode == "sp500_historical" else "current"
-    snapshot = (
-        weekly_current(store, end, payload["weekly_previous_id"])
-        if kind == "current" and "weekly_previous_id" in payload
-        else fresh(store, kind)
-    )
+    if kind == "historical" and historical_id is not None:
+        snapshot = store.membership("historical", historical_id)
+        if snapshot is None:
+            raise ResearchError(
+                "The pinned historical S&P 500 membership snapshot was not found."
+            )
+    else:
+        snapshot = (
+            weekly_current(store, end, payload["weekly_previous_id"])
+            if kind == "current" and "weekly_previous_id" in payload
+            else fresh(store, kind)
+        )
     audit = {**snapshot, "mode": mode, "additional_symbols": extra}
     if kind == "historical":
         # Validate both boundaries before any stock downloads. Include the
