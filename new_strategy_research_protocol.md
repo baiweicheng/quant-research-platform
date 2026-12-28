@@ -39,8 +39,8 @@ Apply each threshold to the full path in that row. The three windows together pr
 | --- | ---: | ---: |
 | Chained base (three windows) | ≥ +2.00 percentage points | ≤ 8.00% |
 | Continuous base (one run) | ≥ +2.00 percentage points | ≤ 8.00% |
-| Double costs for candidate and SPY | > 0 | ≤ 8.00% |
-| Delay candidate orders one trading session | > 0 | ≤ 8.00% |
+| Double costs for candidate and SPY | ≥ +1.00 percentage point | ≤ 9.00% |
+| Delay candidate orders one trading session | ≥ +1.00 percentage point | ≤ 9.00% |
 | Exclude the candidate's two largest contributing issuers | > 0 | Report only |
 
 Run the last three tests separately on the chained windows. Recalculate sizing, cash and fills each time.
