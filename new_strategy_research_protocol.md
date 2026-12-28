@@ -16,7 +16,7 @@ Find weekly US stock strategies that outperform buy-and-hold SPY after costs whi
 
 At **every planned rebalance in 2019-2023**, at least **95%** of stocks eligible that day must have all required signal inputs by the decision close. Count eligible stocks before dropping or filling missing values. A verified absence of an event counts as observed. A missing feed does not.
 
-If coverage falls short, seek additional free sources and recheck every date. If any date still falls below 95%, **drop the idea without registering or counting it** and research another. The same data-quality rules apply to all sources.
+If coverage falls short, **make a reasonable effort to close the gaps**. Identify missing inputs, try promising free sources and recheck every date after any changes. Apply the same data-quality rules to all sources. If reaching 95% on every date proves impractical or impossible, you may drop the idea and pursue another. Ideas below the threshold cannot be registered or counted.
 
 **Preregister the candidate and control together.** Record the thesis, sources, prior exposure, formulas, tie breaks, eligibility, missing-data treatment, sizing, trade rules, costs, dates, stresses, parameter variants and pass criteria. Pin data hashes and code versions. For learned models, predeclare expanding fits using only labels fully observed before each window.
 
