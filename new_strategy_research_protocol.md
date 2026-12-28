@@ -1,6 +1,6 @@
 # New strategy research protocol
 
-**December 27, 2026 · Research only**
+**December 28, 2026 · Research only**
 
 Find weekly US stock strategies that outperform buy-and-hold SPY after costs while keeping relative drawdowns small and brief. **Keep every qualifying strategy.** Zero qualifiers is a valid result.
 
@@ -20,7 +20,7 @@ If coverage falls short, **make a reasonable effort to close the gaps**. Identif
 
 **Preregister the candidate and control together.** Record the thesis, sources, prior exposure, formulas, tie breaks, eligibility, missing-data treatment, sizing, trade rules, costs, dates, stresses, parameter variants and pass criteria. Pin data hashes and code versions. For learned models, predeclare expanding fits using only labels fully observed before each window.
 
-**Plan all campaigns before viewing returns.** Freeze the full slate across campaigns, with **at most six selectable rules per campaign**. For example, plan five campaigns of six for 30 requested evaluations. Run each candidate's suite once and record all outcomes.
+**Plan all campaigns before viewing returns.** Freeze the full slate with **five candidates per campaign**. Plan four campaigns for 20 candidates and six campaigns for 30. Run each candidate's suite once and record all outcomes.
 
 Keep one cumulative ledger across agents, chats and campaigns. Without the ledger or authorized inputs, stop at design. Track two counts separately.
 
