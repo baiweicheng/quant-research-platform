@@ -1,0 +1,243 @@
+"""Downside-Beta Filtered Enhanced Index v1.0.0 — Research only tests."""
+
+import json
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
+import numpy as np
+import pytest
+from aperture import calendar, dated_sectors
+from aperture.api import create_app
+from aperture.domain import (
+    DOWNSIDE_BETA_FILTERED,
+    Bar,
+    Dataset,
+    ResearchError,
+    backtest_policy,
+    strategy,
+)
+from aperture.downside_beta_index import (
+    DownsideBetaFilteredIndex,
+    apply_sector_negative_screen,
+    dedup_by_cik,
+    downside_beta_scores,
+    optimize_tracking_portfolio,
+)
+from aperture.periodic_income import research_dataset
+from aperture.store import Store
+from aperture.worker import process_one
+from fastapi.testclient import TestClient
+
+START = date(2024, 1, 5)
+END = date(2024, 3, 22)
+
+
+def _save_fictional_36(store):
+    rng = np.random.default_rng(123)
+    dates = calendar.sessions(date(2022, 12, 1), END)
+    sectors_list = sorted(dated_sectors.WIKI_SECTORS)[:9]
+    names = [f"ZZ{s_i}{k}" for s_i in range(9) for k in range(4)]  # 36 stocks, 4 per sector
+    labels = {}
+    for i, sym in enumerate(names):
+        labels[sym] = [sectors_list[i // 4], f"{9000000 + i:010d}"]
+    archive = json.dumps(
+        [{"revid": 1, "timestamp": "2024-01-04T18:00:00+00:00", "rows": labels}]
+    ).encode()
+    spy_r = rng.normal(0.0004, 0.011, len(dates))
+    bars = {}
+    for idx, sym in enumerate([*names, "SPY"]):
+        if sym == "SPY":
+            rets = spy_r
+        else:
+            beta_dn = 0.6 + 0.4 * (idx % 4)
+            rets = np.where(spy_r < 0, beta_dn * spy_r, spy_r) + rng.normal(
+                0.0, 0.008, len(dates)
+            )
+        px = 100.0
+        rows = []
+        for j, day in enumerate(dates):
+            if j > 0:
+                px = max(5.0, px * (1.0 + float(rets[j])))
+            c = Decimal(f"{px:.2f}")
+            rows.append(
+                Bar(
+                    sym,
+                    day,
+                    c,
+                    c,
+                    c,
+                    c,
+                    1_000_000,
+                    available_at=calendar.available_time(day),
+                )
+            )
+        bars[sym] = tuple(rows)
+    import hashlib
+
+    sec_obs = store.observe(
+        dated_sectors.PROVIDER, "https://example.invalid/sectors", archive
+    )
+    ds = Dataset(
+        id="fictional-36",
+        name="Fictional 36",
+        kind="imported",
+        revision=0,
+        bars=bars,
+        sectors={s: labels[s][0] for s in names},
+        source="fictional",
+        digest="fictional-36",
+        metadata={
+            "membership": {
+                "kind": "historical",
+                "coverage_start": str(dates[0]),
+                "coverage_end": str(END),
+                "rosters": [{"effective": str(dates[0]), "symbols": names}],
+                "additional_symbols": [],
+            },
+            dated_sectors.PROVIDER: {
+                "observation_id": sec_obs,
+                "sha256": hashlib.sha256(archive).hexdigest(),
+                "version": dated_sectors.VERSION,
+                "through": str(END),
+            },
+        },
+    )
+    store.save_dataset(ds, b"fictional-36", [])
+    return ds
+
+
+def test_downside_beta_formula_and_guard():
+    rng = np.random.default_rng(7)
+    spy = rng.normal(0.0005, 0.01, 252)
+    a = np.where(spy < 0, 0.5 * spy, 1.0 * spy)
+    b = np.where(spy < 0, 1.8 * spy, 1.0 * spy)
+    mat = np.column_stack([a, b])
+    scores, neg_n = downside_beta_scores(mat, spy, ["A", "B"])
+    assert neg_n >= 20
+    assert scores["A"] == pytest.approx(-0.5, abs=1e-12)
+    assert scores["B"] == pytest.approx(-1.8, abs=1e-12)
+    assert scores["A"] > scores["B"]
+
+    pos_spy = np.full(252, 0.001)
+    pos_spy[:10] = -0.001
+    empty, n2 = downside_beta_scores(mat, pos_spy, ["A", "B"])
+    assert empty == {} and n2 == 10
+
+
+def test_negative_screen_ties_and_small_sector_skip():
+    syms = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "U1", "U2", "U3"]
+    sec_map = {s: ("Tech" if len(s) == 1 else "Util") for s in syms}
+    raw = {s: (-2.0 if s in "ABCD" else -0.5) for s in syms}
+    kept, info = apply_sector_negative_screen(syms, raw, sec_map, drop_q=0.30)
+    assert kept == ["D", "E", "F", "G", "H", "I", "J", "U1", "U2", "U3"]
+    assert info["Tech"] == {"total": 10, "dropped": 3, "kept": 7}
+    assert info["Util"] == {"total": 3, "dropped": 0, "kept": 3}
+
+
+def test_dedup_prefers_incumbent_then_liquidity():
+    labels = {
+        "GOOG": ("Communication Services", "0001652044"),
+        "GOOGL": ("Communication Services", "0001652044"),
+        "AAPL": ("Information Technology", "0000320193"),
+    }
+    adv = {"GOOG": 100.0, "GOOGL": 200.0, "AAPL": 300.0}
+    kept, drop = dedup_by_cik(["AAPL", "GOOG", "GOOGL"], labels, adv, {"GOOG"})
+    assert kept == ["AAPL", "GOOG"] and drop == 1
+    kept2, _ = dedup_by_cik(["AAPL", "GOOG", "GOOGL"], labels, adv, set())
+    assert kept2 == ["AAPL", "GOOGL"]
+
+
+def test_qp_non_contiguous_sectors_respect_all_caps():
+    rng = np.random.default_rng(19)
+    mkt = rng.normal(0.0004, 0.01, 252)
+    syms = [f"S{i:03d}" for i in range(120)]
+    secs = [f"SEC{i % 11:02d}" for i in range(120)]
+    ret = np.column_stack(
+        [
+            (
+                mkt + rng.normal(0.0, 0.002, 252)
+                if s in ("SEC01", "SEC04", "SEC06", "SEC08", "SEC10")
+                else rng.normal(0.0, 0.03, 252)
+            )
+            for s in secs
+        ]
+    )
+    weights, info = optimize_tracking_portfolio(ret, mkt, syms, secs, {})
+    assert info["n_pos"] <= 20
+    assert sum(weights.values()) == pytest.approx(0.97, abs=1e-6)
+    assert max(weights.values()) <= 0.06 + 1e-9
+    by_sec: dict[str, float] = {}
+    for sym, wt in weights.items():
+        sc = secs[syms.index(sym)]
+        by_sec[sc] = by_sec.get(sc, 0.0) + wt
+    assert max(by_sec.values()) <= 0.25 + 1e-9
+
+
+def test_fictional_backtest_weekly_review_and_guards(tmp_path):
+    store = Store(tmp_path / "isolated.sqlite")
+    saved = _save_fictional_36(store)
+    recipe = strategy(DOWNSIDE_BETA_FILTERED)
+    assert recipe["research_only"] is True
+    assert recipe["category"] == "Technical"
+    assert not recipe.get("paper_enabled") and not recipe.get("live_enabled")
+
+    data = research_dataset(store, saved.id, recipe, end=END)
+    assert data.accrual_history is None and data.filed_share_history is None
+    model = DownsideBetaFilteredIndex(data)
+    policy = backtest_policy("higher")
+    ranks, excluded, weights, _, audit = model.decision(START, policy, {})
+    assert len(weights) == 20 and max(weights.values()) <= policy.max_weight
+    assert audit["assessed"] == audit["members"] == 36
+    # 9 sectors x 4 stocks -> floor(0.30 * 4) = 1 dropped per sector = 9 excluded, 27 kept
+    assert audit["dropped_count"] == 9 and audit["screened_pool"] == 27
+    assert len(excluded) == 9
+    assert all("downside_beta" in r.components for r in ranks)
+    assert model.decision(date(2024, 1, 12), policy, weights) is None
+
+    review_data = replace(
+        data,
+        bars={
+            s: tuple(row for row in rows if row.session >= date(2023, 1, 3))
+            for s, rows in data.bars.items()
+        },
+    )
+    day, proposal = DownsideBetaFilteredIndex(review_data).weekly_review(END, policy)
+    assert day == END and len(proposal[2]) == 20
+
+    # Drop 2 of 36 stocks -> 34/36 = 94.4% < 95% -> ResearchError
+    trimmed = {
+        s: rows
+        for i, (s, rows) in enumerate(sorted(data.bars.items()))
+        if s == "SPY" or i >= 3
+    }
+    with pytest.raises(ResearchError, match="At least 95% is required"):
+        DownsideBetaFilteredIndex(replace(data, bars=trimmed)).decision(
+            START, policy, {}
+        )
+
+    with TestClient(
+        create_app(store.path, None), headers={"X-Aperture-Client": "1"}
+    ) as client:
+        payload = {
+            "strategy_id": DOWNSIDE_BETA_FILTERED,
+            "dataset_id": saved.id,
+            "start": "2024-01-04",
+            "end": str(END),
+        }
+        for key, bad in [
+            ("cost_profile", "standard"),
+            ("coverage_mode", "coverage_limited"),
+            ("dividend_model", "pay_date"),
+        ]:
+            assert (
+                client.post(
+                    "/api/tasks/backtest", json={**payload, key: bad}
+                ).status_code
+                == 422
+            )
+        response = client.post("/api/tasks/backtest", json=payload)
+        assert response.status_code == 202, response.text
+        assert process_one(store)
+        job = next(j for j in store.jobs() if j["id"] == response.json()["id"])
+        assert job["state"] == "complete", job["message"]

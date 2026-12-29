@@ -62,8 +62,16 @@ export type FundamentalCoverage = {
 };
 export type Signal = {
   symbol: string;
+  sector?: string;
   score: number;
   components: {
+    downside_beta?: number;
+    downside_sessions?: number;
+    sector_rank?: number;
+    sector_count?: number;
+    sector_dropped?: number;
+    kept?: boolean;
+    target_weight?: number;
     operating_cash_flow?: number;
     net_income?: number;
     opening_assets?: number;
@@ -167,6 +175,12 @@ export type Decision = {
   factor_coverage?: {
     members: number;
     assessed?: number;
+    usable_market?: number;
+    dedup_issuers?: number;
+    screened_pool?: number;
+    dropped_count?: number;
+    pred_te?: number;
+    lw_delta?: number;
     roster?: number;
     joint_complete?: number;
     sleeves?: Record<

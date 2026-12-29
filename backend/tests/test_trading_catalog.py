@@ -38,8 +38,11 @@ def test_catalog_and_direct_requests(tmp_path, monkeypatch):
         create_app(store.path, None), headers={"X-Aperture-Client": "1"}
     ) as client:
         recipes = client.get("/api/state").json()["strategies"]
-        assert len(recipes) == 10
+        assert len(recipes) == 11
         assert next(r for r in recipes if r["id"] == domain.LOW_ACCRUAL)[
+            "research_only"
+        ]
+        assert next(r for r in recipes if r["id"] == domain.DOWNSIDE_BETA_FILTERED)[
             "research_only"
         ]
         for env, allowed in [("paper", PAPER), ("live", LIVE)]:

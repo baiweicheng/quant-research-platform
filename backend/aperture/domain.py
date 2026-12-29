@@ -326,6 +326,7 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 }
 
 
+DOWNSIDE_BETA_FILTERED = "downside_beta_filtered_index"
 LOW_ACCRUAL = "low_accrual_sector_sampler"
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
@@ -866,6 +867,25 @@ STRATEGIES = [
         "implemented": True,
         "requires_dated_sectors": True,
         "requires_filed_shares": True,
+        "frequency": "weekly",
+        "calendar_year_comparison": True,
+        "fixed_construction": True,
+        "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "robustness_available": False,
+    },
+    {
+        "id": DOWNSIDE_BETA_FILTERED,
+        "version": "1.0.0",
+        "name": "Downside-Beta Filtered Enhanced Index",
+        "category": "Technical",
+        "description": "Track SPY with up to 20 S&P 500 stocks while excluding the highest downside-beta 30% of issuers inside each sector.",
+        "definition": "Each month, compute trailing 252-session downside beta on negative SPY sessions for liquid, unblocked S&P 500 issuers (at least $20M median 63-session dollar volume, one listing per CIK preferring incumbents). Within each GICS sector of four or more issuers, exclude the 30% with the highest downside beta. On the surviving pool, solve a zero-alpha two-stage Ledoit-Wolf (2004) enhanced-index QP minimizing active tracking variance plus a 17 bp one-way L1 turnover penalty (up to 20 stocks, 6% per stock, 25% per sector, at least 3% cash). Review weekly and rebalance on the first completed week of each month or after an eligibility change.",
+        "inputs": "Historical S&P 500 membership, dated sectors, and 253 complete daily stock and SPY sessions with volume, splits and cash distributions. No SEC financial statements required.",
+        "risk": "Research only (one-time owner exception). On reused 2019-2023 Higher-cost data, chained windows led SPY by +5.77 pp/yr (5.38% relative drawdown), passed doubled costs (+4.90 pp/yr), delay (+4.39 pp/yr), top-two exclusion (+2.71 pp/yr), and 14/14 sensitivities, while continuous 2019-2023 returned +1.94 pp/yr (6.41% relative drawdown) — 0.06 pp short of the +2.00 pp hurdle. The chained-vs-continuous gap reflects holding-path dependence across resets; average turnover is ~202-229%/yr.",
+        "implemented": True,
+        "research_only": True,
+        "requires_dated_sectors": True,
         "frequency": "weekly",
         "calendar_year_comparison": True,
         "fixed_construction": True,

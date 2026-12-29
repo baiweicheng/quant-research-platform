@@ -94,6 +94,7 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             "recent_insider_investment",
             "sector_balanced_index_sampling",
             "low_accrual_sector_sampler",
+            "downside_beta_filtered_index",
             "open_close_range_efficiency",
             "drawdown_state_buffer",
             "anchor_satellite_buffer",

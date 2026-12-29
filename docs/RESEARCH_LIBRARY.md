@@ -38,11 +38,12 @@ New downloads and ordinary updates verify EPS share units against the source fil
 
 ## Run several strategies together
 
-The Research library offers ten strategies. The strategy category identifies technical, fundamental, or combined inputs.
+The Research library offers eleven strategies. The strategy category identifies technical, fundamental, or combined inputs.
 
 - [Recent Insider Investment](RECENT_INSIDER_INVESTMENT.md)
 - [Sector-Balanced Index Sampling](SECTOR_BALANCED_INDEX_SAMPLING.md)
 - [Low Accrual Sector Sampler](LOW_ACCRUAL.md)
+- [Downside-Beta Filtered Enhanced Index](DOWNSIDE_BETA_INDEX.md)
 - [Open-Close Range Efficiency](PRICE_VOLUME_STRATEGIES.md)
 - [Drawdown-State Buffer Widening](ANCHOR_STRATEGIES.md)
 - [Anchor 10 + Satellite 10 with Buffer](ANCHOR_STRATEGIES.md)

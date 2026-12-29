@@ -442,8 +442,10 @@ export function SignalAudit({
   const capitalDiscipline = strategyId === "cash_backed_sector_leaders";
   const operatingEfficiency = strategyId === "operating_efficiency_volatility";
   const lowAccrual = strategyId === "low_accrual_sector_sampler";
+  const downsideBeta = strategyId === "downside_beta_filtered_index";
   const available =
     lowAccrual ||
+    downsideBeta ||
     fundamental ||
     marketCapture ||
     pullbackRotation ||
@@ -472,6 +474,82 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
+  if (downsideBeta) {
+    const coverage = decision.factor_coverage;
+    const body = (
+      <>
+        <div className="card-body form">
+          <label>
+            Signal decision
+            <select
+              value={brief?.session}
+              onChange={(e) => setChosen(e.target.value)}
+            >
+              {available.map((d) => (
+                <option value={d.session} key={d.session}>
+                  {d.session}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="field-hint">
+            Each month, the 30% of issuers with the highest trailing 252-session
+            downside beta inside each sector are excluded before zero-alpha
+            tracking optimization.
+            {coverage?.assessed != null &&
+              ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} retained after sector screens, ${coverage.dropped_count} excluded).`}
+            {coverage?.pred_te != null &&
+              ` Predicted tracking error ${(Number(coverage.pred_te) * 100).toFixed(2)}%, shrinkage ${(Number(coverage.lw_delta) * 100).toFixed(1)}%.`}
+          </p>
+          {details.error && <Notice error>{details.error.message}</Notice>}
+          {details.isFetching && <p>Loading saved decision inputs…</p>}
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Stock</th>
+                <th>Sector</th>
+                <th>Downside beta</th>
+                <th>Sector rank</th>
+                <th>SPY down days</th>
+                <th>Target weight</th>
+              </tr>
+            </thead>
+            <tbody>
+              {decision.signals?.map(({ symbol, sector, components: c }) => (
+                <tr key={symbol}>
+                  <td>{symbol}</td>
+                  <td>{sector}</td>
+                  <td>{Number(c.downside_beta).toFixed(3)}</td>
+                  <td>
+                    {c.sector_rank} / {c.sector_count}
+                  </td>
+                  <td>{c.downside_sessions}</td>
+                  <td>{percent(Number(c.target_weight ?? 0))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+    return collapsed ? (
+      <DisclosureCard
+        title="Why these stocks?"
+        summary="Downside beta and tracking weights by decision"
+      >
+        {body}
+      </DisclosureCard>
+    ) : (
+      <section className="card">
+        <div className="card-header">
+          <h2>Why these stocks?</h2>
+        </div>
+        {body}
+      </section>
+    );
+  }
   if (lowAccrual) {
     const coverage = decision.factor_coverage;
     const body = (

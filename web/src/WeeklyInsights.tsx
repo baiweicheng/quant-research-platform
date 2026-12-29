@@ -130,6 +130,17 @@ function evidence(
   const sector =
     p.targets.find((x) => x.symbol === symbol)?.sector ??
     prior?.targets.find((x) => x.symbol === symbol)?.sector;
+  if (p.strategy.id === "downside_beta_filtered_index") {
+    const beta = p.signals?.find((x) => x.symbol === symbol)?.components
+      ?.downside_beta;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit || beta == null
+        ? "Outside the downside-beta filtered tracking portfolio"
+        : "Trailing downside beta " + Number(beta).toFixed(2))
+    );
+  }
   if (p.strategy.id === "low_accrual_sector_sampler") {
     const score = p.signals?.find((x) => x.symbol === symbol)?.score;
     return (

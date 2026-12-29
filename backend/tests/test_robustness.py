@@ -150,8 +150,8 @@ def test_double_wedges_and_chaining():
     for r in domain.STRATEGIES:
         if r["id"] in domain.ARCHIVED_STRATEGIES:
             continue
-        if r["id"] == domain.LOW_ACCRUAL:
-            # The fixed 2017 start predates the sampler's filing coverage.
+        if r["id"] in (domain.LOW_ACCRUAL, domain.DOWNSIDE_BETA_FILTERED):
+            # The legacy 2017 robustness preset is disabled for these fixed recipes.
             assert r["robustness_available"] is False
             with pytest.raises(domain.ResearchError, match="registered stress suite"):
                 robustness.registration(r["id"])
