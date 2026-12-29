@@ -442,9 +442,13 @@ export function SignalAudit({
   const capitalDiscipline = strategyId === "cash_backed_sector_leaders";
   const operatingEfficiency = strategyId === "operating_efficiency_volatility";
   const lowAccrual = strategyId === "low_accrual_sector_sampler";
+  const volatility = strategyId === "volatility_filtered_index";
+  const accrualIndex = strategyId === "low_accrual_enhanced_index";
   const downsideBeta = strategyId === "downside_beta_filtered_index";
   const available =
     lowAccrual ||
+    volatility ||
+    accrualIndex ||
     downsideBeta ||
     fundamental ||
     marketCapture ||
@@ -474,7 +478,12 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
-  if (downsideBeta) {
+  if (downsideBeta || volatility || accrualIndex) {
+    const metric = volatility
+      ? "Daily volatility"
+      : accrualIndex
+        ? "Accrual score"
+        : "Downside beta";
     const coverage = decision.factor_coverage;
     const body = (
       <>
@@ -493,12 +502,16 @@ export function SignalAudit({
             </select>
           </label>
           <p className="field-hint">
-            Each month, the 30% of issuers with the highest trailing 252-session
-            downside beta inside each sector are excluded before zero-alpha
-            tracking optimization.
+            {accrualIndex
+              ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
+              : "The highest values over the last 252 sessions are excluded."}{" "}
+            Each sector with four or more issuers loses 30%, rounded down. The
+            optimizer weights the remaining stocks to track SPY while limiting
+            turnover.
             {coverage?.assessed != null &&
               ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} retained after sector screens, ${coverage.dropped_count} excluded).`}
-            {coverage?.pred_te != null &&
+            {downsideBeta &&
+              coverage?.pred_te != null &&
               ` Predicted tracking error ${(Number(coverage.pred_te) * 100).toFixed(2)}%, shrinkage ${(Number(coverage.lw_delta) * 100).toFixed(1)}%.`}
           </p>
           {details.error && <Notice error>{details.error.message}</Notice>}
@@ -510,25 +523,57 @@ export function SignalAudit({
               <tr>
                 <th>Stock</th>
                 <th>Sector</th>
-                <th>Downside beta</th>
+                <th>{metric}</th>
                 <th>Sector rank</th>
-                <th>SPY down days</th>
+                {downsideBeta && <th>SPY down days</th>}
                 <th>Target weight</th>
+                {accrualIndex && (
+                  <>
+                    <th>Operating cash flow</th>
+                    <th>Net income</th>
+                    <th>Average assets</th>
+                    <th>Fiscal year end</th>
+                    <th>Available</th>
+                    <th>SEC accession</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody>
-              {decision.signals?.map(({ symbol, sector, components: c }) => (
-                <tr key={symbol}>
-                  <td>{symbol}</td>
-                  <td>{sector}</td>
-                  <td>{Number(c.downside_beta).toFixed(3)}</td>
-                  <td>
-                    {c.sector_rank} / {c.sector_count}
-                  </td>
-                  <td>{c.downside_sessions}</td>
-                  <td>{percent(Number(c.target_weight ?? 0))}</td>
-                </tr>
-              ))}
+              {decision.signals?.map(
+                ({ symbol, sector, score, components: c }) => (
+                  <tr key={symbol}>
+                    <td>{symbol}</td>
+                    <td>{sector}</td>
+                    <td>
+                      {downsideBeta
+                        ? Number(c.downside_beta).toFixed(3)
+                        : percent(score)}
+                    </td>
+                    <td>
+                      {c.sector_rank} / {c.sector_count}
+                    </td>
+                    {downsideBeta && <td>{c.downside_sessions}</td>}
+                    <td>{percent(Number(c.target_weight ?? 0))}</td>
+                    {accrualIndex && (
+                      <>
+                        <td>{money(Number(c.operating_cash_flow))}</td>
+                        <td>{money(Number(c.net_income))}</td>
+                        <td>
+                          {money(
+                            (Number(c.opening_assets) +
+                              Number(c.closing_assets)) /
+                              2,
+                          )}
+                        </td>
+                        <td>{c.period}</td>
+                        <td>{c.available}</td>
+                        <td>{c.accession}</td>
+                      </>
+                    )}
+                  </tr>
+                ),
+              )}
             </tbody>
           </table>
         </div>
@@ -537,7 +582,7 @@ export function SignalAudit({
     return collapsed ? (
       <DisclosureCard
         title="Why these stocks?"
-        summary="Downside beta and tracking weights by decision"
+        summary={metric + " and tracking weights by decision"}
       >
         {body}
       </DisclosureCard>

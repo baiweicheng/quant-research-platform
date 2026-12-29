@@ -9,7 +9,7 @@ from . import (
     __version__,
     calendar,
     dated_sectors,
-    downside_beta_index,
+    enhanced_index,
     fundamental_momentum_quality,
     insider_data,
     low_accrual,
@@ -26,6 +26,7 @@ from .cash_backed_sector_leaders import CashBackedSectorLeaders
 from .domain import (
     ANCHOR_IDS,
     DOWNSIDE_BETA_FILTERED,
+    ENHANCED_INDEX_IDS,
     LOW_ACCRUAL,
     ONE,
     PRICE_VOLUME_STRATEGY_IDS,
@@ -98,8 +99,8 @@ def weekly_model(dataset, recipe):
         return price_volume_strategies.PriceVolumeStrategy(dataset, recipe["id"])
     if recipe["id"] == fundamental_momentum_quality.STRATEGY_ID:
         return fundamental_momentum_quality.FundamentalMomentumQuality(dataset)
-    if recipe["id"] == DOWNSIDE_BETA_FILTERED:
-        return downside_beta_index.DownsideBetaFilteredIndex(dataset)
+    if recipe["id"] in ENHANCED_INDEX_IDS or recipe["id"] == DOWNSIDE_BETA_FILTERED:
+        return enhanced_index.FilteredIndex(dataset, recipe["id"])
     if recipe["id"] == LOW_ACCRUAL:
         return low_accrual.LowAccrualSampler(dataset)
     if recipe["id"] == SECTOR_BALANCED_INDEX_SAMPLING:
@@ -211,16 +212,16 @@ def run(
             price_volume_strategies.require_inputs(dataset, days[-1])
     elif recipe.get("requires_insider_research"):
         insider_data.require_inputs(dataset, days[-1])
-    elif identifier == DOWNSIDE_BETA_FILTERED:
+    elif identifier == DOWNSIDE_BETA_FILTERED or identifier in ENHANCED_INDEX_IDS:
         if (
             frequency != "weekly"
             or coverage_mode != "strict"
             or dividend_model != "ex_date"
         ):
             raise ResearchError(
-                "Use weekly decisions, Strict coverage and ex-date accounting for Downside-Beta Filtered Enhanced Index."
+                f"Use weekly decisions, Strict coverage and ex-date accounting for {recipe['name']}."
             )
-        dated_sectors.require_inputs(dataset, days[-1])
+        enhanced_index.require_inputs(dataset, days[-1], identifier)
     elif identifier == LOW_ACCRUAL:
         if (
             frequency != "weekly"
@@ -302,6 +303,7 @@ def run(
         RECENT_INSIDER_INVESTMENT,
         SECTOR_BALANCED_INDEX_SAMPLING,
         DOWNSIDE_BETA_FILTERED,
+        *ENHANCED_INDEX_IDS,
         LOW_ACCRUAL,
         fundamental_momentum_quality.STRATEGY_ID,
     ):
@@ -322,7 +324,7 @@ def run(
     decisions = calendar.decision_sessions(days, frequency)
     if (
         identifier in ANCHOR_IDS
-        or identifier in (LOW_ACCRUAL, DOWNSIDE_BETA_FILTERED)
+        or identifier in (LOW_ACCRUAL, DOWNSIDE_BETA_FILTERED, *ENHANCED_INDEX_IDS)
         or (identifier == EARNINGS_WEIGHTED_DIVERSIFICATION and frequency == "weekly")
     ):
         # A partial first week must not create an extra rebalance or refit.
@@ -578,6 +580,8 @@ def run(
                         symbol: quantity * closes[symbol] / value
                         for symbol, quantity in portfolio.positions.items()
                     }
+                if identifier in ENHANCED_INDEX_IDS:
+                    options["held"] = portfolio.positions.keys()
                 allocation = tracker.decision(day, policy, previous_targets, **options)
                 if allocation is None:
                     continue

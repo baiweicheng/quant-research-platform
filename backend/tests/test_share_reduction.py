@@ -151,7 +151,8 @@ def test_single_listing_before_both_rankings_and_substitutions(held, winner):
 
 
 @pytest.mark.parametrize("version", [annual.EPS_VERSION, annual.SHARES_VERSION])
-def test_share_snapshot_required_even_before_seed_end(version):
+def test_share_snapshot_required_even_before_seed_end(version, expose_archived):
+    expose_archived("drawdown_state_buffer")
     for identifier in ANCHOR_FILING_IDS:
         assert runnable_strategy(identifier)["version"] == "2.0.0"
     assert runnable_strategy(OLS_TRACKER)["version"] == "1.0.0"

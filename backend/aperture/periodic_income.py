@@ -376,7 +376,7 @@ def load_reports(store, dataset):
 
 def research_dataset(store, dataset_id, recipe, *, end=None):
     dataset = store.dataset(dataset_id)
-    if recipe.get("requires_filed_shares"):
+    if recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
         from . import (
             accrual_filings,
             calendar,
@@ -406,14 +406,19 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
             if rows:
                 reports[issuer] = rows
 
-        shares = sector_balanced_index_sampling.load_shares(
+        shares = sector_balanced_index_sampling.load_filings(
             store,
             dataset,
             end,
-            collect=collect if recipe["id"] == LOW_ACCRUAL else None,
+            include_shares=bool(recipe.get("requires_filed_shares")),
+            collect=collect
+            if recipe["id"] == LOW_ACCRUAL or recipe.get("requires_accruals")
+            else None,
         )
         return replace(
-            dataset, filed_share_history=shares, accrual_history=reports or None
+            dataset,
+            filed_share_history=shares if recipe.get("requires_filed_shares") else None,
+            accrual_history=reports or None,
         )
     if recipe.get("requires_dated_sectors"):
         from .dated_sectors import load_extension

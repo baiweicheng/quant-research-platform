@@ -141,14 +141,28 @@ function evidence(
         : "Trailing downside beta " + Number(beta).toFixed(2))
     );
   }
-  if (p.strategy.id === "low_accrual_sector_sampler") {
+  if (p.strategy.id === "volatility_filtered_index") {
+    const volatility = p.signals?.find((x) => x.symbol === symbol)?.components
+      .daily_volatility;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit || volatility == null
+        ? "Outside the new tracking sample"
+        : "Daily volatility " + percent(volatility))
+    );
+  }
+  if (
+    p.strategy.id === "low_accrual_sector_sampler" ||
+    p.strategy.id === "low_accrual_enhanced_index"
+  ) {
     const score = p.signals?.find((x) => x.symbol === symbol)?.score;
     return (
       (sector ?? "Sector") +
       " · " +
       (exit || score == null
         ? "Outside the new tracking sample"
-        : "Cash flow less income / average assets " + percent(score))
+        : "(Cash flow less income) / average assets " + percent(score))
     );
   }
   if (p.strategy.id === "sector_balanced_index_sampling")

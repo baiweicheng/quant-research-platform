@@ -93,10 +93,8 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
         assert [s["id"] for s in state["strategies"]] == [
             "recent_insider_investment",
             "sector_balanced_index_sampling",
-            "low_accrual_sector_sampler",
-            "downside_beta_filtered_index",
-            "open_close_range_efficiency",
-            "drawdown_state_buffer",
+            "volatility_filtered_index",
+            "low_accrual_enhanced_index",
             "anchor_satellite_buffer",
             "coverage_capped_shareholder_yield",
             "drawdown_buffer_coverage_capped_yield",
@@ -111,7 +109,7 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             ("/api/tasks/review", task),
             (
                 "/api/tasks/backtests",
-                {**task, "strategy_ids": [identifier, "drawdown_state_buffer"]},
+                {**task, "strategy_ids": [identifier, "anchor_satellite_buffer"]},
             ),
             ("/api/research/protocols", {**data, "strategy_id": identifier}),
             (f"/api/research/protocols/{p['id']}/evaluate", {"phase": "development"}),

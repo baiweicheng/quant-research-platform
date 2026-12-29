@@ -26,6 +26,7 @@ export type Strategy = {
   requires_filing_signals?: boolean;
   requires_periodic_income?: boolean;
   requires_dated_sectors?: boolean;
+  requires_accruals?: boolean;
   requires_filed_shares?: boolean;
   requires_cashflow_facts?: boolean;
   requires_insider_research?: boolean;
@@ -65,6 +66,7 @@ export type Signal = {
   sector?: string;
   score: number;
   components: {
+    daily_volatility?: number;
     downside_beta?: number;
     downside_sessions?: number;
     sector_rank?: number;

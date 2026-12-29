@@ -60,9 +60,14 @@ def test_buffered_strategies_can_be_submitted_together(prepared):
 
 
 @pytest.mark.parametrize("identifier", [r[0] for r in ANCHOR_RECIPES])
-def test_weekly_paper_scope_and_next_open(prepared, identifier):
+def test_weekly_paper_scope_and_next_open(
+    prepared, identifier, expose_archived, monkeypatch
+):
+    expose_archived("drawdown_state_buffer")
     store, base, ready = prepared
     recipe = runnable_strategy(identifier)
+    if identifier == "drawdown_state_buffer":
+        monkeypatch.setitem(recipe, "research_only", True)
     if identifier in (FASTER_ROTATION, OLS_TRACKER):
         assert paper_strategy(identifier)["paper_sp500_only"]
     else:

@@ -1,23 +1,27 @@
-"""Downside-Beta Filtered Enhanced Index v1.0.0. Research only."""
+"""Sector-screened enhanced indexes. Research only."""
 
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_DOWN, Decimal
+from itertools import pairwise
 from math import isfinite
 
 import numpy as np
 
 from . import calendar, dated_sectors, low_accrual, membership, research_data
 from .domain import (
+    ACCRUAL_FILTERED,
+    DOWNSIDE_BETA_FILTERED,
     ONE,
+    VOLATILITY_FILTERED,
     ZERO,
     RankedStock,
     ResearchError,
+    strategy,
     validate_targets,
 )
+from .signals import total_return_levels
 
-STRATEGY_ID = "downside_beta_filtered_index"
-NAME = "Downside-Beta Filtered Enhanced Index"
 RETURN_SESSIONS = 252
 VOLUME_SESSIONS = 63
 MIN_DOLLAR_VOLUME = 20_000_000.0
@@ -49,7 +53,9 @@ def ledoit_wolf_diag_shrinkage(
     return ((1.0 - delta) * sample + delta * target) * scale, delta
 
 
-def _proj_box_sum_le_vec(values: np.ndarray, hi: float, cap: float) -> np.ndarray:
+def _proj_box_sum_le_vec(
+    values: np.ndarray, hi: float, cap: float, ordered=False
+) -> np.ndarray:
     x = np.clip(values, 0.0, hi)
     if float(x.sum()) <= cap:
         return x
@@ -62,7 +68,9 @@ def _proj_box_sum_le_vec(values: np.ndarray, hi: float, cap: float) -> np.ndarra
         shifted = values - lam
         mid_mask = (shifted > 0.0) & (shifted < hi)
         hi_mask = shifted >= hi
-        gap = float(shifted[mid_mask].sum()) + hi * int(hi_mask.sum()) - cap
+        mid = shifted[mid_mask]
+        subtotal = mid.cumsum()[-1] if ordered and mid.size else mid.sum()
+        gap = float(subtotal) + hi * int(hi_mask.sum()) - cap
         if abs(gap) < 1e-11:
             return np.clip(shifted, 0.0, hi)
         if gap > 0.0:
@@ -92,6 +100,7 @@ def project_constraints(
     max_invested: float = 0.97,
     sec_slices: list[np.ndarray] | None = None,
     n_sec: int | None = None,
+    ordered: bool = False,
 ) -> np.ndarray:
     """Euclidean projection onto {0 <= w_i <= max_w, sector sums <= sector_cap, sum w_i == max_invested}."""
     if (
@@ -107,6 +116,14 @@ def project_constraints(
             sec_s = np.bincount(sector_ids, weights=x, minlength=n_sec)
             over = np.flatnonzero(sec_s > sector_cap)
             free = int(((x > 0.0) & (x < max_w)).sum())
+            if ordered:
+                # Add capped sector totals in sector-ID order. Pairwise summation
+                # can flip the last basis point when rounding down after the solve.
+                total = float(np.minimum(sec_s, sector_cap).cumsum()[-1])
+                for s in over:
+                    xs = x[sec_slices[int(s)]]
+                    free -= int(((xs > 0.0) & (xs < max_w)).sum())
+                return total, free
             if over.size == 0:
                 return float(x.sum()), free
             total = float(sec_s.sum())
@@ -133,11 +150,15 @@ def project_constraints(
             sec_s = np.bincount(sector_ids, weights=x, minlength=n_sec)
             for s in np.flatnonzero(sec_s > sector_cap):
                 idx = sec_slices[int(s)]
-                x[idx] = _proj_box_sum_le_vec(weights[idx] - lam, max_w, sector_cap)
+                x[idx] = _proj_box_sum_le_vec(
+                    weights[idx] - lam, max_w, sector_cap, ordered
+                )
         else:
             for idx in sec_slices:
                 if idx.size and float(x[idx].sum()) > sector_cap:
-                    x[idx] = _proj_box_sum_le_vec(weights[idx] - lam, max_w, sector_cap)
+                    x[idx] = _proj_box_sum_le_vec(
+                        weights[idx] - lam, max_w, sector_cap, ordered
+                    )
         return x
 
     s0, _ = eval_sum(0.0)
@@ -211,11 +232,12 @@ def _solve_smooth_fista(
             max_invested,
             sec_slices=sec_slices,
             n_sec=n_sec,
+            ordered=True,
         )
         if it >= 2 and float(np.max(np.abs(x_new - x))) < tol:
             return x_new
         t_new = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * t * t))
-        if np.dot(grad, x_new - x) > 0.0:
+        if (grad * (x_new - x)).cumsum()[-1] > 0.0:
             t = 1.0
             y = x_new.copy()
         else:
@@ -469,7 +491,7 @@ def apply_sector_negative_screen(
     drop_q: float = DROP_Q,
     min_sector_n: int = MIN_SECTOR_N,
 ) -> tuple[list[str], dict[str, dict[str, int]]]:
-    """Exclude the bottom floor(drop_q * n_s) issuers per sector (higher score = lower downside beta)."""
+    """Exclude the bottom floor(drop_q * n_s) issuers per sector (higher is preferred)."""
     by_sec: dict[str, list[str]] = defaultdict(list)
     for s in pool_syms:
         by_sec[sec_map[s]].append(s)
@@ -517,12 +539,23 @@ def downside_beta_scores(
     return out, neg_count
 
 
+def require_inputs(dataset, end, identifier):
+    dated_sectors.require_inputs(dataset, end)
+    if (
+        identifier == ACCRUAL_FILTERED
+        and end > dated_sectors.SEED_END
+        and not dataset.accrual_history
+    ):
+        raise ResearchError(low_accrual.MISSING)
+
+
 class _Panel:
-    def __init__(self, dataset):
+    def __init__(self, dataset, identifier):
         spy_bars = dataset.bars.get("SPY") or ()
         if not spy_bars:
-            raise ResearchError(f"{NAME} requires complete SPY history.")
-        self.days = [b.session for b in spy_bars]
+            raise ResearchError("Enhanced indexing requires complete SPY history.")
+        self.days = calendar.sessions(spy_bars[0].session, spy_bars[-1].session)
+        cutoffs = {d: calendar.available_time(d) for d in self.days}
         self.day_idx = {d: i for i, d in enumerate(self.days)}
         self.syms = sorted(s for s in dataset.bars if s != "SPY")
         self.sym_idx = {s: i for i, s in enumerate(self.syms)}
@@ -532,31 +565,41 @@ class _Panel:
         self.vol = np.full((n_days, n_syms), np.nan, dtype=np.float64)
         self.spy_ret = np.full(n_days, np.nan, dtype=np.float64)
 
-        prev_spy = None
-        for b in spy_bars:
-            i = self.day_idx[b.session]
-            if prev_spy is not None:
-                pi = self.day_idx.get(prev_spy.session)
-                if pi == i - 1 and prev_spy.close > 0:
-                    gross = float(
-                        b.split
-                        * (
-                            b.close
-                            + (b.research_dividend or b.dividend)
-                            + b.research_distribution
-                        )
-                        / prev_spy.close
+        # H2 and J1 use ratios of consecutive SPY wealth levels. Replacing
+        # these with direct returns can move a target across a rounding boundary.
+        levels = total_return_levels(spy_bars)
+        for i, (a, b) in enumerate(pairwise(spy_bars)):
+            j = self.day_idx.get(b.session)
+            if (
+                not j
+                or self.days[j - 1] != a.session
+                or any(
+                    row.available_at and row.available_at > cutoffs[row.session]
+                    for row in (a, b)
+                )
+            ):
+                continue
+            gross = levels[i + 1] / levels[i]
+            if identifier == DOWNSIDE_BETA_FILTERED:
+                gross = float(
+                    b.split
+                    * (
+                        b.close
+                        + (b.research_dividend or b.dividend)
+                        + b.research_distribution
                     )
-                    if isfinite(gross) and gross > 0:
-                        self.spy_ret[i] = gross - 1.0
-            prev_spy = b
+                    / a.close
+                )
+            self.spy_ret[j] = gross - 1.0
 
         for j, sym in enumerate(self.syms):
             prev_b = None
             for b in dataset.bars[sym]:
                 i = self.day_idx.get(b.session)
-                if i is None:
-                    prev_b = b
+                if i is None or (
+                    b.available_at and b.available_at > cutoffs[b.session]
+                ):
+                    prev_b = None
                     continue
                 c = float(b.close)
                 v = float(b.volume)
@@ -579,10 +622,17 @@ class _Panel:
                 prev_b = b
 
 
-class DownsideBetaFilteredIndex:
-    def __init__(self, dataset):
+class FilteredIndex:
+    def __init__(self, dataset, identifier):
+        self.identifier = identifier
+        self.name = strategy(identifier)["name"]
+        self.reports = (
+            low_accrual.reports_by_issuer(dataset)
+            if identifier == ACCRUAL_FILTERED
+            else None
+        )
         self.dataset = dataset
-        self.panel = _Panel(dataset)
+        self.panel = _Panel(dataset, identifier)
         self.issues = research_data.indexed_issues(dataset)
         self.timeline = dated_sectors.SectorTimeline(
             (
@@ -594,7 +644,9 @@ class DownsideBetaFilteredIndex:
         self.omit: tuple[str, ...] = ()
         self.variation: dict = {}
 
-    def _resolve_labels(self, day: date, universe: set[str]) -> dict[str, tuple[str, str]]:
+    def _resolve_labels(
+        self, day: date, universe: set[str]
+    ) -> dict[str, tuple[str, str]]:
         raw = self.timeline.at(calendar.close_time(day))
         out: dict[str, tuple[str, str]] = {}
         for s in sorted(universe):
@@ -604,7 +656,44 @@ class DownsideBetaFilteredIndex:
                 out[s] = (sec, cik.zfill(10))
         return out
 
-    def decision(self, day: date, policy, previous: dict[str, Decimal]):
+    def _scores(self, day, labels, symbols, returns, spy):
+        """Return preference (high wins), source evidence, and screen diagnostics."""
+        if self.identifier == ACCRUAL_FILTERED:
+            reports = {
+                s: r
+                for s in symbols
+                if (
+                    r := low_accrual.latest(
+                        self.reports.get(labels[s][1].lstrip("0"), ()), day
+                    )
+                )
+            }
+            return {s: r["score"] for s, r in reports.items()}, reports, {}
+        if self.identifier == VOLATILITY_FILTERED:
+            volatility = dict(zip(symbols, map(float, returns.std(axis=0))))
+            return (
+                {s: -v for s, v in volatility.items()},
+                {s: {"daily_volatility": v} for s, v in volatility.items()},
+                {},
+            )
+        scores, count = downside_beta_scores(returns, spy, symbols)
+        return (
+            scores,
+            {
+                s: {"downside_beta": round(-v, 4), "downside_sessions": count}
+                for s, v in scores.items()
+            },
+            {"downside_sessions": count},
+        )
+
+    def _reason(self, preference):
+        if self.identifier == VOLATILITY_FILTERED:
+            return f"High daily volatility ({-preference:.2%})"
+        if self.identifier == ACCRUAL_FILTERED:
+            return f"Low cash flow relative to earnings ({preference:.2%} of average assets)"
+        return f"High downside beta ({-preference:.2f})"
+
+    def decision(self, day: date, policy, previous: dict[str, Decimal], *, held=None):
         p = self.variation or {}
         lookback = int(p.get("lookback", RETURN_SESSIONS))
         sig_lookback = int(p.get("sig_lookback", RETURN_SESSIONS))
@@ -618,7 +707,7 @@ class DownsideBetaFilteredIndex:
         idx = self.panel.day_idx.get(day)
         if idx is None or idx < max(lookback, sig_lookback):
             raise ResearchError(
-                f"{NAME} requires {max(lookback, sig_lookback)} earlier trading sessions."
+                f"{self.name} requires {max(lookback, sig_lookback)} earlier trading sessions."
             )
         ym = (day.year, day.month)
         first_of_month = ym not in self._seen_months
@@ -634,37 +723,40 @@ class DownsideBetaFilteredIndex:
             "ex_date",
             issue_index=self.issues,
         )
-        if "SPY" in bad:
-            raise ResearchError(f"{NAME} requires complete SPY history.")
+        if (
+            "SPY" in bad
+            or not np.isfinite(self.panel.spy_ret[idx - lookback + 1 : idx + 1]).all()
+        ):
+            raise ResearchError("Enhanced indexing requires complete SPY history.")
 
         need_reb = first_of_month or not previous
         if not need_reb:
             for hs in previous:
                 if (
-                    hs not in universe
+                    (held is not None and hs not in held)
+                    or hs not in universe
                     or hs not in labels
                     or hs in bad
                     or labels[hs][1].lstrip("0") in omit_issuers
                 ):
                     need_reb = True
                     break
-        if not need_reb:
+        if not need_reb and self.identifier == DOWNSIDE_BETA_FILTERED:
             return None
 
-        # Assess pre-liquidity data coverage across all dated members
+        # Count usable listings before share-class consolidation or issuer stress.
         assessed = 0
         usable_mkt: list[str] = []
         adv: dict[str, float] = {}
         excluded: list[dict[str, str]] = []
         for s in sorted(universe):
             if s not in labels:
-                excluded.append({"symbol": s, "reason": "Missing dated sector or issuer"})
+                excluded.append(
+                    {"symbol": s, "reason": "Missing dated sector or issuer"}
+                )
                 continue
             if s in bad:
                 excluded.append({"symbol": s, "reason": "Unverified price or action"})
-                continue
-            if labels[s][1].lstrip("0") in omit_issuers:
-                excluded.append({"symbol": s, "reason": "Excluded issuer"})
                 continue
             j = self.panel.sym_idx.get(s)
             if j is None:
@@ -672,7 +764,9 @@ class DownsideBetaFilteredIndex:
                 continue
             r_slc = self.panel.ret[idx - lookback + 1 : idx + 1, j]
             if len(r_slc) != lookback or not np.isfinite(r_slc).all():
-                excluded.append({"symbol": s, "reason": "Incomplete 252-session returns"})
+                excluded.append(
+                    {"symbol": s, "reason": "Incomplete 252-session returns"}
+                )
                 continue
             assessed += 1
             if not np.isfinite(self.panel.vol[idx, j]) or self.panel.vol[idx, j] <= 0:
@@ -681,28 +775,61 @@ class DownsideBetaFilteredIndex:
             dv_slc = self.panel.dvol[idx - liq_win + 1 : idx + 1, j]
             pos_dv = dv_slc[np.isfinite(dv_slc) & (dv_slc > 0)]
             if len(pos_dv) < 10:
-                excluded.append({"symbol": s, "reason": "Insufficient liquidity history"})
+                excluded.append(
+                    {"symbol": s, "reason": "Insufficient liquidity history"}
+                )
                 continue
             med_dv = float(np.median(pos_dv))
             if med_dv < liq_floor:
-                excluded.append({"symbol": s, "reason": "Below $20M median dollar volume"})
+                excluded.append(
+                    {"symbol": s, "reason": "Below $20M median dollar volume"}
+                )
                 continue
             adv[s] = med_dv
             usable_mkt.append(s)
-
-        if not universe or assessed * 100 < 95 * len(universe) and not omit_issuers:
-            # Allow smaller synthetic/test snapshots to proceed only if >= 95% of universe is covered
-            raise ResearchError(
-                f"{NAME} on {day} has complete inputs for {assessed} of {len(universe)} members. "
-                "At least 95% is required. Check price history and dated sectors."
-            )
 
         sig_i0 = idx - sig_lookback + 1
         sig_cols = [self.panel.sym_idx[s] for s in usable_mkt]
         ret_sig = self.panel.ret[sig_i0 : idx + 1, :][:, sig_cols]
         spy_sig = self.panel.spy_ret[sig_i0 : idx + 1]
-        raw_sig, neg_count = downside_beta_scores(ret_sig, spy_sig, usable_mkt)
-        usable_sig = [s for s in usable_mkt if s in raw_sig and isfinite(raw_sig[s])]
+        raw_sig, evidence, diagnostics = self._scores(
+            day, labels, usable_mkt, ret_sig, spy_sig
+        )
+        usable_sig = []
+        for s in usable_mkt:
+            if s not in raw_sig or not isfinite(raw_sig[s]):
+                excluded.append(
+                    {
+                        "symbol": s,
+                        "reason": "Missing or stale annual filing"
+                        if self.reports is not None
+                        else "Missing return signal",
+                    }
+                )
+            else:
+                usable_sig.append(s)
+        if self.identifier != DOWNSIDE_BETA_FILTERED:
+            assessed = len(usable_sig)
+        if not universe or assessed * 100 < 95 * len(universe):
+            hint = (
+                " Check original annual SEC filings."
+                if self.reports is not None
+                else ""
+            )
+            raise ResearchError(
+                f"{self.name} on {day} has complete inputs for {assessed} of {len(universe)} members. "
+                f"At least 95% is required. Check price history, liquidity and dated sectors.{hint}"
+            )
+        if not need_reb:
+            return None
+        if omit_issuers:
+            omitted = {
+                s for s in usable_sig if labels[s][1].lstrip("0") in omit_issuers
+            }
+            excluded.extend(
+                {"symbol": s, "reason": "Excluded issuer"} for s in sorted(omitted)
+            )
+            usable_sig = [s for s in usable_sig if s not in omitted]
 
         inc_syms = set(previous.keys())
         dedup_syms, mc_drop = dedup_by_cik(usable_sig, labels, adv, inc_syms)
@@ -711,7 +838,9 @@ class DownsideBetaFilteredIndex:
             dedup_syms, raw_sig, sec_map, drop_q=drop_q, min_sector_n=MIN_SECTOR_N
         )
         if len(pool_syms) < policy.positions:
-            return None
+            raise ResearchError(
+                f"{self.name} needs at least {policy.positions} eligible issuers after screening."
+            )
         pool_set = set(pool_syms)
 
         cols = [self.panel.sym_idx[s] for s in pool_syms]
@@ -735,15 +864,14 @@ class DownsideBetaFilteredIndex:
         )
         targets = quantize_weights(raw_w, pool_sec_map, policy)
 
-        # Compute within-sector downside-beta rank metadata for "Why these stocks?"
+        # Reverse the exclusion order so that retained ties have better ranks.
         sec_ranks: dict[str, int] = {}
         by_sec: dict[str, list[str]] = defaultdict(list)
         for s in dedup_syms:
             by_sec[sec_map[s]].append(s)
         for members in by_sec.values():
-            # Rank 1 = lowest downside beta (highest score)
             for pos, s in enumerate(
-                sorted(members, key=lambda x: (-raw_sig[x], x)), start=1
+                sorted(members, key=lambda x: (raw_sig[x], x), reverse=True), start=1
             ):
                 sec_ranks[s] = pos
 
@@ -751,12 +879,13 @@ class DownsideBetaFilteredIndex:
             RankedStock(
                 symbol=s,
                 sector=sec_map[s],
-                score=float(-raw_sig[s]),  # Store actual positive/signed downside beta
+                score=raw_sig[s]
+                if self.identifier == ACCRUAL_FILTERED
+                else -raw_sig[s],
                 components={
                     "cik": labels[s][1],
                     "issuer": labels[s][1].lstrip("0"),
-                    "downside_beta": round(float(-raw_sig[s]), 4),
-                    "downside_sessions": neg_count,
+                    **evidence[s],
                     "sector_rank": sec_ranks[s],
                     "sector_count": sec_info[sec_map[s]]["total"],
                     "sector_dropped": sec_info[sec_map[s]]["dropped"],
@@ -779,7 +908,7 @@ class DownsideBetaFilteredIndex:
             excluded.append(
                 {
                     "symbol": s,
-                    "reason": f"High downside beta ({-raw_sig[s]:.2f}; bottom 30% in {sec_map[s]})",
+                    "reason": f"{self._reason(raw_sig[s])} in {sec_map[s]}",
                 }
             )
         audit = {
@@ -790,18 +919,22 @@ class DownsideBetaFilteredIndex:
             "duplicate_classes_dropped": mc_drop,
             "screened_pool": len(pool_syms),
             "dropped_count": len(dedup_syms) - len(pool_syms),
-            "downside_sessions": neg_count,
+            **diagnostics,
             "pred_te": opt_info["pred_te"],
             "lw_delta": opt_info["delta"],
         }
         return ranked, excluded, targets, [], audit
 
     def weekly_review(self, latest_day: date, policy):
-        dated_sectors.require_inputs(self.dataset, latest_day)
+        require_inputs(self.dataset, latest_day, self.identifier)
         proposal = None
         previous: dict[str, Decimal] = {}
         reviewed = None
-        start_floor = date(2019, 1, 2) if self.panel.days[0] <= date(2018, 1, 1) else self.panel.days[0]
+        start_floor = (
+            date(2019, 1, 2)
+            if self.panel.days[0] <= date(2018, 1, 1)
+            else self.panel.days[0]
+        )
         for day in calendar.weekly_review_sessions(
             self.panel.days, latest_day, RETURN_SESSIONS + 1
         ):
@@ -813,6 +946,6 @@ class DownsideBetaFilteredIndex:
                 reviewed = day
         if proposal is None or reviewed is None:
             raise ResearchError(
-                f"{NAME} needs a completed week with {RETURN_SESSIONS} prior sessions."
+                f"{self.name} needs a completed week with {RETURN_SESSIONS} prior sessions."
             )
         return reviewed, proposal

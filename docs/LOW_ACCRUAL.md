@@ -1,6 +1,6 @@
 # Low Accrual Sector Sampler
 
-Version 1.0.0 is available in Research only. It can produce backtests and allocation reviews. It cannot be selected for Paper or Live.
+**Archived December 29, 2026.** Version 1.0.0 is hidden from the catalog. The instructions below describe its historical behavior. See the [current enhanced indexes](ENHANCED_INDEXES.md).
 
 ## Run and inspect a backtest
 

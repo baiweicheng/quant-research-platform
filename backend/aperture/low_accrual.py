@@ -75,16 +75,21 @@ def latest(records, day):
     return None
 
 
+def reports_by_issuer(dataset):
+    reports = defaultdict(list)
+    for source in (seed()["reports"], dataset.accrual_history or {}):
+        for issuer, records in source.items():
+            reports[issuer].extend(records)
+    for records in reports.values():
+        records.sort(key=lambda r: r[:3])
+    return reports
+
+
 class LowAccrualSampler(SectorBalancedIndexSampling):
     def __init__(self, dataset):
         super().__init__(dataset)
         self.issues = research_data.indexed_issues(dataset)
-        self.reports = defaultdict(list)
-        for source in (seed()["reports"], dataset.accrual_history or {}):
-            for issuer, records in source.items():
-                self.reports[issuer].extend(records)
-        for records in self.reports.values():
-            records.sort(key=lambda r: r[:3])
+        self.reports = reports_by_issuer(dataset)
         self.fallback = defaultdict(list)
         for issuer, records in seed()["shares"].items():
             for filed, period, acc, shares, assets in records:

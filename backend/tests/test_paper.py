@@ -1862,6 +1862,8 @@ def test_anchor_paper_review_matches_research_and_retains_only_held_targets(
         store, base["id"], lambda *_: None, provider=FictionalProvider()
     )
     # Preserve the historical sleeve and coverage regressions in isolation.
+    if identifier == "drawdown_state_buffer":
+        enable_legacy_recipes(monkeypatch,identifier)
     if identifier != domain.FASTER_ROTATION:
         monkeypatch.setitem(strategy(identifier), "research_only", False)
         monkeypatch.setitem(strategy(identifier), "paper_enabled", True)

@@ -685,7 +685,7 @@ def create_app(
                 source = price_volume_strategies
             elif recipe.get("requires_insider_research"):
                 source = insider_data
-            elif recipe.get("requires_filed_shares"):
+            elif recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
                 source = sector_balanced_index_sampling
             elif recipe.get("requires_cashflow_facts"):
                 source = fundamental_momentum_quality

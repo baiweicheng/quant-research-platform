@@ -202,7 +202,8 @@ export default function Validation({ state }: { state: State }) {
   const strategy =
     validationStrategies.find((s) => s.id === requestedStrategy) ??
     validationStrategies[0];
-  const lowAccrual = strategy?.id === "low_accrual_sector_sampler";
+  const enhancedIndex =
+    strategy?.requires_accruals || strategy?.id === "volatility_filtered_index";
   const fixedInputs = strategy?.validation_inputs;
   const [stress, setStress] = useState(false);
   const canStress = !!fixedInputs && strategy?.robustness_available !== false;
@@ -391,7 +392,7 @@ export default function Validation({ state }: { state: State }) {
               )}
               <div
                 className="form-row"
-                key={String(preset) + String(lowAccrual)}
+                key={String(preset) + String(enhancedIndex)}
               >
                 <label>
                   Development start
@@ -404,7 +405,7 @@ export default function Validation({ state }: { state: State }) {
                       preset
                         ? "2017-01-01"
                         : ds
-                          ? lowAccrual &&
+                          ? enhancedIndex &&
                             ds.end > "2019-01-02" &&
                             defaults(ds.start, ds.end).start < "2019-01-02"
                             ? "2019-01-02"

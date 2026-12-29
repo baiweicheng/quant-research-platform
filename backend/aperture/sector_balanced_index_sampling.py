@@ -33,7 +33,7 @@ SHARE_ERROR = (
 def require_coverage(kind, metadata, end):
     if kind != "imported" or not dated_sectors.historical_market(metadata):
         raise ResearchError(
-            f"Choose a historical S&P 500 Research snapshot for {NAME}."
+            "Choose a historical S&P 500 Research snapshot for this strategy."
         )
     if end > dated_sectors.SEED_END:
         if metadata.get(dated_sectors.PROVIDER, {}).get("through", "") < str(end):
@@ -51,7 +51,7 @@ def require_inputs(dataset, end):
             raise ResearchError(SHARE_ERROR)
 
 
-def load_shares(store, dataset, end, *, collect=None):
+def load_filings(store, dataset, end, *, collect=None, include_shares=True):
     require_coverage(dataset.kind, dataset.metadata, end)
     if end <= dated_sectors.SEED_END:
         return {}
@@ -72,6 +72,7 @@ def load_shares(store, dataset, end, *, collect=None):
         issuers,
         end,
         collect=collect,
+        include_shares=include_shares,
     )
     if not captures:
         raise ResearchError(SHARE_ERROR)

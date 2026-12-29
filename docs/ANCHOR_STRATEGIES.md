@@ -1,6 +1,6 @@
 # Shareholder-yield portfolios and the OLS tracker
 
-The five v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) offers **Buffered Shareholder Yield - Faster Rotation** and **Backward-Elimination OLS Index Tracker** from this group. Only Faster Rotation is available in Live.
+Four v2.0.0 shareholder-yield strategies and the v1.0.0 OLS tracker are available for Research backtests, weekly allocation reviews and Validation. [Paper Settings](PAPER_TRADING.md#approvals-and-rebalance-timing) offers **Buffered Shareholder Yield - Faster Rotation** and **Backward-Elimination OLS Index Tracker** from this group. Only Faster Rotation is available in Live.
 
 ## Weekly paper reviews
 
@@ -35,7 +35,7 @@ The satellite sleeve ranks non-anchor stocks below the initial anchor cutoff thr
 
 Satellite stocks receive a multiplier of 0.64. Each sleeve permits five names per sector. Remaining size-ranked names are substitutes when needed.
 
-- **Drawdown-State Buffer Widening** retains prior targets among the first 14 anchors by size and first 36 satellites by yield. When SPY closes more than 10% below its highest close over 252 sessions, those thresholds widen to 20 and 54. Fill to eight anchors and twelve satellites.
+- **Drawdown-State Buffer Widening** (archived) retains prior targets among the first 14 anchors by size and first 36 satellites by yield. When SPY closes more than 10% below its highest close over 252 sessions, those thresholds widen to 20 and 54. Fill to eight anchors and twelve satellites.
 - **Anchor 10 + Satellite 10 with Buffer** uses ten stocks in each sleeve, retaining incumbents through ranks 16 and 40.
 - **Coverage-Capped Shareholder Yield Satellite** selects eight anchors and twelve satellites afresh each week. Cap the dividend component at the greater of zero and annual diluted EPS divided by price. Leave the share term unchanged.
 - **Buffered Shareholder Yield** selects eight anchors and twelve satellites. Apply the same dividend-only cap and rank satellites by the adjusted yield for both new selections and incumbent retention. Keep anchors through size rank 14 and satellites through adjusted yield rank 36 within the pool. When SPY closes more than 10% below its trailing 252-session closing high, widen those ranks to 20 and 54. At exactly 10% the normal ranks apply. A dividend exceeding earnings lowers the score but does not force a sale.

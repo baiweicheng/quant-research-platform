@@ -328,6 +328,10 @@ PRICE_VOLUME_REPLAY_INPUTS = {
 
 DOWNSIDE_BETA_FILTERED = "downside_beta_filtered_index"
 LOW_ACCRUAL = "low_accrual_sector_sampler"
+VOLATILITY_FILTERED = "volatility_filtered_index"
+ACCRUAL_FILTERED = "low_accrual_enhanced_index"
+ENHANCED_INDEX_IDS = frozenset({VOLATILITY_FILTERED, ACCRUAL_FILTERED})
+
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
 FASTER_ROTATION = "buffered_yield_faster_rotation"
@@ -855,6 +859,57 @@ STRATEGIES = [
             "dividend_model": "ex_date",
         },
     },
+    *[
+        {
+            "id": identifier,
+            "version": "1.0.0",
+            "name": name,
+            "category": category,
+            "description": description,
+            "definition": (
+                definition
+                + " Keep one liquid listing per issuer. A tracking optimizer selects up to 20 stocks "
+                "from the remaining pool and penalizes turnover. Target at most 6% per stock, "
+                "25% per sector and at least 3% cash. Review weekly and trade at the next open "
+                "after the first weekly close each month or a change in eligibility."
+            ),
+            "inputs": (
+                "Historical S&P 500 membership, dated sectors and 253 stock and SPY sessions. "
+                "Require at least $20M median trading volume in dollars over 63 sessions and "
+                "complete inputs for 95% of members. " + inputs
+            ),
+            "risk": risk,
+            "implemented": True,
+            "requires_dated_sectors": True,
+            "requires_accruals": identifier == ACCRUAL_FILTERED,
+            "frequency": "weekly",
+            "calendar_year_comparison": True,
+            "fixed_construction": True,
+            "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+            "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+            "robustness_available": False,
+        }
+        for identifier, name, category, description, definition, inputs, risk in (
+            (
+                VOLATILITY_FILTERED,
+                "Volatility-Filtered Enhanced Index",
+                "Technical",
+                "Track SPY after excluding the most volatile 30% of stocks in each sector.",
+                "Rank issuers by the standard deviation of 252 daily total returns. Exclude the highest 30% within each sector.",
+                "No SEC statements required.",
+                "The screen can miss sharp rebounds. In the 2019-2023 study the continuous lead was 2.15 points a year, close to the 2-point threshold.",
+            ),
+            (
+                ACCRUAL_FILTERED,
+                "Low-Accrual Enhanced Index",
+                "Technical + fundamental",
+                "Track SPY after excluding the 30% of issuers in each sector with the weakest cash flow relative to earnings.",
+                "Subtract consolidated net income from operating cash flow and divide by average assets from the same annual filing. Exclude the lowest 30% within each sector.",
+                "Original annual 10-K reports. From 2024 select a snapshot with SEC financial data.",
+                "Working capital changes can distort cash flow. Excluding the two biggest contributors in the 2019-2023 study raised relative drawdown to 12.62%.",
+            ),
+        )
+    ],
     {
         "id": LOW_ACCRUAL,
         "version": "1.0.0",
@@ -1052,6 +1107,10 @@ STRATEGIES.extend(
 
 HIDDEN_STRATEGIES = frozenset(
     {
+        DOWNSIDE_BETA_FILTERED,
+        LOW_ACCRUAL,
+        "drawdown_state_buffer",
+        "open_close_range_efficiency",
         "quality",
         "quality_value",
         "low_volatility",

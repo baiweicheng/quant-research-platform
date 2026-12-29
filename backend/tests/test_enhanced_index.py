@@ -1,4 +1,4 @@
-"""Downside-Beta Filtered Enhanced Index v1.0.0 — Research only tests."""
+"""Enhanced index research recipes and archived downside beta."""
 
 import json
 from dataclasses import replace
@@ -11,14 +11,15 @@ from aperture import calendar, dated_sectors
 from aperture.api import create_app
 from aperture.domain import (
     DOWNSIDE_BETA_FILTERED,
+    VOLATILITY_FILTERED,
     Bar,
     Dataset,
     ResearchError,
     backtest_policy,
     strategy,
 )
-from aperture.downside_beta_index import (
-    DownsideBetaFilteredIndex,
+from aperture.enhanced_index import (
+    FilteredIndex,
     apply_sector_negative_screen,
     dedup_by_cik,
     downside_beta_scores,
@@ -37,7 +38,9 @@ def _save_fictional_36(store):
     rng = np.random.default_rng(123)
     dates = calendar.sessions(date(2022, 12, 1), END)
     sectors_list = sorted(dated_sectors.WIKI_SECTORS)[:9]
-    names = [f"ZZ{s_i}{k}" for s_i in range(9) for k in range(4)]  # 36 stocks, 4 per sector
+    names = [
+        f"ZZ{s_i}{k}" for s_i in range(9) for k in range(4)
+    ]  # 36 stocks, 4 per sector
     labels = {}
     for i, sym in enumerate(names):
         labels[sym] = [sectors_list[i // 4], f"{9000000 + i:010d}"]
@@ -174,17 +177,21 @@ def test_qp_non_contiguous_sectors_respect_all_caps():
     assert max(by_sec.values()) <= 0.25 + 1e-9
 
 
-def test_fictional_backtest_weekly_review_and_guards(tmp_path):
+@pytest.mark.parametrize("identifier", [DOWNSIDE_BETA_FILTERED, VOLATILITY_FILTERED])
+def test_fictional_backtest_weekly_review_and_guards(
+    tmp_path, identifier, expose_archived
+):
+    expose_archived(DOWNSIDE_BETA_FILTERED)
     store = Store(tmp_path / "isolated.sqlite")
     saved = _save_fictional_36(store)
-    recipe = strategy(DOWNSIDE_BETA_FILTERED)
+    recipe = strategy(identifier)
     assert recipe["research_only"] is True
     assert recipe["category"] == "Technical"
     assert not recipe.get("paper_enabled") and not recipe.get("live_enabled")
 
     data = research_dataset(store, saved.id, recipe, end=END)
     assert data.accrual_history is None and data.filed_share_history is None
-    model = DownsideBetaFilteredIndex(data)
+    model = FilteredIndex(data, identifier)
     policy = backtest_policy("higher")
     ranks, excluded, weights, _, audit = model.decision(START, policy, {})
     assert len(weights) == 20 and max(weights.values()) <= policy.max_weight
@@ -192,7 +199,17 @@ def test_fictional_backtest_weekly_review_and_guards(tmp_path):
     # 9 sectors x 4 stocks -> floor(0.30 * 4) = 1 dropped per sector = 9 excluded, 27 kept
     assert audit["dropped_count"] == 9 and audit["screened_pool"] == 27
     assert len(excluded) == 9
-    assert all("downside_beta" in r.components for r in ranks)
+    if identifier == VOLATILITY_FILTERED:
+        for r in ranks:
+            prices = [
+                float(b.close) for b in data.bars[r.symbol] if b.session <= START
+            ][-253:]
+            expected = np.std(np.diff(prices) / prices[:-1])
+            assert r.score == pytest.approx(expected)
+            assert r.components["daily_volatility"] == r.score
+            assert r.components["sector_rank"] <= 3
+    else:
+        assert all("downside_beta" in r.components for r in ranks)
     assert model.decision(date(2024, 1, 12), policy, weights) is None
 
     review_data = replace(
@@ -202,7 +219,7 @@ def test_fictional_backtest_weekly_review_and_guards(tmp_path):
             for s, rows in data.bars.items()
         },
     )
-    day, proposal = DownsideBetaFilteredIndex(review_data).weekly_review(END, policy)
+    day, proposal = FilteredIndex(review_data, identifier).weekly_review(END, policy)
     assert day == END and len(proposal[2]) == 20
 
     # Drop 2 of 36 stocks -> 34/36 = 94.4% < 95% -> ResearchError
@@ -212,7 +229,7 @@ def test_fictional_backtest_weekly_review_and_guards(tmp_path):
         if s == "SPY" or i >= 3
     }
     with pytest.raises(ResearchError, match="At least 95% is required"):
-        DownsideBetaFilteredIndex(replace(data, bars=trimmed)).decision(
+        FilteredIndex(replace(data, bars=trimmed), identifier).decision(
             START, policy, {}
         )
 
@@ -220,7 +237,7 @@ def test_fictional_backtest_weekly_review_and_guards(tmp_path):
         create_app(store.path, None), headers={"X-Aperture-Client": "1"}
     ) as client:
         payload = {
-            "strategy_id": DOWNSIDE_BETA_FILTERED,
+            "strategy_id": identifier,
             "dataset_id": saved.id,
             "start": "2024-01-04",
             "end": str(END),

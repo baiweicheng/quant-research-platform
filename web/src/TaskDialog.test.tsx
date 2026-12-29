@@ -338,39 +338,47 @@ it("explains dated sectors and SEC financial data requirements for cash-flow str
   ).toBeVisible();
 });
 
-it("starts Low Accrual in its covered period and pins the research assumptions", async () => {
-  const { fetcher, queued } = setup({
-    ...state,
-    datasets: [
-      { ...state.datasets[0], start: "2016-01-04", end: "2023-12-29" },
-    ],
-    strategies: [
-      {
-        ...state.strategies[0],
-        id: "low_accrual_sector_sampler",
-        name: "Low Accrual Sector Sampler",
-        requires_dated_sectors: true,
-        requires_filed_shares: true,
-        research_only: true,
-        backtest_inputs: {
-          cost_profile: "higher",
-          coverage_mode: "strict",
-          dividend_model: "ex_date",
+it.each([
+  ["volatility_filtered_index", "Volatility-Filtered Enhanced Index"],
+  ["low_accrual_enhanced_index", "Low-Accrual Enhanced Index"],
+])(
+  "starts %s in its covered period and pins the research assumptions",
+  async (id, name) => {
+    const { fetcher, queued } = setup({
+      ...state,
+      datasets: [
+        { ...state.datasets[0], start: "2016-01-04", end: "2023-12-29" },
+      ],
+      strategies: [
+        {
+          ...state.strategies[0],
+          id,
+          name,
+          requires_dated_sectors: true,
+          requires_accruals: id === "low_accrual_enhanced_index",
+          research_only: true,
+          backtest_inputs: {
+            cost_profile: "higher",
+            coverage_mode: "strict",
+            dividend_model: "ex_date",
+          },
         },
-      },
-    ],
-  });
-  expect(screen.getByLabelText("Start date")).toHaveValue("2019-01-02");
-  expect(screen.getByText(/Low Accrual needs complete inputs/)).toBeVisible();
-  expect(screen.queryByLabelText("Trading costs")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Run backtest" }));
-  await waitFor(() => expect(queued).toHaveBeenCalled());
-  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
-    strategy_id: "low_accrual_sector_sampler",
-    start: "2019-01-02",
-    end: "2023-12-29",
-    coverage_mode: "strict",
-    dividend_model: "ex_date",
-    cost_profile: "higher",
-  });
-});
+      ],
+    });
+    expect(screen.getByLabelText("Start date")).toHaveValue("2019-01-02");
+    expect(
+      screen.getByText(/Enhanced indexing needs complete inputs/),
+    ).toBeVisible();
+    expect(screen.queryByLabelText("Trading costs")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Run backtest" }));
+    await waitFor(() => expect(queued).toHaveBeenCalled());
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      strategy_id: id,
+      start: "2019-01-02",
+      end: "2023-12-29",
+      coverage_mode: "strict",
+      dividend_model: "ex_date",
+      cost_profile: "higher",
+    });
+  },
+);

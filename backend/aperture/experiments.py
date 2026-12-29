@@ -12,6 +12,7 @@ from .backtest import run
 from .domain import (
     ANCHOR_IDS,
     ARCHIVED_STRATEGIES,
+    ENHANCED_INDEX_IDS,
     HIDDEN_STRATEGIES,
     LOW_ACCRUAL,
     PRICE_VOLUME_STRATEGY_IDS,
@@ -181,6 +182,10 @@ def create(store: Store, data: dict) -> dict:
         from .insider_data import require_inputs
 
         require_inputs(ds, dev[-1] if stress else days[-1])
+    elif recipe["id"] in ENHANCED_INDEX_IDS:
+        from .enhanced_index import require_inputs
+
+        require_inputs(ds, days[-1], recipe["id"])
     elif recipe["id"] == LOW_ACCRUAL:
         from .low_accrual import require_inputs
 

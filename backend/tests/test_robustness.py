@@ -61,7 +61,8 @@ def fictional(store, monkeypatch):
     }
 
 
-def test_development_suite(tmp_path, monkeypatch):
+def test_development_suite(tmp_path, monkeypatch, expose_archived):
+    expose_archived("open_close_range_efficiency")
     store = Store(tmp_path / "fixture.sqlite")
     settings = fictional(store, monkeypatch)
     with pytest.raises(domain.ResearchError, match="standard dates"):
@@ -150,7 +151,7 @@ def test_double_wedges_and_chaining():
     for r in domain.STRATEGIES:
         if r["id"] in domain.ARCHIVED_STRATEGIES:
             continue
-        if r["id"] in (domain.LOW_ACCRUAL, domain.DOWNSIDE_BETA_FILTERED):
+        if r["id"] in domain.ENHANCED_INDEX_IDS:
             # The legacy 2017 robustness preset is disabled for these fixed recipes.
             assert r["robustness_available"] is False
             with pytest.raises(domain.ResearchError, match="registered stress suite"):
@@ -168,7 +169,8 @@ def test_double_wedges_and_chaining():
     [r[0] for r in domain.ANCHOR_RECIPES]
     + ["sector_balanced_index_sampling", "recent_insider_investment"],
 )
-def test_registered_replays(prepared, identifier):  # noqa: F811
+def test_registered_replays(prepared, identifier, expose_archived):  # noqa: F811
+    expose_archived("drawdown_state_buffer")
     from aperture import backtest, insider_data
     from aperture.periodic_income import research_dataset
     from test_sector_balanced_index_sampling import END, START, save_fictional_snapshot

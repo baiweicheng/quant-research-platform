@@ -7,8 +7,15 @@ from datetime import date
 import pytest
 from aperture import accrual_filings as filings
 from aperture.api import create_app
-from aperture.domain import LOW_ACCRUAL, ResearchError, backtest_policy, strategy
-from aperture.low_accrual import LowAccrualSampler, latest, resolve
+from aperture.backtest import weekly_model
+from aperture.domain import (
+    ACCRUAL_FILTERED,
+    LOW_ACCRUAL,
+    ResearchError,
+    backtest_policy,
+    strategy,
+)
+from aperture.low_accrual import latest, resolve
 from aperture.periodic_income import research_dataset
 from aperture.store import Store
 from aperture.worker import process_one
@@ -74,7 +81,11 @@ def test_alias_requires_the_dated_issuer():
     assert resolve("META", {"FB": ("Communication Services", "999")}, START) is None
 
 
-def test_pinned_inputs_and_research_job(tmp_path, monkeypatch):
+@pytest.mark.parametrize("identifier", [LOW_ACCRUAL, ACCRUAL_FILTERED])
+def test_pinned_inputs_and_research_job(
+    tmp_path, monkeypatch, identifier, expose_archived
+):
+    expose_archived(LOW_ACCRUAL)
     store = Store(tmp_path / "isolated.sqlite")
     original = store.observe
 
@@ -87,10 +98,18 @@ def test_pinned_inputs_and_research_job(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store, "observe", observe)
     saved = save_fictional_snapshot(store)
-    recipe = strategy(LOW_ACCRUAL)
+    recipe = strategy(identifier)
+    if identifier == ACCRUAL_FILTERED:
+
+        def unexpected_shares(*_):
+            pytest.fail("The enhanced index does not use a share count")
+
+        monkeypatch.setattr("aperture.filed_shares.annual_shares", unexpected_shares)
     data = research_dataset(store, saved["id"], recipe, end=END)
     assert len(data.accrual_history) == 27
-    model = LowAccrualSampler(data)
+    if identifier == ACCRUAL_FILTERED:
+        assert data.filed_share_history is None
+    model = weekly_model(data, recipe)
     policy = backtest_policy("higher")
     ranks, _, weights, _, audit = model.decision(START, policy, {})
     assert len(weights) == 20 and max(weights.values()) <= policy.max_weight
@@ -106,18 +125,18 @@ def test_pinned_inputs_and_research_job(tmp_path, monkeypatch):
             for s, rows in data.bars.items()
         },
     )
-    day, proposal = LowAccrualSampler(review_data).weekly_review(END, policy)
+    day, proposal = weekly_model(review_data, recipe).weekly_review(END, policy)
     assert day == END and len(proposal[2]) == 20
     missing = replace(
         data, accrual_history=dict(list(data.accrual_history.items())[2:])
     )
     with pytest.raises(ResearchError, match="25 of 27"):
-        LowAccrualSampler(missing).decision(START, policy, {})
+        weekly_model(missing, recipe).decision(START, policy, {})
     with TestClient(
         create_app(store.path, None), headers={"X-Aperture-Client": "1"}
     ) as client:
         payload = {
-            "strategy_id": LOW_ACCRUAL,
+            "strategy_id": identifier,
             "dataset_id": saved["id"],
             "start": "2024-01-04",
             "end": str(END),
