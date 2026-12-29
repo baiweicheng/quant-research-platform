@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from . import account_performance as account
+from . import execution_basis, executions
 from .domain import ZERO, ResearchError, decimal
 from .model_portfolio import verified_prices
 from .performance_monitor import account_plans, history, matched, money_change
@@ -82,7 +83,13 @@ def replay(rows, start, initial, trades, prices, sectors, checkpoints):
                     if trade.get("reference") is not None:
                         opening = bar(symbol, day).open
                         if opening > ZERO:
-                            overnight += (opening - trade["reference"]) * signed
+                            ratio = execution_basis.factor(
+                                prices,
+                                symbol,
+                                trade.get("reference_session", rows[i - 1]["session"]),
+                                day,
+                            )
+                            overnight += (opening - trade["reference"] / ratio) * signed
                             fill_cost += (price - opening) * signed
                             covered += 1
                 if trade["side"] == "buy":
@@ -280,26 +287,31 @@ def stock_detail(store, rows, start, plans, events, *, comparison=None):
         )
         if not anchor < day <= end:
             continue
-        if decimal(receipt.get("filled_qty") or "0") != filled_by_order.get(
-            receipt.get("id"), ZERO
+        chain = executions.receipts(order)
+        quantity, _ = executions.totals(order, [a for _, a in events])
+        if quantity != sum(
+            (filled_by_order.get(r.get("id"), ZERO) for r in chain), ZERO
         ):
             raise ResearchError(
                 "Broker fills disagree with the saved receipts. Refresh the account."
             )
         for item in batch["changes"]:
-            if (
-                (item["symbol"], item["side"]) == (order["symbol"], order["side"])
-                and receipt.get("id")
-                and item.get("reference_price")
-            ):
-                references[receipt["id"], day, item["symbol"], item["side"]] = decimal(
-                    item["reference_price"]
-                )
+            if (item["symbol"], item["side"]) != (
+                order["symbol"],
+                order["side"],
+            ) or not item.get("reference_price"):
+                continue
+            for r in chain:
+                if r.get("id"):
+                    references[r["id"], item["symbol"], item["side"]] = (
+                        decimal(item["reference_price"]),
+                        execution_basis.reference_day(batch),
+                    )
     for day, entries in trades.items():
         for e in entries:
-            e["reference"] = references.get(
-                (e["order_id"], day, e["symbol"], e["side"])
-            )
+            ref = references.get((e["order_id"], e["symbol"], e["side"]))
+            if ref:
+                e["reference"], e["reference_session"] = ref
     if comparison is None:
         prices = verified_prices(store, path, ids)
     else:

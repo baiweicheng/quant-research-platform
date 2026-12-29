@@ -253,6 +253,7 @@ def execution(plans, rows):
     weeks = []
     total = traded = reference = turnover = ZERO
     filled = partial = missed = unknown = 0
+    incomplete_basis = False
     for decision, batches in sorted(by_week.items()):
         # Same-decision drafts with no orders are superseded. All original and
         # remaining-trade plans with receipts count once, in execution order.
@@ -269,6 +270,16 @@ def execution(plans, rows):
             or p["execution_report"]["pending"]
             or not valid_plan_equity(p)
             for p in batches
+            if not (
+                used
+                and p.get("recovery_of")
+                and p["state"] == "prepared"
+                and "execution_report" not in p
+                and not any(
+                    (p.get("batch_status") or {}).get(k)
+                    for k in ("accepted", "filled", "unresolved", "ended")
+                )
+            )
         )
         skipped = (
             len(batches) == 1
@@ -294,6 +305,10 @@ def execution(plans, rows):
         changes = volume = base = turn = ZERO
         counts = [0, 0, len(batches[0]["staged_orders"]) if skipped else 0]
         drift = None
+        pending_basis = any(
+            (p.get("execution_report") or {}).get("basis_pending") for p in included
+        )
+        incomplete_basis |= pending_basis
         if unresolved:
             unknown += 1
         else:
@@ -306,17 +321,20 @@ def execution(plans, rows):
                 for fill in r["rows"]:
                     if not fill.get("price"):
                         continue
-                    qty, price, mark = (
-                        decimal(fill[k]) for k in ("qty", "price", "reference")
-                    )
+                    qty, price = decimal(fill["qty"]), decimal(fill["price"])
+                    gross += qty * price
+                    if pending_basis:
+                        continue
+                    mark = decimal(fill["reference"])
                     changes += (
                         qty * (price - mark) * (1 if fill["side"] == "buy" else -1)
                     )
-                    gross += qty * price
                     base += qty * mark
                 volume += gross
                 if gross:
                     turn += gross / decimal(p["account"]["equity"])
+                if pending_basis:
+                    continue
                 allocation = r["allocation"]
                 drift = float(
                     (
@@ -346,9 +364,11 @@ def execution(plans, rows):
                 ),
                 "plans": [p["id"] for p in included if "execution_report" in p],
                 "status": status,
-                "difference": float(changes) if volume else None,
+                "difference": float(changes) if volume and not pending_basis else None,
                 "bps": float(changes / base * 10000) if base else None,
-                "cumulative": float(total) if not unresolved else None,
+                "cumulative": float(total)
+                if not unresolved and not incomplete_basis
+                else None,
                 "turnover": float(turn) if volume else None,
                 "drift": drift,
                 "filled": counts[0],
@@ -362,8 +382,10 @@ def execution(plans, rows):
         "partial": partial,
         "missed": missed,
         "unknown": unknown,
-        "difference": float(total) if traded else None,
-        "bps": float(total / reference * 10000) if reference else None,
+        "difference": float(total) if traded and not incomplete_basis else None,
+        "bps": float(total / reference * 10000)
+        if reference and not incomplete_basis
+        else None,
         "turnover": float(turnover) if traded else None,
         "traded": float(traded),
     }
@@ -422,6 +444,7 @@ def common_allocation(inputs, start, end):
             report = p.get("execution_report") or {}
             if (
                 report.get("allocation")
+                and not report.get("basis_pending")
                 and not report["pending"]
                 and (report["filled"] or report["partial"])
             ):

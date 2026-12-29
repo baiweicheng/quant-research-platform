@@ -3,16 +3,13 @@
 import copy
 import csv
 import io
-from unittest.mock import patch
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
+from unittest.mock import patch
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from hypothesis import given, strategies as st
-
 from aperture import calendar, membership
 from aperture.api import create_app
 from aperture.backtest import run
@@ -22,6 +19,9 @@ from aperture.providers import Provider, download_market
 from aperture.signals import rank
 from aperture.store import Store
 from aperture.worker import process_one
+from fastapi.testclient import TestClient
+from hypothesis import given
+from hypothesis import strategies as st
 
 
 def html(names=None):
@@ -906,9 +906,7 @@ def test_historical_extension_preserves_verified_prefix_without_refetching_archi
 
     monkeypatch.setattr(membership, "now", lambda: "2024-05-10T23:00:00+00:00")
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        extended = membership.refresh(
-            store, "historical", client, historical_base=base
-        )
+        extended = membership.refresh(store, "historical", client, historical_base=base)
     assert membership.HISTORY_URL not in requested
     assert extended["id"] not in (base["id"], rewritten["id"])
     assert extended["extended_from_membership_id"] == base["id"]
@@ -922,6 +920,15 @@ def test_historical_extension_preserves_verified_prefix_without_refetching_archi
     assert extended["reviewed_symbol_changes"] == base["reviewed_symbol_changes"]
     assert store.membership("historical", base["id"]) == base
 
+    # Resolve loads the current roster before looking up the pinned history.
+    current = refresh_fixture(store, "current", html(new_names))
+    monkeypatch.setattr(
+        membership,
+        "fresh",
+        lambda store, kind: (
+            current if kind == "current" else pytest.fail("Unpinned history")
+        ),
+    )
     # Pinned resolve rejects a missing ID instead of falling back to latest.
     with pytest.raises(ResearchError, match="not found"):
         membership.resolve(

@@ -20,16 +20,19 @@ type Fill = {
   symbol: string;
   side: "buy" | "sell";
   planned: string;
-  reference: string;
+  reference: string | null;
+  raw_reference?: string;
+  split_factor?: string | null;
   qty?: string;
   price?: string | null;
-  cost?: string;
+  cost?: string | null;
   state: string;
   outcome: "filled" | "partial" | "open" | "unknown" | "unsent" | "missed";
 };
 
 type Report = {
   pending: boolean;
+  basis_pending?: boolean;
   unknown: boolean;
   filled: number;
   partial: number;
@@ -146,7 +149,7 @@ function ExecutionReport({
   deferred: number;
   recovery: boolean;
 }) {
-  const a = r.allocation;
+  const a = r.basis_pending ? undefined : r.allocation;
   const counts = !r.rows.length
     ? "No orders in this plan"
     : `${r.filled} filled · ${r.partial} partial · ${r.missed} missed or unsent`;
@@ -165,7 +168,12 @@ function ExecutionReport({
             are in the original plan.
           </p>
         )}
-        {r.unknown ? (
+        {r.basis_pending && !r.unknown ? (
+          <Notice>
+            Fills are recorded. Price differences and weights need verified
+            split data. Refresh Performance after the execution session closes.
+          </Notice>
+        ) : r.unknown ? (
           <Notice error>
             Totals unavailable. Verify uncertain or replaced orders and their
             fills at Alpaca.
@@ -248,12 +256,24 @@ function ExecutionReport({
                         {row.state.replaceAll("_", " ")}
                       </td>
                       <td data-label="Filled shares">{row.qty ?? "—"}</td>
-                      <td data-label="Reference">{money(row.reference)}</td>
+                      <td data-label="Reference">
+                        {row.reference ? money(row.reference) : "—"}
+                        {row.split_factor &&
+                          Number(row.split_factor) !== 1 &&
+                          row.raw_reference && (
+                            <small>
+                              {" "}
+                              · {money(row.raw_reference)} before split
+                            </small>
+                          )}
+                      </td>
                       <td data-label="Avg. fill">
                         {row.price ? money(row.price) : "—"}
                       </td>
                       <td data-label="Difference">
-                        {row.price ? costLabel(row.cost) : "—"}
+                        {row.price && row.cost != null
+                          ? costLabel(row.cost)
+                          : "—"}
                       </td>
                     </tr>
                   ))}

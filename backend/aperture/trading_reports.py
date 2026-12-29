@@ -2,6 +2,7 @@
 
 from decimal import DecimalException
 
+from . import executions
 from .broker import TERMINAL
 from .domain import CENT, ONE, ZERO, decimal
 
@@ -70,9 +71,18 @@ def cash_stress(plan):
 
 
 def fill_row(request, order, reference):
-    """Unconfirmed receipts and replacement chains cannot establish a net fill."""
+    """A verified terminal chain contributes one economic outcome."""
     state = order["state"] if order else "not_sent"
     receipt = (order or {}).get("broker") or {}
+    if state == "replaced" and order.get("replacements"):
+        qty, gross = executions.totals(order)
+        state = order["replacements"][-1]["status"]
+        if state == "filled" and not executions.fully_filled(order):
+            state = "replaced_partial"
+        receipt = {
+            "filled_qty": str(qty),
+            "filled_avg_price": str(gross / qty) if qty else None,
+        }
     row = {
         "symbol": request["symbol"],
         "side": request["side"],
@@ -130,7 +140,11 @@ def allocation(plan, rows):
     # Reconstruct the selected batch, never value old plans from today's account.
     account = plan["account"]
     cash = decimal(account["cash"])
-    quantities = {p["symbol"]: decimal(p["qty"]) for p in account["positions"]}
+    factors = (plan.get("execution_basis") or {}).get("factors", {})
+    quantities = {
+        p["symbol"]: decimal(p["qty"]) * decimal(factors.get(p["symbol"], 1))
+        for p in account["positions"]
+    }
     values = {p["symbol"]: decimal(p["market_value"]) for p in account["positions"]}
     targets = {t["symbol"]: decimal(t["weight"]) for t in plan["targets"]}
     for row in rows:
@@ -163,6 +177,16 @@ def execution_report(plan, orders):
         (c["symbol"], c["side"]): decimal(c["reference_price"]) for c in plan["changes"]
     }
     by_id = {o["client_id"]: o for o in orders if o["plan_id"] == plan["id"]}
+    executions.check_unique(
+        o for o in by_id.values() if o["state"] != "replaced" or o.get("replacements")
+    )
+    basis = plan.get(
+        "execution_basis",
+        None
+        if plan.get("execute_session")
+        and any(executions.has_execution(o) for o in by_id.values())
+        else {},
+    )
     requests = plan["staged_orders"]
     ids = {r["client_order_id"] for r in requests}
     if len(ids) != len(requests) or by_id.keys() - ids:
@@ -173,21 +197,40 @@ def execution_report(plan, orders):
     totals = {"buy": ZERO, "sell": ZERO}
     for request in requests:
         key = (request["symbol"], request["side"])
+        ratio = decimal(basis["factors"][key[0]]) if basis else ONE
         row, cost = fill_row(
-            request, by_id.get(request["client_order_id"]), references[key]
+            request, by_id.get(request["client_order_id"]), references[key] / ratio
         )
+        row.update(
+            raw_reference=str(references[key]),
+            split_factor=str(ratio) if basis is not None else None,
+        )
+        if basis is None:
+            row.update(reference=None, cost=None)
         totals[request["side"]] += cost
         rows.append(row)
     report = {
         "rows": rows,
         "pending": plan["state"] in {"staging", "scheduled", "waiting_reconciliation"}
-        or any(r["state"] not in TERMINAL for r in rows),
+        or any(r["state"] not in TERMINAL | {"replaced_partial"} for r in rows),
         "unknown": any(r["outcome"] == "unknown" for r in rows),
         "filled": sum(r["outcome"] == "filled" for r in rows),
         "partial": sum(r["outcome"] == "partial" for r in rows),
         "missed": sum(r["outcome"] in {"unsent", "missed"} for r in rows),
     }
-    if not report["unknown"]:
+    if basis is None:
+        report["basis_pending"] = True
+        if not report["unknown"]:
+            cash = decimal(plan["account"]["cash"])
+            for row in rows:
+                if row.get("price"):
+                    cash += (
+                        decimal(row["qty"])
+                        * decimal(row["price"])
+                        * (ONE if row["side"] == "sell" else -ONE)
+                    )
+            report["allocation"] = {"cash": dollars(cash)}
+    elif not report["unknown"]:
         report.update(
             buy=dollars(totals["buy"]),
             sell=dollars(totals["sell"]),

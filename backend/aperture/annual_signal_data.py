@@ -23,7 +23,7 @@ from . import (
     share_reduction,
 )
 from .annual_refresh import companyfacts
-from .domain import ResearchError
+from .domain import ResearchError, TemporaryReadFailure
 from .filing_classes import instance_url, xml
 from .profitability_filings import parse_report, statement_reports
 from .providers import EvidenceLimit, FilingUnavailable, Provider, ResourceMissing
@@ -788,7 +788,12 @@ def capture_annual(store, issuers, end, start_for, progress, *, provider=None):
                         f"Preparing original annual filings for {i}/{len(issuers)} issuers",
                     )
         except ResearchError as exc:
-            raise ResearchError(
+            failure = (
+                TemporaryReadFailure
+                if isinstance(exc, TemporaryReadFailure)
+                else ResearchError
+            )
+            raise failure(
                 f"Annual filing preparation stopped. Existing snapshots are preserved. {exc}"
             ) from None
     finally:

@@ -573,6 +573,14 @@ def main():
             ).start()
         reconcile_on_startup(store)
         reconcile_on_startup(store.live())
+        from .trading_history import collect_closes
+
+        Thread(
+            target=collect_closes,
+            args=(store,),
+            name="daily-account-observations",
+            daemon=True,
+        ).start()
         last_tick = 0.0
         while True:
             if time.monotonic() - last_tick >= 5:

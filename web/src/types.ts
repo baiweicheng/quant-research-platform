@@ -424,8 +424,9 @@ export type Run = Omit<RunSummary, "metrics"> & {
   curve: {
     session: string;
     equity: string;
-    cash: string;
-    receivable: string;
+    cash: string | null;
+    receivable: string | null;
+    balance_status?: string;
     benchmark: string | null;
   }[];
   windows: Record<

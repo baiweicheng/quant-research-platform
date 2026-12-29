@@ -750,6 +750,13 @@ def trading_routes(app, store):
 
         return split_advice(store, reference)
 
+    @router.get("/performance/evidence")
+    def performance_evidence(response: Response):
+        from .trading_history import export
+
+        response.headers["Cache-Control"] = "no-store"
+        return export(store)
+
     @router.get("/performance/monitor")
     def performance_monitor(period: str = "All"):
         from .performance_monitor import analyze
@@ -778,6 +785,9 @@ def trading_routes(app, store):
             broker = live.broker_for(store) if store.is_live else Broker()
             try:
                 refresh_report(store, broker, account_key, on_open=True)
+                from . import calendar, execution_basis
+
+                execution_basis.refresh(store, account_key, calendar.latest_complete())
             finally:
                 broker.close()
         return {}

@@ -12,6 +12,8 @@ On **Overview**, select Paper or Live. The weekly panel uses that account's save
 
 Expand **Last input checks** to see the market, S&P 500 and applicable SEC decision dates from the last saved original review with matching settings. The capture timestamp records the dataset download. An older review can lack this information. Unknown means there is no recorded check. Preparation still verifies the sources. This display makes no new trading decision.
 
+A prepared recovery shows its own staging deadline and input dates. A temporary roster or SEC read failure can qualify for the existing bounded automatic Paper retry. A failed verification, missing required filing or inconsistent roster still stops preparation. A compatible verified historical roster can be extended from fresh announcements and checked against the current roster. A held index member with missing required inputs blocks the review. Confirmed index departures and valid ranking changes remain eligible for sales.
+
 ## Weekly changes, split checks and drift
 
 These reports work in both Paper and Live. Each uses the selected account's records.
@@ -29,7 +31,9 @@ In **Weekly review**, choose a saved plan for the connected account. Paper and L
 - A 5% rise in buy prices leaves cash unchanged. Each dollar buys about 4.76% fewer shares.
 - For sales, compare a 5% price drop, half of each order filling, the largest sale failing, and no sale proceeds available yet. A cash debit could be temporary or persist if sales fail. These examples are estimates. They cannot predict acceptance or fills.
 
-**Performance → Execution** opens the saved execution report. It updates as the account refreshes. Each report covers one plan, including a separate report for a remaining-trades review. The report uses filled shares times the difference between average fill and reference price. A higher buy or lower sell price is worse. A sale of 10 shares at $98 against $100 is $20 worse. Totals include overnight market moves. Partial fills contribute only their filled quantity. Unfilled trades have no assumed price. Unknown or replaced orders require verification and suppress totals.
+**Performance → Execution** opens the saved execution report. It updates as the account refreshes. Each report covers one plan, including a separate report for a remaining-trades review. The report uses filled shares times the difference between average fill and reference price. A higher buy or lower sell price is worse. A sale of 10 shares at $98 against $100 is $20 worse. Totals include overnight market moves. Partial fills contribute only their filled quantity. Unfilled trades have no assumed price. An unresolved replacement or uncertain order suppresses totals. Refresh to check incomplete final receipts. For a verified replacement chain the report combines confirmed executions once. When several receipts show fills, the individual executions must reconcile with the receipts. Replacing an order does not authorize Aperture to cancel its successor.
+
+For both environments, the sector check runs again during staging using fresh positions and remaining instructions. A partial fill already reflected in the account counts once. Check [trading evidence](TRADING_PERFORMANCE.md#trading-evidence) for the source of each comparison.
 
 **Holdings vs. targets** starts with the saved account, adds or subtracts filled shares and adjusts cash by the actual fill amounts before fees. Weights use plan reference prices for instructed stocks and frozen market values elsewhere. The gap is measured in percentage points. A week with no orders shows starting weights. Check the broker for current balances, later prices, fees and account adjustments. The report cannot reconcile or authorize a trade.
 

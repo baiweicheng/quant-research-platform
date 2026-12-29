@@ -301,7 +301,17 @@ def build(
         if kind not in SUPPORTED_INCOME | FLOW_TYPES:
             uncertain.append((day, str(kind)))
         if kind in INTERNAL_ACTIONS:
-            actions.append({"date": day, "type": kind})
+            actions.append(
+                {
+                    "date": day,
+                    "type": kind,
+                    **(
+                        {"symbol": a["symbol"]}
+                        if a.get("symbol") and kind in {"SSP", "SPLIT"}
+                        else {}
+                    ),
+                }
+            )
         if kind not in FLOW_TYPES:
             continue
         amount = decimal(a.get("net_amount", "NaN"))
@@ -373,8 +383,9 @@ def build(
                 "account_equity": str(rows[d]),
                 "net_external_flow": str(between),
                 "benchmark": None,
-                "cash": "0",
-                "receivable": "0",
+                "cash": None,
+                "receivable": None,
+                "balance_status": "unavailable",
             }
         )
     expected = calendar.sessions(
@@ -444,7 +455,8 @@ def refresh(store, broker, *, account_key, at):
     )
     activities = broker.activities((earliest - timedelta(days=1)).isoformat())
     previous = validated_activities(list(archive["activities"].values()))
-    for key, item in validated_activities(activities).items():
+    incoming_activities = validated_activities(activities)
+    for key, item in incoming_activities.items():
         old = previous.get(key)
         if (
             old
@@ -501,11 +513,15 @@ def refresh(store, broker, *, account_key, at):
         + tracking
         + "). Earlier broker history is excluded. Daily observations accumulate locally; downloaded revisions retain a source archive."
     )
-    store.observe(
+    observation_id = store.observe(
         "alpaca-" + store.environment,
         "daily-equity-and-activities",
         json.dumps({"history": raw, "activities": activities}, sort_keys=True).encode(),
     )
+    from .trading_history import record_activities
+
+    result["observation_id"] = observation_id
+    record_activities(store, account_key, incoming_activities.values(), observation_id)
     if not saved_tracking:
         store.set_preference(tracking_key, tracking)
     store.set_preference(archive_key, archive)

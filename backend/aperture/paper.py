@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN
 from uuid import uuid4
 
-from . import __version__, calendar
+from . import __version__, calendar, execution_basis, executions, trading_history
 from .backtest import weekly_model
 from .broker import (
     NY,
@@ -86,6 +86,7 @@ def initialize(store):
         CREATE TABLE IF NOT EXISTS {store.environment}_events (
             id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, message TEXT NOT NULL);
         """)
+        trading_history.initialize(db, store.environment)
         # Old receipts stored "replaced" as final without following the link.
         # Repair locally even if the broker is unreachable at startup.
         db.execute("BEGIN IMMEDIATE")
@@ -635,7 +636,31 @@ def require_runnable_plan(store, p):
     )
     if not identifier:
         raise ResearchError("This plan has no strategy. Prepare a fresh review.")
+    # Earlier drafts may already have lost a deferred buy or a held
+    # issuer. Never grandfather them through approval or continued staging.
+    if p.get("recovery_of") and store.is_live:
+        parent = p
+        seen = set()
+        while origin := parent.get("recovery_of"):
+            if origin in seen:
+                raise ResearchError("Invalid review ancestry. Prepare a fresh review.")
+            seen.add(origin)
+            parent = plan(store, origin)
+            if parent["account_key"] != p["account_key"] or parent.get("deferred_buys"):
+                raise ResearchError(
+                    "Live recovery cannot omit deferred buys. Prepare a fresh full review."
+                )
     recipe = paper_strategy(identifier, live=store.is_live)
+    if identifier in ANCHOR_FILING_IDS and "input_gaps" not in p.get(
+        "factor_coverage", {}
+    ):
+        held = {r["symbol"] for r in p.get("account", {}).get("positions", [])}
+        if any(
+            r["symbol"] in held
+            and not r.get("reason", "").startswith("Same issuer as selected class")
+            for r in p.get("excluded", [])
+        ):
+            raise ResearchError("Recheck held filing inputs in a fresh review.")
     if p.get("strategy", {}).get("version", recipe["version"]) != recipe["version"]:
         raise ResearchError("The strategy version changed. Prepare a fresh review.")
 
@@ -703,7 +728,7 @@ def remaining_instructions(p, saved_orders):
     own = [o for o in saved_orders if o["plan_id"] == p["id"]]
     if any(o["state"] not in TERMINAL for o in own):
         return []
-    filled = {o["client_id"] for o in own if o["state"] == "filled"}
+    filled = {o["client_id"] for o in own if executions.fully_filled(o)}
     return [r for r in p.get("staged_orders", ()) if r["client_order_id"] not in filled]
 
 
@@ -733,6 +758,7 @@ def weekly_recovery(store, cfg, snap, saved_plans, saved_orders, at):
         or account_orders(
             store, snap["account_key"], outstanding=True, batches=account_plans
         )
+        or (store.is_live and p.get("deferred_buys"))
         or not remaining_instructions(p, saved_orders)
     ):
         return None
@@ -768,12 +794,7 @@ def month_end_used(saved_plans, saved_orders, account_key, decision):
     return any(
         p["id"] in batch and p["state"] == "complete" for p in saved_plans
     ) or any(
-        o["plan_id"] in batch
-        and (
-            o["state"] == "filled"
-            or decimal((o.get("broker") or {}).get("filled_qty") or "0") > ZERO
-        )
-        for o in saved_orders
+        o["plan_id"] in batch and executions.has_execution(o) for o in saved_orders
     )
 
 
@@ -875,6 +896,12 @@ def public_state(store):
     from .staged import batch_status
     from .trading_reports import review_reports
 
+    key = (snap or {}).get("account_key")
+    bases = execution_basis.saved(store, key)
+    actions = [
+        *(performance or {}).get("actions", ()),
+        *(snap or {}).get("broker_activities", ()),
+    ]
     by_plan = {}
     for order in saved_orders:
         by_plan.setdefault(order["plan_id"], []).append(order)
@@ -888,6 +915,13 @@ def public_state(store):
             if batch["staged_orders"]:
                 batch["batch_status"] = batch_status(batch, own)
             if snap and batch.get("account_key") == snap["account_key"]:
+                basis = bases.get(batch["id"])
+                if any(executions.has_execution(o) for o in own):
+                    batch["execution_basis"] = (
+                        basis
+                        if execution_basis.compatible(batch, basis, actions)
+                        else None
+                    )
                 batch.update(review_reports(batch, own))
     from .readiness import weekly_status
 
@@ -937,7 +971,7 @@ def public_state(store):
         "orders": saved_orders,
         "events": events,
         "quote_waits": store.preference("paper_quote_waits"),
-        "performance": performance,
+        "performance": trading_history.with_balances(store, performance),
         "last_error": store.preference("paper_error"),
         **store.worker_health(),
         "automatic_status": (
@@ -1066,9 +1100,20 @@ def replacement_observation(order, receipt, chain, terminal, open_orders):
 
 
 def record_order_observation(
-    store, order, receipt, *, absent_at=None, replacements=None, open_orders=()
+    store,
+    order,
+    receipt,
+    *,
+    absent_at=None,
+    replacements=None,
+    open_orders=(),
+    execution_rows=(),
 ):
     body = {"request": order["request"], "broker": receipt or order.get("broker")}
+    if execution_rows:
+        body["executions"] = execution_rows
+    elif order.get("executions") and (not receipt or order.get("broker") == receipt):
+        body["executions"] = order["executions"]
     prior = order.get("broker") or {}
     if order["state"] in {"replacement_pending", "replaced"} or (
         prior.get("id") and any(r.get("replaces") == prior["id"] for r in open_orders)
@@ -1127,22 +1172,78 @@ def record_order_observation(
         )
 
 
-def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=None):
+def reconcile_orders(
+    store, broker, account_key, open_orders, *, observed_at=None, activities=()
+):
     parents = {r["replaces"] for r in open_orders if r.get("replaces")}
-    outstanding = account_orders(store, account_key, outstanding=not parents)
-    if parents:
-        # A prior confirmation can also be contradicted by today's open list.
-        outstanding = [
-            o
-            for o in outstanding
-            if o["state"] not in TERMINAL | {"planned"}
-            or any(
-                r.get("id") in parents
-                for r in [o.get("broker") or {}, *o.get("replacements", [])]
-            )
-        ]
+    outstanding = []
+    repair = set()
+    fills = {}
+    identities = {}
+    for a in activities:
+        if (
+            a.get("activity_type") == "FILL"
+            and a.get("order_id")
+            and "qty" in a
+            and "price" in a
+        ):
+            if a.get("id") and identities.setdefault(a["id"], a) != a:
+                raise ResearchError("Conflicting broker execution records.")
+            fills.setdefault(a["order_id"], []).append(a)
+    # The broker snapshot covers only recent activity. A replacement chain
+    # first reconciled after a long shutdown may need the archived executions.
+    archived = None
+    for order in account_orders(store, account_key):
+        if order["state"] == "planned":
+            continue
+        chain = [order.get("broker") or {}, *order.get("replacements", [])]
+        if order["state"] not in TERMINAL or any(r.get("id") in parents for r in chain):
+            outstanding.append(order)
+            continue
+        # Terminal is a lifecycle state, not proof of complete execution data.
+        # Revisit only incomplete receipts or orders contradicted by fresh fills.
+        relevant = [a for r in chain for a in fills.get(r.get("id"), ())]
+        if (
+            order["state"] == "replaced"
+            and not relevant
+            and not order.get("executions")
+            and not executions.incomplete(order)
+            and sum(decimal(r.get("filled_qty") or "0") > ZERO for r in chain) > 1
+        ):
+            if archived is None:
+                archive = store.preference("paper_equity_archive_" + account_key) or {}
+                archived = {}
+                for event in archive.get("activities", {}).values():
+                    if event.get("activity_type") == "FILL" and event.get("order_id"):
+                        archived.setdefault(event["order_id"], []).append(event)
+            relevant = [a for r in chain for a in archived.get(r.get("id"), ())]
+            if relevant:
+                executions.totals(order, relevant)
+                record_order_observation(
+                    store,
+                    order,
+                    chain[0],
+                    replacements=(chain[1:], True),
+                    execution_rows=relevant,
+                )
+                continue
+        needs_read = executions.incomplete(order)
+        if relevant and not needs_read:
+            try:
+                executions.totals(order, relevant)
+            except ResearchError:
+                needs_read = True
+            if order["state"] == "replaced" and relevant != order.get("executions"):
+                needs_read = True
+        if needs_read:
+            outstanding.append(order)
+            repair.add(order["client_id"])
     receipts = {b.get("client_order_id"): b for b in open_orders}
-    missing = [o for o in outstanding if o["client_id"] not in receipts]
+    missing = [
+        o
+        for o in outstanding
+        if o["client_id"] not in receipts and o["client_id"] not in repair
+    ]
     # Known orders leaving the open list are commonly fills or cancellations.
     # Read them together, reserving individual lookups for IDs missing from both
     # lists and IDs whose submission receipt was lost.
@@ -1160,8 +1261,23 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
     )
     for order in outstanding:
         receipt = receipts.get(order["client_id"])
+        repairing = order["client_id"] in repair
+        if repairing and (key := (order.get("broker") or {}).get("id")):
+            receipt = broker.order_by_id(key)
         if receipt is None:
             receipt = broker.find_order(order["client_id"])
+        if repairing and not receipt:
+            raise ReconciliationPending(
+                "An incomplete or disputed receipt could not be verified. Refresh broker orders."
+            )
+        if (
+            repairing
+            and order["state"] == "filled"
+            and receipt.get("status") != "filled"
+        ):
+            raise ReconciliationPending(
+                "A confirmed fill changed status. Verify the correction with the broker."
+            )
         expected_asset = frozen[order["plan_id"]].get(order["symbol"])
         if (
             receipt
@@ -1178,10 +1294,30 @@ def reconcile_orders(store, broker, account_key, open_orders, *, observed_at=Non
             replacements = replacement_outcome(
                 broker, receipt, open_orders, expected_asset
             )
+        evidence = [
+            a
+            for r in [receipt or {}, *(replacements[0] if replacements else [])]
+            for a in fills.get(r.get("id"), ())
+        ]
+        if (
+            evidence
+            and receipt
+            and receipt.get("status") in TERMINAL
+            and (not replacements or replacements[1])
+        ):
+            candidate = {
+                **order,
+                "broker": receipt,
+                "state": "replaced" if replacements else receipt["status"],
+                "replacements": replacements[0] if replacements else [],
+            }
+            if not executions.incomplete(candidate):
+                executions.totals(candidate, evidence)
         record_order_observation(
             store,
             order,
             receipt,
+            execution_rows=evidence,
             absent_at=observed_at,
             replacements=replacements,
             open_orders=open_orders,
@@ -1209,6 +1345,7 @@ def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
         snap["account_key"],
         snap["open_orders"],
         observed_at=None if staging else datetime.now(UTC),
+        activities=snap.get("broker_activities", ()),
     )
     unresolved = [
         (o.get("broker") or {}).get("replaced_by") or o["client_id"]
@@ -1236,6 +1373,7 @@ def reconcile(store, broker, performance=False, dataset=None, *, staging=False):
                 "Held listing identity differs from the reviewed asset. Resolve at Alpaca."
             )
     if not staging:
+        trading_history.record_snapshot(store, snap)
         prior_snapshot = store.preference("paper_snapshot") or {}
         if prior_snapshot.get("account_key") != snap["account_key"]:
             store.set_preference("paper_performance", None)
@@ -1348,6 +1486,7 @@ def prepare(store, job, progress, broker):
                 "The weekly recovery review is no longer available for this account and open. Refresh broker orders and check the next preparation window."
             )
         previous, window = recovery
+        require_runnable_plan(store, previous)
         recovery_orders = {
             r["symbol"]: r["side"]
             for r in remaining_instructions(previous, saved_orders)
@@ -1703,6 +1842,12 @@ def prepare(store, job, progress, broker):
             else:
                 allocation = model.decision(decision, policy, incumbents, **options)
             ranked, excluded, targets, notes, factor_audit = allocation
+            gaps = factor_audit.get("input_gaps", {})
+            if unresolved := sorted(incumbents.intersection(candidates, gaps)):
+                reasons = ", ".join(f"{s} ({gaps[s]})" for s in unresolved)
+                raise ResearchError(
+                    f"Resolve unverified held stock inputs before preparing a review. {reasons}"
+                )
             if tracker:
                 notes.append(
                     f"Quarterly fit from {model.refit} using {model.horizon} daily returns. Weights rebalance weekly."
@@ -2566,9 +2711,10 @@ def verify_asset(p, broker, symbol):
 
 
 def expected_positions(p, local_orders):
+    executions.check_unique(local_orders)
     qty = {r["symbol"]: decimal(r["qty"]) for r in p["account"]["positions"]}
     for o in local_orders:
-        filled = decimal((o.get("broker") or {}).get("filled_qty") or "0")
+        filled, _ = executions.totals(o)
         qty[o["symbol"]] = qty.get(o["symbol"], ZERO) + filled * (
             ONE if o["side"] == "buy" else -ONE
         )
@@ -2576,17 +2722,11 @@ def expected_positions(p, local_orders):
 
 
 def expected_cash(p, local_orders):
+    executions.check_unique(local_orders)
     cash = decimal(p["account"]["cash"])
     for order in local_orders:
-        receipt = order.get("broker") or {}
-        quantity = decimal(receipt.get("filled_qty") or "0")
-        if quantity:
-            price = decimal(receipt.get("filled_avg_price") or "0")
-            if price <= ZERO:
-                raise ReconciliationPending(
-                    "Filled quantity lacks a confirmed average price. Refresh the broker order."
-                )
-            cash += quantity * price * (ONE if order["side"] == "sell" else -ONE)
+        _, gross = executions.totals(order)
+        cash += gross * (ONE if order["side"] == "sell" else -ONE)
     return cash
 
 

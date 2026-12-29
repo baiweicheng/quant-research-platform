@@ -21,6 +21,10 @@ Check [weekly readiness](PAPER_TRADING.md#weekly-readiness) on Overview before p
 - Keep Aperture open until the full batch is confirmed accepted. Orders are sent separately. A partial failure can leave accepted orders at Alpaca. Closing the app, stopping future submissions or revoking approval does not cancel those orders. **Stop & cancel Aperture orders** requests cancellation of Aperture's outstanding orders in that account. Check cancellation and fills directly at Alpaca if uncertain.
 - Refresh after execution. Reconcile every outstanding or uncertain order before another review. Never resend an unresolved order. Review remaining trades only after reconciliation and give a new batch confirmation. Check for a negative cash warning and its timestamp. A stale or unavailable check cannot establish that a debit has cleared.
 
+If capacity prevents staging all intended purchases, review funding and prepare a fresh full plan. A remaining-trades review cannot recover a Live plan with deferred buys. Once capacity is available, verify both sides of the new plan and confirm the batch separately. A prepared recovery after an interruption has its own staging cutoff on Overview.
+
+A held index member missing required annual inputs stops preparation. Resolve the named input before trying again. Sector limits are checked throughout staging. When a broker replaces an order, refresh to reconcile the verified successor and any original partial fills. Conflicting or incomplete evidence can block another review. [Trading evidence](TRADING_PERFORMANCE.md#trading-evidence) keeps the observed receipt changes and available executions for the selected account.
+
 ## Weekly plan diagnostics
 
 ### Live dry run

@@ -185,6 +185,7 @@ class Universe:
             }
             for s in sorted(unavailable)
         ]
+        self.input_gaps = {r["symbol"]: r["reason"] for r in self.exclusions}
         self.audit = {
             "roster": len(roster),
             "eligible": len(roster),
@@ -282,6 +283,7 @@ class Universe:
                         else "Incomplete annual filing inputs."
                     )
                     self.exclusions.append({"symbol": symbol, "reason": reason})
+                    self.input_gaps[symbol] = reason
             self.eligible = [
                 s for s, ok in zip(self.names, complete) if ok and s in set_eligible
             ]
@@ -452,6 +454,8 @@ class AnchorStrategy(WeeklyMarket):
                 audit.update(fit_symbols=self.pool, fit_weights=self.weights)
         else:
             order, scales = self.sleeves(universe, day)
+        if paper_labels is not None:
+            audit["input_gaps"] = universe.input_gaps
         ranked = [
             RankedStock(
                 s,

@@ -4,6 +4,16 @@
 
 **Performance** brings the six views together. Switching accounts clears any selected plan. Live and Paper keep separate histories, cash, orders and approvals. Refresh the relevant portfolio to update broker records. Model comparisons, attribution and opening-price breakdowns can fetch market prices on request. The monitoring controls cannot submit orders.
 
+## Trading evidence
+
+In **Performance → Returns**, expand **Sources, cash flows & comparison** for the selected account. **Export account history** includes daily equity and the time and status of any cash observation. **Export trading evidence** downloads private JSON with review and recovery identifiers, targets, instructions, order changes, available activities, positions and split evidence. Keep these files private. Research reset preserves these records in the workspace.
+
+The running worker checks for a missing observation each minute after the exchange close, including early closes. It makes up to three read attempts per connected account that day per worker run. A full account refresh also saves a snapshot. The first reading within 15 minutes of the close can supply observed cash. A later reading is labeled delayed. If the worker was offline, a future day's positions cannot fill the gap. The snapshot time records when Aperture checked the account. Broker marks can differ from official closing prices.
+
+Unobserved cash and unverified receivables are null. A measured zero stays zero. The unexplained balance is observed equity less cash and marked positions when available. Spendable cash reflects policy reserves and estimated unsettled sales. Daily returns continue to use the broker equity series.
+
+Receipt changes and revisions are retained in observation order. Older orders begin with their last saved receipt at upgrade. Earlier unobserved transitions cannot be reconstructed. Match activities by ID and follow the plan and client references. Revisions of an activity and cumulative successor quantities can describe the same shares. Adding them would overstate trading.
+
 ## Returns
 
 Start with the dates and coverage. Account tracking begins at the first captured funded close. The strategy line uses account results since the close before the earliest confirmed fill in the latest continuous run of a strategy version. A prepared switch alone does not restart this line. Prior holdings and cash can still affect it.
@@ -40,6 +50,8 @@ Reconstruction needs a saved starting portfolio, consistent listing identities, 
 ## Execution
 
 Each weekly decision groups original and remaining-trade plans. A missing review can predate trading. It differs from a hold or a skipped plan. Unverified weeks are excluded from cost totals. Counts describe instructions, including retry instructions. Positive reference differences are adverse on either side. Basis points divide aggregate dollar differences by filled reference value and multiply by 10,000. Gross turnover sums buys and sales relative to each plan's starting equity. Drift is half the total absolute difference in cash and position weights at the last verified plan's marks.
+
+An unsubmitted recovery draft leaves the earlier execution totals intact. A potentially submitted order with an unknown outcome still requires reconciliation. When prices and share counts straddle a split, Aperture converts the reference price and starting shares to the execution units using verified daily factors. Refresh Performance after the execution close. Until units can be verified, confirmed fills and turnover remain visible while affected cost, drift and allocation comparisons are unavailable. Up to four batches are checked per refresh.
 
 **Load opening prices** separates reference-to-open moves from open-to-fill costs for matched individual fills. Open-to-fill costs can include delays. Check match counts before comparing these figures to weekly totals. Open a [saved execution report](PAPER_TRADING.md#cash-stress-test-and-execution-report) for receipts and weights. The model gap can also reflect cash, missed trades, dividends or fees.
 

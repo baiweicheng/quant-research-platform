@@ -1,6 +1,6 @@
 """Advisory Overview information from scoped local evidence, without provider reads."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from . import calendar
 from .broker import TERMINAL
@@ -22,20 +22,31 @@ def weekly_status(at, cfg, snapshot, batches, orders, fill, cancellation, proble
     matching = [
         p
         for p in batches
-        if p["id"] in owned
-        and cfg
-        and p.get("config_hash") == cfg["hash"]
-        and not p.get("recovery_of")
+        if p["id"] in owned and cfg and p.get("config_hash") == cfg["hash"]
     ]
-    last = next(iter(matching), {})
+    last = next((p for p in matching if not p.get("recovery_of")), {})
     staged = next(
         (
             p
             for p in matching
-            if p["decision_session"] == str(decision) and p["state"] == "prepared"
+            if p["state"] == "prepared"
+            and (
+                p["decision_session"] == str(decision)
+                or (
+                    p.get("recovery_of")
+                    and p.get("execute_session") == str(calendar.next_session(latest))
+                    and at < calendar.open_time(calendar.next_session(latest))
+                )
+            )
         ),
         {},
     )
+    if staged.get("recovery_of"):
+        opens = calendar.available_time(
+            date.fromisoformat(staged.get("reference_session") or str(latest))
+        )
+        closes = calendar.open_time(date.fromisoformat(staged["execute_session"]))
+        last = staged
     exact = False
     deadline = closes
     if staged.get("stage_before"):
@@ -79,7 +90,11 @@ def weekly_status(at, cfg, snapshot, batches, orders, fill, cancellation, proble
     elif stale:
         action = "Refresh the account before reviewing orders."
     elif staged:
-        action = "Inspect the saved plan before its cutoff."
+        action = (
+            "Review remaining trades before the recovery cutoff."
+            if staged.get("recovery_of")
+            else "Inspect the saved plan before its cutoff."
+        )
     elif last.get("decision_session") == str(decision):
         action = "Review this week’s saved status in the portfolio."
     else:

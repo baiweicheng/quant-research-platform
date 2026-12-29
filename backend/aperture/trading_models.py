@@ -89,6 +89,19 @@ def sampling_decision(model, decision, policy, held, prior, labels, evidence):
             "Fewer than 95% of index issuers have current market and SEC size inputs. Retry weekly preparation."
         )
     insider = isinstance(model, RecentInsiderInvestment)
+    # A class can legitimately lose to a more liquid share class. Check
+    # each held listing separately before treating a missing candidate as an exit.
+    members = {row["symbol"] for row in roster}
+    measured = {r.symbol for r in market}
+    for symbol in sorted((held & members) - measured):
+        if (
+            symbol in excluded
+            or symbol not in labels
+            or not model.candidates(decision, paper_labels={symbol: labels[symbol]})
+        ):
+            raise ResearchError(
+                f"{symbol} lacks verified market, issuer or filing inputs. Refresh before preparing a sale."
+            )
     previous = {}
     if prior:
         identities = prior["factor_coverage"]["selected_identities"]

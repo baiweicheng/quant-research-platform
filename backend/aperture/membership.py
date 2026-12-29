@@ -10,14 +10,14 @@ import io
 import json
 import re
 from bisect import bisect_right
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from . import calendar
-from .domain import Dataset, ResearchError
+from .domain import Dataset, ResearchError, TemporaryReadFailure
 from .store import Store, now
 
 CURRENT_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
@@ -28,7 +28,7 @@ MAX_BARS = 4_000_000
 
 
 def symbols(values, *, allow_empty=False):
-    result = sorted(set(s.strip().upper() for s in values if s.strip()))
+    result = sorted({s.strip().upper() for s in values if s.strip()})
     if (
         (not result and not allow_empty)
         or len(result) > MAX_SYMBOLS
@@ -174,7 +174,12 @@ def refresh(store: Store, kind: str, client=None, *, historical_base=None):
                 if isinstance(error, httpx.HTTPStatusError)
                 else "connection failed"
             )
-            raise ResearchError(
+            retryable = isinstance(error, httpx.TransportError) or (
+                isinstance(error, httpx.HTTPStatusError)
+                and error.response.status_code in {408, 429, 500, 502, 503, 504}
+            )
+            failure = TemporaryReadFailure if retryable else ResearchError
+            raise failure(
                 f"S&P 500 membership could not be refreshed from the {source} ({reason}). "
                 "Existing snapshots are unchanged. No fallback roster was substituted."
             ) from None
@@ -359,6 +364,22 @@ def fresh(store, kind, *, include_paper=False):
         if include_paper
         else store.membership(kind)
     )
+
+    def renew():
+        from .membership_sources import VERSION
+
+        if (
+            kind == "historical"
+            and snapshot
+            and snapshot.get("history_version") == VERSION
+            and snapshot.get("rosters")
+            and snapshot.get("verified_through")
+            and snapshot["verified_through"] == snapshot["coverage_end"]
+            and snapshot.get("id")
+        ):
+            return refresh(store, kind, historical_base=snapshot)
+        return refresh(store, kind)
+
     if kind == "historical" and snapshot and not snapshot.get("history_version"):
         return refresh(store, kind)
     if (
@@ -369,7 +390,7 @@ def fresh(store, kind, *, include_paper=False):
         # A new completed session needs a new verification even if yesterday's
         # capture is less than 24 hours old. Otherwise daily downloads would
         # reproduce the same stale-tail failure for the most recent session.
-        return refresh(store, kind)
+        return renew()
     if (
         kind == "current"
         and snapshot
@@ -382,11 +403,11 @@ def fresh(store, kind, *, include_paper=False):
         observed = str(datetime.now(ZoneInfo("America/New_York")).date())
         if reviewed_roster_due(snapshot["members"], observed):
             return refresh(store, kind)
-    if snapshot and datetime.now(timezone.utc) - datetime.fromisoformat(
+    if snapshot and datetime.now(UTC) - datetime.fromisoformat(
         snapshot["captured_at"]
     ) < timedelta(hours=24):
         return snapshot
-    return refresh(store, kind)
+    return renew()
 
 
 def refresh_all(store, *, historical_base=None):

@@ -1007,7 +1007,14 @@ export default function PaperWorkspace({ state }: { state: State }) {
         (change) =>
           [
             `${plan.id}:${change.symbol}:${change.side}`,
-            Number(change.reference_price),
+            plan.staged_orders
+              ? Number(
+                  plan.execution_report?.rows.find(
+                    (row) =>
+                      row.symbol === change.symbol && row.side === change.side,
+                  )?.reference,
+                )
+              : Number(change.reference_price),
           ] as const,
       ),
     ),
@@ -2272,8 +2279,9 @@ export default function PaperWorkspace({ state }: { state: State }) {
           summary={`${orderHistory.length} recorded · ${data.uncertain_order_ids?.length ? `${data.uncertain_order_ids.length} uncertain` : "Fills, prices & broker status"}`}
         >
           <p className="card-body">
-            Partial, rejected and uncertain orders remain in this record across
-            restarts.
+            This table shows original receipts. Open the execution report for
+            verified replacement fills. Price comparisons require matching share
+            units.
           </p>
           <div
             className="table-scroll"

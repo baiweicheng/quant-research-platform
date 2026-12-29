@@ -185,6 +185,11 @@ def synthetic(store, version="2.0.0"):
         {str(d): str(100 + i * 0.01) for i, d in enumerate(days)},
     )
     store.set_preference("paper_performance", report)
+    from aperture import execution_basis
+
+    execution_basis.capture(
+        store, key, dict(plan, id="fixture"), {"ABC": marks}, {"ABC": "asset"}, events
+    )
     return {"ABC": marks}
 
 

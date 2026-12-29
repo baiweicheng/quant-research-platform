@@ -375,6 +375,7 @@ class Broker:
                         "market_value",
                         "current_price",
                         "avg_entry_price",
+                        "cost_basis",
                         "unrealized_pl",
                         "asset_class",
                         "asset_id",
@@ -464,6 +465,9 @@ class Broker:
                         "symbol",
                         "transaction_time",
                         "order_id",
+                        "qty",
+                        "side",
+                        "price",
                     )
                     if key in a
                 }

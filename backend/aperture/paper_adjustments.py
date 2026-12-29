@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+from . import executions
 from .broker import (
     CORPORATE_ACTIVITY,
     FUNDING_TYPES,
@@ -71,26 +72,15 @@ def differences(store, p, own, snapshot):
 
 def last_filled_batch(batches, saved):
     """Drafts, unsent instructions and no-fill retries cannot reset the baseline."""
-    filled = {
-        o["plan_id"]
-        for o in saved
-        if o["state"] == "filled"
-        or decimal((o.get("broker") or {}).get("filled_qty") or "0") != ZERO
-    }
+    filled = {o["plan_id"] for o in saved if executions.has_execution(o)}
     return next((p for p in batches if p["id"] in filled), None)
 
 
 def fill_issue(store, batch, own, snapshot):
-    for order in own:
-        receipt = order.get("broker") or {}
-        qty = decimal(receipt.get("filled_qty") or "0")
-        if (
-            qty < ZERO
-            or (order["state"] == "filled" and qty == ZERO)
-            or (qty and decimal(receipt.get("filled_avg_price") or "0") <= ZERO)
-        ):
-            return "A filled order lacks a positive confirmed quantity/price. Reconcile broker details before continuing."
-    cash, positions = differences(store, batch, own, snapshot)
+    try:
+        cash, positions = differences(store, batch, own, snapshot)
+    except ResearchError as exc:
+        return str(exc)
     if positions or abs(cash) > ONE:
         return "Filled orders do not yet reconcile to actual cash/positions. Refresh before another rebalance."
     return None
@@ -147,16 +137,7 @@ def _proposed_review(store, snapshot, saved, batches):
     if p and p["state"] != "complete" and is_market_batch(p["config"]):
         own = [o for o in saved if o["plan_id"] == p["id"]]
         if own:
-            observed = [o.get("broker") or {} for o in own]
-            if any(
-                o["state"] == "filled"
-                and (
-                    decimal(r.get("filled_qty") or "0") <= ZERO
-                    or decimal(r.get("filled_avg_price") or "0") <= ZERO
-                )
-                for o, r in zip(own, observed, strict=True)
-            ):
-                return None
+            observed = [r for o in own for r in executions.receipts(o)]
             cash, positions = differences(store, p, own, snapshot)
             if abs(cash) > ONE or positions:
                 review_plan = p["id"]

@@ -543,7 +543,13 @@ function ExecutionView({
           Counts cover {n} instructions across verified plans, including
           remaining trades. Unverified weeks are excluded.
         </p>
-        {e.traded > 0 && (
+        {e.traded > 0 && e.difference === null && (
+          <p>
+            Fills and turnover are recorded. Reference differences and affected
+            weights await verified split data.
+          </p>
+        )}
+        {e.traded > 0 && e.difference !== null && (
           <Plot
             days={e.weeks.map((w) => w.session)}
             series={[

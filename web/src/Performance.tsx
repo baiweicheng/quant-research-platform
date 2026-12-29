@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
-import { download, shortDate } from "./api";
+import { api, download, shortDate } from "./api";
 import { Badge, MetricStrip, Notice, PeriodPicker } from "./components";
 import { type Plan, useAccountData, useEnvironment } from "./Paper";
 import { ModelComparison, RelativeRisk } from "./TradingInsights";
@@ -119,6 +119,42 @@ export function PerformancePage({
           </Link>
         </section>
       )}
+    </>
+  );
+}
+
+function EvidenceExport({ accountKey }: { accountKey: string }) {
+  const { env } = useEnvironment();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const evidence = await api<{ account_key: string; environment: string }>(
+        `/${env}/performance/evidence`,
+      );
+      if (evidence.account_key !== accountKey || evidence.environment !== env)
+        throw Error("Account changed. Refresh before exporting.");
+      download(`aperture-${env}-trading-evidence.json`, evidence);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Unable to export trading evidence.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <p>
+        Trading evidence includes time-stamped positions and balances, order
+        history, fills and split checks. Keep this account file private.
+      </p>
+      <button className="button small secondary" disabled={busy} onClick={save}>
+        {busy ? "Exporting…" : "Export trading evidence"}
+      </button>
+      {error && <Notice error>{error}</Notice>}
     </>
   );
 }
@@ -465,6 +501,22 @@ function AccountReport({
           >
             Export account history
           </button>
+          <p>
+            Cash was observed within 15 minutes after the close for{" "}
+            {
+              perf.curve.filter((r) => r.balance_status === "after_close")
+                .length
+            }{" "}
+            of {perf.curve.length} sessions. Later readings stay separate.
+            Missing balances and unverified receivables appear as null in the
+            export.
+          </p>
+          {data.snapshot?.account_key && (
+            <EvidenceExport
+              key={env + data.snapshot.account_key}
+              accountKey={data.snapshot.account_key}
+            />
+          )}
         </details>
       )}
     </section>

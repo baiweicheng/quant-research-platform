@@ -5,7 +5,7 @@ import json
 import time
 from datetime import date, datetime, timedelta
 
-from . import calendar
+from . import calendar, executions
 from .broker import TERMINAL, ReconciliationPending, SubmissionNotSent
 from .domain import CENT, ONE, ZERO, ResearchError, decimal, paper_strategy
 from .store import now
@@ -36,12 +36,13 @@ def batch_status(p, saved):
     own = {o["client_id"]: o for o in saved if o["plan_id"] == p["id"]}
     counts = {"accepted": 0, "filled": 0, "unresolved": 0, "unsent": 0, "ended": 0}
     for instruction in p["staged_orders"]:
-        state = own.get(instruction["client_order_id"], {}).get("state")
+        order = own.get(instruction["client_order_id"])
+        state = order["state"] if order else None
         key = (
             "unsent"
             if state in (None, "not_sent")
             else "filled"
-            if state == "filled"
+            if order and executions.fully_filled(order)
             else "accepted"
             if state in ACCEPTED
             else "ended"
@@ -144,6 +145,8 @@ def instructions(identifier, cfg, snapshot, changes, targets):
             request["qty"] = c["quantity"]
         else:
             amount = (wants[c["symbol"]] * scale).quantize(CENT, rounding="ROUND_DOWN")
+            if amount < ONE:
+                amount = ZERO
             if decimal(c["max_notional"]) - amount >= ONE:
                 deferred.append(
                     {
@@ -168,7 +171,7 @@ def require_service(store):
         )
 
 
-def validate_orders(plan, cfg, snapshot=None, sent=()):
+def validate_orders(plan, cfg, snapshot=None, sent=(), receipts=()):
     """Reconcile frozen instructions with the approved policy, targets and holdings."""
     from .domain import SHARE, allocation_limits, validate_targets
     from .paper import policy_from
@@ -219,19 +222,34 @@ def validate_orders(plan, cfg, snapshot=None, sent=()):
         # planned reductions, never assuming that unrelated holdings will exit.
         sectors = {s: t["sector"] or "Unknown" for s, t in targets.items()}
         sectors.update({s: c["sector"] or "Unknown" for s, c in changes.items()})
+        # Today's positions already include completed fills. Only the
+        # outstanding part of a committed instruction changes exposure again.
+        observed = {o["client_id"]: o.get("broker") or {} for o in receipts}
         exposure = {}
         buying = set()
         for symbol in fresh.keys() | orders.keys():
             sector = sectors.get(symbol, "Unknown")
             value = decimal(fresh.get(symbol, {}).get("market_value", 0))
             order = orders.get(symbol)
-            if order and order["side"] == "sell":
-                value = max(ZERO, value - decimal(changes[symbol]["max_notional"]))
-            elif order and order["client_order_id"] not in sent:
-                value += decimal(order.get("notional"))
-                buying.add(sector)
+            if order:
+                cid = order["client_order_id"]
+                receipt = observed.get(cid, {})
+                filled = decimal(receipt.get("filled_qty") or "0")
+                if order["side"] == "sell":
+                    # Reference portfolio includes the planned reductions.
+                    # A sent sale with no supporting receipt gets no credit.
+                    remaining_qty = max(ZERO, decimal(order["qty"]) - filled)
+                    held_qty = decimal(fresh.get(symbol, {}).get("qty", 0))
+                    if held_qty > ZERO and (cid not in sent or receipt):
+                        value *= max(ZERO, held_qty - remaining_qty) / held_qty
+                else:
+                    paid = filled * decimal(receipt.get("filled_avg_price") or "0")
+                    if receipt.get("status") != "filled":
+                        value += max(ZERO, decimal(order["notional"]) - paid)
+                    if cid not in sent:
+                        buying.add(sector)
             exposure[sector] = exposure.get(sector, ZERO) + value
-        if not sent and any(
+        if any(
             exposure[k] > decimal(snapshot["equity"]) * policy.sector_cap
             for k in buying
         ):
@@ -369,7 +387,8 @@ def update_fill_check(store, snapshot, saved, batches):
         )
     counts = {}
     for o in latest_orders:
-        counts[o["state"]] = counts.get(o["state"], 0) + 1
+        outcome = "filled" if executions.fully_filled(o) else o["state"]
+        counts[outcome] = counts.get(outcome, 0) + 1
     baseline = last_filled_batch(batches, saved)
     for p in batches:
         if not is_market_batch(p.get("config", {})):
@@ -377,7 +396,9 @@ def update_fill_check(store, snapshot, saved, batches):
         own = [o for o in saved if o["plan_id"] == p["id"]]
         if p["state"] in ("complete", "prepared") or not own:
             continue
-        ended = any(o["state"] in TERMINAL - {"filled"} for o in own)
+        ended = any(
+            o["state"] in TERMINAL and not executions.fully_filled(o) for o in own
+        )
         if ended and p["state"] not in ("stopped", "expired", "superseded"):
             set_state(
                 store,
@@ -439,7 +460,7 @@ def update_fill_check(store, snapshot, saved, batches):
         "counts": counts,
         "issues": issues,
         "status": "attention"
-        if issues or any(o["state"] in TERMINAL - {"filled"} for o in latest_orders)
+        if issues or (TERMINAL - {"filled"}).intersection(counts)
         else "checked",
     }
     if review := proposed_review(store, snapshot, saved, batches):
@@ -594,7 +615,7 @@ def _execute(store, p, broker, at):
         )
     own = orders(store, p["id"])
     known = {o["client_id"] for o in own}
-    validate_orders(p, cfg, snap, known)
+    validate_orders(p, cfg, snap, known, own)
     if store.is_live and not count:
         from .live import validate_batch
 
