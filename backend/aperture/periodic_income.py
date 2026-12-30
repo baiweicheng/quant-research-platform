@@ -446,6 +446,12 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
         dataset = replace(
             dataset, insider_research=load_extension(store, dataset.metadata)
         )
+    if recipe.get("requires_patient_holders"):
+        from .patient_holders_data import load_extension
+
+        dataset = replace(
+            dataset, patient_holders=load_extension(store, dataset.metadata)
+        )
     if recipe.get("requires_filing_signals"):
         from . import annual_signal_data, calendar
 

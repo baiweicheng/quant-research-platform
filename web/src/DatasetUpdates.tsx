@@ -138,6 +138,20 @@ export default function DatasetUpdates({
         ),
       );
     }
+    if (
+      afterArchive &&
+      (hadInput("patient_holders") ||
+        recipes.some((s) => s.requires_patient_holders))
+    ) {
+      options.push(
+        inputOption(
+          "patient-holders",
+          "patient-holder 13F inputs",
+          metadata?.patient_holders?.through,
+          "Add SEC Form 13F churn scores and CUSIP bridge for Patient Institutional Holders Enhanced Index.",
+        ),
+      );
+    }
   }
   options.push({
     action: "fundamentals",

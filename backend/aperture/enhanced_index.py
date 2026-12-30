@@ -8,12 +8,21 @@ from math import ceil, isfinite
 
 import numpy as np
 
-from . import calendar, dated_sectors, low_accrual, membership, research_data
+from . import (
+    calendar,
+    dated_sectors,
+    low_accrual,
+    membership,
+    patient_holders_data,
+    research_data,
+)
 from .domain import (
     ACCRUAL_FILTERED,
     DOWNSIDE_BETA_FILTERED,
+    DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
     ONE,
+    PATIENT_HOLDERS,
     VOLATILITY_FILTERED,
     ZERO,
     RankedStock,
@@ -24,6 +33,7 @@ from .domain import (
 from .signals import total_return_levels
 
 RETURN_SESSIONS = 252
+SEMICOV_SESSIONS = 504
 VOLUME_SESSIONS = 63
 MIN_DOLLAR_VOLUME = 20_000_000.0
 DROP_Q = 0.30
@@ -548,6 +558,8 @@ def require_inputs(dataset, end, identifier):
         and not dataset.accrual_history
     ):
         raise ResearchError(low_accrual.MISSING)
+    if identifier == PATIENT_HOLDERS:
+        patient_holders_data.require_inputs(dataset, end)
 
 
 class _Panel:
@@ -632,6 +644,11 @@ class FilteredIndex:
             if identifier == ACCRUAL_FILTERED
             else None
         )
+        self.patient_waves = (
+            patient_holders_data.merged_waves(dataset.patient_holders)
+            if identifier == PATIENT_HOLDERS
+            else None
+        )
         self.dataset = dataset
         self.panel = _Panel(dataset, identifier)
         self.issues = research_data.indexed_issues(dataset)
@@ -690,6 +707,30 @@ class FilteredIndex:
                 {s: {"daily_volatility": v} for s, v in volatility.items()},
                 {},
             )
+        if self.identifier == PATIENT_HOLDERS:
+            found = patient_holders_data.latest_wave(self.patient_waves or {}, day)
+            if found is None:
+                return {}, {}, {}
+            period, wave = found
+            wscores = wave["scores"]
+            avail = wave["avail"]
+            scores = {
+                s: float(wscores[s])
+                for s in symbols
+                if s in wscores and isfinite(float(wscores[s]))
+            }
+            return (
+                scores,
+                {
+                    s: {
+                        "holder_churn": -v,
+                        "period": period,
+                        "available": avail,
+                    }
+                    for s, v in scores.items()
+                },
+                {"f13_period": period, "f13_available": avail},
+            )
         scores, count = downside_beta_scores(returns, spy, symbols)
         return (
             scores,
@@ -707,12 +748,17 @@ class FilteredIndex:
             return f"High daily volatility ({-preference:.2%})"
         if self.identifier == ACCRUAL_FILTERED:
             return f"Low cash flow relative to earnings ({preference:.2%} of average assets)"
+        if self.identifier == PATIENT_HOLDERS:
+            return f"High institutional holder churn ({-preference:.1%})"
         return f"High downside beta ({-preference:.2f})"
 
     def decision(self, day: date, policy, previous: dict[str, Decimal], *, held=None):
         p = self.variation or {}
-        lookback = int(p.get("lookback", RETURN_SESSIONS))
-        sig_lookback = int(p.get("sig_lookback", RETURN_SESSIONS))
+        base_sessions = (
+            SEMICOV_SESSIONS if self.identifier == DOWNSIDE_SEMICOV else RETURN_SESSIONS
+        )
+        lookback = int(p.get("lookback", base_sessions))
+        sig_lookback = int(p.get("sig_lookback", base_sessions))
         liq_win = int(p.get("liq_win", VOLUME_SESSIONS))
         liq_floor = float(p.get("liq_floor", MIN_DOLLAR_VOLUME))
         kappa = float(p.get("kappa", KAPPA))
@@ -781,7 +827,10 @@ class FilteredIndex:
             r_slc = self.panel.ret[idx - lookback + 1 : idx + 1, j]
             if len(r_slc) != lookback or not np.isfinite(r_slc).all():
                 excluded.append(
-                    {"symbol": s, "reason": "Incomplete 252-session returns"}
+                    {
+                        "symbol": s,
+                        "reason": f"Incomplete {lookback}-session returns",
+                    }
                 )
                 continue
             assessed += 1
@@ -808,28 +857,42 @@ class FilteredIndex:
         sig_cols = [self.panel.sym_idx[s] for s in usable_mkt]
         ret_sig = self.panel.ret[sig_i0 : idx + 1, :][:, sig_cols]
         spy_sig = self.panel.spy_ret[sig_i0 : idx + 1]
-        raw_sig, evidence, diagnostics = self._scores(
-            day, labels, usable_mkt, ret_sig, spy_sig
-        )
-        usable_sig = []
-        for s in usable_mkt:
-            if s not in raw_sig or not isfinite(raw_sig[s]):
-                excluded.append(
-                    {
-                        "symbol": s,
-                        "reason": "Missing or stale annual filing"
-                        if self.reports is not None
-                        else "Missing return signal",
-                    }
+        if self.identifier == DOWNSIDE_SEMICOV:
+            # No sector exclusion screen: fit covariance tracker across all deduplicated
+            # issuers strictly on negative-SPY sessions within the 504-session window.
+            raw_sig, evidence, diagnostics = self._scores(
+                day, labels, usable_mkt, ret_sig, spy_sig
+            )
+            if usable_mkt and not all(s in raw_sig for s in usable_mkt):
+                raise ResearchError(
+                    f"{self.name} needs at least {MIN_NEGATIVE_SESSIONS} negative SPY sessions with non-zero variance."
                 )
-            else:
-                usable_sig.append(s)
+            usable_sig = list(usable_mkt)
+        else:
+            raw_sig, evidence, diagnostics = self._scores(
+                day, labels, usable_mkt, ret_sig, spy_sig
+            )
+            usable_sig = []
+            for s in usable_mkt:
+                if s not in raw_sig or not isfinite(raw_sig[s]):
+                    reason = (
+                        "Missing or stale annual filing"
+                        if self.reports is not None
+                        else "Missing or stale Form 13F churn score"
+                        if self.patient_waves is not None
+                        else "Missing return signal"
+                    )
+                    excluded.append({"symbol": s, "reason": reason})
+                else:
+                    usable_sig.append(s)
         if self.identifier != DOWNSIDE_BETA_FILTERED:
             assessed = len(usable_sig)
         if not universe or assessed * 100 < 95 * len(universe):
             hint = (
                 " Check original annual SEC filings."
                 if self.reports is not None
+                else " Refresh patient-holder 13F inputs in Data."
+                if self.patient_waves is not None
                 else ""
             )
             raise ResearchError(
@@ -850,9 +913,19 @@ class FilteredIndex:
         inc_syms = set(previous.keys())
         dedup_syms, mc_drop = dedup_by_cik(usable_sig, labels, adv, inc_syms)
         sec_map = {s: labels[s][0] for s in dedup_syms}
-        pool_syms, sec_info = apply_sector_negative_screen(
-            dedup_syms, raw_sig, sec_map, drop_q=drop_q, min_sector_n=MIN_SECTOR_N
-        )
+        if self.identifier == DOWNSIDE_SEMICOV:
+            pool_syms = dedup_syms
+            by_sec_cnt: dict[str, int] = defaultdict(int)
+            for s in dedup_syms:
+                by_sec_cnt[sec_map[s]] += 1
+            sec_info = {
+                sec: {"total": n, "dropped": 0, "kept": n}
+                for sec, n in by_sec_cnt.items()
+            }
+        else:
+            pool_syms, sec_info = apply_sector_negative_screen(
+                dedup_syms, raw_sig, sec_map, drop_q=drop_q, min_sector_n=MIN_SECTOR_N
+            )
         if len(pool_syms) < policy.positions:
             raise ResearchError(
                 f"{self.name} needs at least {policy.positions} eligible issuers after screening."
@@ -862,6 +935,14 @@ class FilteredIndex:
         cols = [self.panel.sym_idx[s] for s in pool_syms]
         ret_qp = self.panel.ret[idx - lookback + 1 : idx + 1, :][:, cols]
         spy_qp = self.panel.spy_ret[idx - lookback + 1 : idx + 1]
+        if self.identifier == DOWNSIDE_SEMICOV:
+            neg_mask = spy_qp < 0.0
+            if int(neg_mask.sum()) < MIN_NEGATIVE_SESSIONS:
+                raise ResearchError(
+                    f"{self.name} needs at least {MIN_NEGATIVE_SESSIONS} negative SPY sessions."
+                )
+            ret_qp = ret_qp[neg_mask]
+            spy_qp = spy_qp[neg_mask]
         pool_secs = [labels[s][0] for s in pool_syms]
         pool_sec_map = {s: labels[s][0] for s in pool_syms}
 
@@ -951,8 +1032,11 @@ class FilteredIndex:
             if self.panel.days[0] <= date(2018, 1, 1)
             else self.panel.days[0]
         )
+        base_sessions = (
+            SEMICOV_SESSIONS if self.identifier == DOWNSIDE_SEMICOV else RETURN_SESSIONS
+        )
         for day in calendar.weekly_review_sessions(
-            self.panel.days, latest_day, RETURN_SESSIONS + 1
+            self.panel.days, latest_day, base_sessions + 1
         ):
             if day >= start_floor and calendar.is_week_end(day):
                 step = self.decision(day, policy, previous)
@@ -962,6 +1046,6 @@ class FilteredIndex:
                 reviewed = day
         if proposal is None or reviewed is None:
             raise ResearchError(
-                f"{self.name} needs a completed week with {RETURN_SESSIONS} prior sessions."
+                f"{self.name} needs a completed week with {base_sessions} prior sessions."
             )
         return reviewed, proposal

@@ -484,6 +484,7 @@ function DataPage({ state }: { state: State }) {
         "dated_sector_update",
         "annual_signal_update",
         "insider_research_update",
+        "patient_holders_update",
       ].includes(job.kind) &&
       (job.state === "queued" || job.state === "running"),
   );
@@ -1095,6 +1096,7 @@ function ActivityPage({
                     dated_sector_update: "Update dated sectors",
                     annual_signal_update: "Update annual filing signals",
                     insider_research_update: "Update insider research inputs",
+                    patient_holders_update: "Update patient-holder 13F inputs",
                     backtest: "Run backtest",
                     review: "Prepare allocation review",
                     validation: "Evaluate frozen research protocol",

@@ -371,6 +371,21 @@ def create_app(
             )
         return store.enqueue("insider_research_update", {"dataset_id": identifier})
 
+    @app.post("/api/datasets/{identifier}/patient-holders", status_code=202)
+    def add_patient_holders(identifier: str):
+        from .dated_sectors import historical_market
+
+        body = next((d for d in store.datasets() if d["id"] == identifier), None)
+        if (
+            body is None
+            or body["kind"] != "imported"
+            or not historical_market(body.get("metadata", {}))
+        ):
+            raise ResearchError(
+                "Choose an available historical S&P 500 Research snapshot."
+            )
+        return store.enqueue("patient_holders_update", {"dataset_id": identifier})
+
     @app.get("/api/research/protocols")
     def research_protocols():
         from .experiments import history, protocols
@@ -662,6 +677,7 @@ def create_app(
                 dated_sectors,
                 fundamental_momentum_quality,
                 insider_data,
+                patient_holders_data,
                 price_volume_strategies,
                 reference_signals,
                 sector_balanced_index_sampling,
@@ -685,6 +701,8 @@ def create_app(
                 source = price_volume_strategies
             elif recipe.get("requires_insider_research"):
                 source = insider_data
+            elif recipe.get("requires_patient_holders"):
+                source = patient_holders_data
             elif recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
                 source = sector_balanced_index_sampling
             elif recipe.get("requires_cashflow_facts"):

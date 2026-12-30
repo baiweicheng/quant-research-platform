@@ -130,15 +130,29 @@ function evidence(
   const sector =
     p.targets.find((x) => x.symbol === symbol)?.sector ??
     prior?.targets.find((x) => x.symbol === symbol)?.sector;
-  if (p.strategy.id === "downside_beta_filtered_index") {
+  const downsideSemicov = p.strategy.id === "downside_semicov_index";
+  if (p.strategy.id === "downside_beta_filtered_index" || downsideSemicov) {
     const beta = p.signals?.find((x) => x.symbol === symbol)?.components
       ?.downside_beta;
     return (
       (sector ?? "Sector") +
       " · " +
       (exit || beta == null
-        ? "Outside the downside-beta filtered tracking portfolio"
+        ? downsideSemicov
+          ? "Outside the downside semi-covariance tracking portfolio"
+          : "Outside the downside-beta filtered tracking portfolio"
         : "Trailing downside beta " + Number(beta).toFixed(2))
+    );
+  }
+  if (p.strategy.id === "patient_holders_index") {
+    const churn = p.signals?.find((x) => x.symbol === symbol)?.components
+      ?.holder_churn;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit || churn == null
+        ? "Outside the new tracking sample"
+        : "Institutional holder churn " + percent(churn))
     );
   }
   const shortfall = p.strategy.id === "expected_shortfall_filtered_index";

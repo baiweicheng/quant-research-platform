@@ -446,12 +446,16 @@ export function SignalAudit({
   const volatility = strategyId === "volatility_filtered_index";
   const accrualIndex = strategyId === "low_accrual_enhanced_index";
   const downsideBeta = strategyId === "downside_beta_filtered_index";
+  const downsideSemicov = strategyId === "downside_semicov_index";
+  const patientHolders = strategyId === "patient_holders_index";
   const available =
     lowAccrual ||
     shortfall ||
     volatility ||
     accrualIndex ||
     downsideBeta ||
+    downsideSemicov ||
+    patientHolders ||
     fundamental ||
     marketCapture ||
     pullbackRotation ||
@@ -480,14 +484,24 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
-  if (downsideBeta || shortfall || volatility || accrualIndex) {
+  if (
+    downsideBeta ||
+    downsideSemicov ||
+    patientHolders ||
+    shortfall ||
+    volatility ||
+    accrualIndex
+  ) {
+    const showDownside = downsideBeta || downsideSemicov;
     const metric = shortfall
       ? "Expected shortfall"
       : volatility
         ? "Daily volatility"
         : accrualIndex
           ? "Accrual score"
-          : "Downside beta";
+          : patientHolders
+            ? "Holder churn"
+            : "Downside beta";
     const coverage = decision.factor_coverage;
     const body = (
       <>
@@ -506,19 +520,27 @@ export function SignalAudit({
             </select>
           </label>
           <p className="field-hint">
-            {shortfall
-              ? "Expected shortfall is the average loss on each stock’s 13 worst days in the last 252 sessions. The highest losses are excluded."
-              : accrualIndex
-                ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
-                : "The highest values over the last 252 sessions are excluded."}{" "}
-            Each sector with four or more issuers loses 30%, rounded down. The
-            optimizer weights the remaining stocks to track SPY while limiting
-            turnover.
+            {downsideSemicov
+              ? "Fits the zero-alpha Ledoit-Wolf (2004) enhanced-index tracker across all liquid CIK-deduplicated issuers using only negative-SPY sessions over the last 504 trading days. No sector exclusion screen is applied; downside beta is shown for context."
+              : patientHolders
+                ? "Holder churn is the share-weighted trailing Gaspar-Massa-Matos (2005) portfolio churn rate (up to four quarters) among active Form 13F managers holding 20–500 securities, available 48 days after quarter end. The highest-churn issuers are excluded. Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover."
+                : `${
+                    shortfall
+                      ? "Expected shortfall is the average loss on each stock’s 13 worst days in the last 252 sessions. The highest losses are excluded."
+                      : accrualIndex
+                        ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
+                        : "The highest values over the last 252 sessions are excluded."
+                  } Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover.`}
             {coverage?.assessed != null &&
-              ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} retained after sector screens, ${coverage.dropped_count} excluded).`}
+              (downsideSemicov
+                ? ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} deduplicated issuers, ${coverage.dropped_count} excluded).`
+                : ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} retained after sector screens, ${coverage.dropped_count} excluded).`)}
             {downsideBeta &&
               coverage?.pred_te != null &&
               ` Predicted tracking error ${(Number(coverage.pred_te) * 100).toFixed(2)}%, shrinkage ${(Number(coverage.lw_delta) * 100).toFixed(1)}%.`}
+            {downsideSemicov &&
+              coverage?.lw_delta != null &&
+              ` Ledoit-Wolf shrinkage ${(Number(coverage.lw_delta) * 100).toFixed(1)}%.`}
           </p>
           {details.error && <Notice error>{details.error.message}</Notice>}
           {details.isFetching && <p>Loading saved decision inputs…</p>}
@@ -531,8 +553,14 @@ export function SignalAudit({
                 <th>Sector</th>
                 <th>{metric}</th>
                 <th>Sector rank</th>
-                {downsideBeta && <th>SPY down days</th>}
+                {showDownside && <th>SPY down days</th>}
                 <th>Target weight</th>
+                {patientHolders && (
+                  <>
+                    <th>13F period</th>
+                    <th>Available</th>
+                  </>
+                )}
                 {accrualIndex && (
                   <>
                     <th>Operating cash flow</th>
@@ -552,15 +580,21 @@ export function SignalAudit({
                     <td>{symbol}</td>
                     <td>{sector}</td>
                     <td>
-                      {downsideBeta
+                      {showDownside
                         ? Number(c.downside_beta).toFixed(3)
                         : percent(score)}
                     </td>
                     <td>
                       {c.sector_rank} / {c.sector_count}
                     </td>
-                    {downsideBeta && <td>{c.downside_sessions}</td>}
+                    {showDownside && <td>{c.downside_sessions}</td>}
                     <td>{percent(Number(c.target_weight ?? 0))}</td>
+                    {patientHolders && (
+                      <>
+                        <td>{c.period}</td>
+                        <td>{c.available}</td>
+                      </>
+                    )}
                     {accrualIndex && (
                       <>
                         <td>{money(Number(c.operating_cash_flow))}</td>

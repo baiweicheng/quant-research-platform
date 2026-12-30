@@ -101,6 +101,8 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
             "volatility_filtered_index",
             "low_accrual_enhanced_index",
             "expected_shortfall_filtered_index",
+            "downside_semicov_index",
+            "patient_holders_index",
         ]
         registry = client.get("/api/research/protocols").json()
         assert not registry["protocols"]

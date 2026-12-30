@@ -205,7 +205,9 @@ export default function Validation({ state }: { state: State }) {
   const enhancedIndex =
     strategy?.requires_accruals ||
     strategy?.id === "volatility_filtered_index" ||
-    strategy?.id === "expected_shortfall_filtered_index";
+    strategy?.id === "expected_shortfall_filtered_index" ||
+    strategy?.id === "downside_semicov_index" ||
+    strategy?.id === "patient_holders_index";
   const fixedInputs = strategy?.validation_inputs;
   const [stress, setStress] = useState(false);
   const canStress = !!fixedInputs && strategy?.robustness_available !== false;

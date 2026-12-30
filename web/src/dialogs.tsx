@@ -83,6 +83,9 @@ export function TaskDialog({
     (s) => s.backtest_inputs && selectedStrategies.includes(s.id),
   );
   const needsInsider = datedStrategies.some((s) => s.requires_insider_research);
+  const needsPatientHolders = datedStrategies.some(
+    (s) => s.requires_patient_holders,
+  );
   const needsFiledShares = datedStrategies.some((s) => s.requires_filed_shares);
   const needsCashflowFacts = datedStrategies.some(
     (s) => s.requires_cashflow_facts,
@@ -125,7 +128,9 @@ export function TaskDialog({
   const enhancedIndex =
     accrualIndex ||
     selectedStrategies.includes("volatility_filtered_index") ||
-    selectedStrategies.includes("expected_shortfall_filtered_index");
+    selectedStrategies.includes("expected_shortfall_filtered_index") ||
+    selectedStrategies.includes("downside_semicov_index") ||
+    selectedStrategies.includes("patient_holders_index");
   const [chosenStart, setStart] = useState<string>();
   const warmStart = dataset ? afterWarmup(dataset.start, dataset.end) : "";
   const start =
@@ -410,6 +415,13 @@ export function TaskDialog({
             {dataset.metadata?.insider_research?.through
               ? `Insider research inputs cover through ${dataset.metadata.insider_research.through}. Use an end date within that coverage.`
               : "For Recent Insider Investment from January 2024 onward, use Add insider research inputs in Data, then select the resulting Research snapshot."}
+          </Notice>
+        )}
+        {dataset?.kind === "imported" && needsPatientHolders && (
+          <Notice>
+            {dataset.metadata?.patient_holders?.through
+              ? `Patient-holder 13F inputs cover through ${dataset.metadata.patient_holders.through}. Use an end date within that coverage.`
+              : "For Patient Institutional Holders Enhanced Index from January 2024 onward, use Add patient-holder 13F inputs in Data, then select the resulting Research snapshot."}
           </Notice>
         )}
         {dataset?.kind === "imported" && !datedOnly && (

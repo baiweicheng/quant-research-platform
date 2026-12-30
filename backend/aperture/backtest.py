@@ -13,6 +13,7 @@ from . import (
     fundamental_momentum_quality,
     insider_data,
     low_accrual,
+    patient_holders_data,
     price_volume_strategies,
     reference_signals,
     sector_balanced_index_sampling,
@@ -357,6 +358,8 @@ def run(
         )
     if recipe.get("requires_insider_research"):
         notes.add(insider_data.NOTE)
+    if recipe.get("requires_patient_holders"):
+        notes.add(patient_holders_data.NOTE)
     notes.add(coverage_audit["price_window_policy"])
     if identifier in {"quality_value", "value_momentum"}:
         from .eps_policy import VERSION as current_eps_policy

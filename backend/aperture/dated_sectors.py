@@ -336,12 +336,17 @@ def _attach(store, identifier, progress, client, refresh):
             return summary
     if current and current.get("sha256") != digest:
         # These inputs were prepared against a different dated issuer archive.
-        from . import annual_signal_data, insider_data
+        from . import annual_signal_data, insider_data, patient_holders_data
 
         metadata = {
             key: value
             for key, value in metadata.items()
-            if key not in {annual_signal_data.PROVIDER, insider_data.PROVIDER}
+            if key
+            not in {
+                annual_signal_data.PROVIDER,
+                insider_data.PROVIDER,
+                patient_holders_data.PROVIDER,
+            }
         }
     source_identity = json.dumps(
         {

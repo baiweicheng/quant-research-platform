@@ -143,6 +143,22 @@ def execute(store: Store, job: dict):
             },
         )
         return
+    if job["kind"] == "patient_holders_update":
+        from .patient_holders_data import PROVIDER, SEED_END, attach
+
+        saved = attach(store, payload["dataset_id"], update, refresh=True)
+        through = (
+            saved.get("metadata", {}).get(PROVIDER, {}).get("through", str(SEED_END))
+        )
+        store.finish(
+            job,
+            {
+                "dataset_id": saved["id"],
+                "dataset_name": saved["name"],
+                "completion_message": f"Patient-holder 13F inputs ready through {min(through, saved['end'])}. Select this snapshot for Patient Institutional Holders Enhanced Index.",
+            },
+        )
+        return
     if job["kind"] == "fundamentals":
         from .fundamentals import attach
         from .sectors import attach as attach_sectors

@@ -144,6 +144,7 @@ class Dataset:
     )
     dated_sector_history: tuple[dict, ...] | None = field(default=None, repr=False)
     insider_research: dict | None = field(default=None, repr=False)
+    patient_holders: dict | None = field(default=None, repr=False)
     accrual_history: dict | None = field(default=None, repr=False)
     filed_share_history: dict | None = field(default=None, repr=False)
     sec_cashflow_facts: dict | None = field(default=None, repr=False)
@@ -331,7 +332,17 @@ LOW_ACCRUAL = "low_accrual_sector_sampler"
 VOLATILITY_FILTERED = "volatility_filtered_index"
 ACCRUAL_FILTERED = "low_accrual_enhanced_index"
 EXPECTED_SHORTFALL = "expected_shortfall_filtered_index"
-ENHANCED_INDEX_IDS = frozenset({VOLATILITY_FILTERED, ACCRUAL_FILTERED, EXPECTED_SHORTFALL})
+DOWNSIDE_SEMICOV = "downside_semicov_index"
+PATIENT_HOLDERS = "patient_holders_index"
+ENHANCED_INDEX_IDS = frozenset(
+    {
+        VOLATILITY_FILTERED,
+        ACCRUAL_FILTERED,
+        EXPECTED_SHORTFALL,
+        DOWNSIDE_SEMICOV,
+        PATIENT_HOLDERS,
+    }
+)
 
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
@@ -883,6 +894,7 @@ STRATEGIES = [
             "implemented": True,
             "requires_dated_sectors": True,
             "requires_accruals": identifier == ACCRUAL_FILTERED,
+            "requires_patient_holders": identifier == PATIENT_HOLDERS,
             "frequency": "weekly",
             "calendar_year_comparison": True,
             "fixed_construction": True,
@@ -917,6 +929,24 @@ STRATEGIES = [
                 "Average each stock's 13 worst daily total returns over 252 sessions. In sectors with at least four issuers, exclude the lowest 30%, rounded down.",
                 "No SEC statements required.",
                 "Severe losses can reverse quickly. Removing Apple and Microsoft reduced the 2019-2023 chained lead over SPY to 0.41 percentage points a year.",
+            ),
+            (
+                DOWNSIDE_SEMICOV,
+                "Downside Semi-Covariance Enhanced Index",
+                "Technical",
+                "Track SPY with up to 20 stocks by fitting the covariance tracker solely on negative-SPY trading days.",
+                "Over 504 daily total-return sessions (requiring at least 20 negative-SPY days), filter to sessions where SPY fell and solve the zero-alpha Ledoit-Wolf (2004) enhanced-index QP across all liquid CIK-deduplicated S&P 500 issuers with no sector exclusion screen.",
+                "No SEC statements required. Requires 504 prior trading sessions.",
+                "Can lag strong low-volatility rebounds (2019 trailed SPY by 4.20 points). Extending the lookback 15% longer (580 sessions) lowered the 2019-2023 chained lead to 1.48 points with 9.80% relative drawdown.",
+            ),
+            (
+                PATIENT_HOLDERS,
+                "Patient Institutional Holders Enhanced Index",
+                "Technical + fundamental",
+                "Track SPY after excluding the 30% of issuers in each sector with the highest institutional shareholder turnover.",
+                "Using SEC Form 13F filings available 48 days after quarter end, compute Gaspar-Massa-Matos (2005) trailing portfolio churn rates (up to four quarters) for active managers holding 20-500 securities. Average churn weighted by shares held, exclude the highest-churn 30% in each sector with at least four issuers, then run the 252-session Ledoit-Wolf tracker.",
+                "SEC Form 13F institutional holdings and CUSIP bridge (bundled through 2023; Add patient-holder inputs or Update dataset in Data for 2024 onward).",
+                "48-day reporting lag can trail fast exits. Higher turnover (~192%/yr) raised 5-year Higher-cost drag and same-session proceeds reliance (43/60 rebalances). Removing Apple and Microsoft reduced the 2019-2023 chained lead to 0.64 points.",
             ),
         )
     ],
@@ -1190,6 +1220,8 @@ STRATEGY_RELEASE_ORDER = (
     VOLATILITY_FILTERED,
     ACCRUAL_FILTERED,
     EXPECTED_SHORTFALL,
+    DOWNSIDE_SEMICOV,
+    PATIENT_HOLDERS,
 )
 
 

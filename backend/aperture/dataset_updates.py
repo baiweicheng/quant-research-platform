@@ -6,7 +6,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 from functools import partial
 
-from . import annual_signal_data, calendar, dated_sectors, insider_data, membership
+from . import (
+    annual_signal_data,
+    calendar,
+    dated_sectors,
+    insider_data,
+    membership,
+    patient_holders_data,
+)
 from .domain import ARCHIVED_STRATEGIES, STRATEGIES, ResearchError
 from .providers import Provider, download_market
 from .snapshots import family
@@ -18,6 +25,7 @@ RESEARCH_INPUTS = (
     ("Dated sectors", "requires_dated_sectors", dated_sectors),
     ("Annual filing signals", "requires_filing_signals", annual_signal_data),
     ("Insider research inputs", "requires_insider_research", insider_data),
+    ("Patient-holder 13F inputs", "requires_patient_holders", patient_holders_data),
 )
 
 

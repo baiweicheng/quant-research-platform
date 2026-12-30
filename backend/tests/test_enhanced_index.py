@@ -11,7 +11,9 @@ from aperture import calendar, dated_sectors
 from aperture.api import create_app
 from aperture.domain import (
     DOWNSIDE_BETA_FILTERED,
+    DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
+    PATIENT_HOLDERS,
     VOLATILITY_FILTERED,
     Bar,
     Dataset,
@@ -46,7 +48,7 @@ def _save_fictional_36(store):
     for i, sym in enumerate(names):
         labels[sym] = [sectors_list[i // 4], f"{9000000 + i:010d}"]
     archive = json.dumps(
-        [{"revid": 1, "timestamp": "2024-01-04T18:00:00+00:00", "rows": labels}]
+        [{"revid": 1, "timestamp": "2021-10-01T18:00:00+00:00", "rows": labels}]
     ).encode()
     spy_r = rng.normal(0.0004, 0.011, len(dates))
     bars = {}
@@ -266,3 +268,220 @@ def test_fictional_backtest_weekly_review_and_guards(
         assert process_one(store)
         job = next(j for j in store.jobs() if j["id"] == response.json()["id"])
         assert job["state"] == "complete", job["message"]
+
+
+def test_downside_semicov_no_screen_504_sessions_and_guard(tmp_path):
+    store = Store(tmp_path / "semicov.sqlite")
+    rng = np.random.default_rng(2026)
+    dates = calendar.sessions(date(2021, 11, 1), END)
+    sectors_list = sorted(dated_sectors.WIKI_SECTORS)[:9]
+    names = [f"SC{s_i}{k}" for s_i in range(9) for k in range(4)]
+    labels = {
+        sym: [sectors_list[i // 4], f"{8100000 + i:010d}"]
+        for i, sym in enumerate(names)
+    }
+    archive = json.dumps(
+        [{"revid": 1, "timestamp": "2021-10-01T18:00:00+00:00", "rows": labels}]
+    ).encode()
+    spy_r = rng.normal(0.0004, 0.011, len(dates))
+    bars = {}
+    for idx, sym in enumerate([*names, "SPY"]):
+        rets = (
+            spy_r
+            if sym == "SPY"
+            else np.where(spy_r < 0, (0.7 + 0.3 * (idx % 4)) * spy_r, spy_r)
+            + rng.normal(0.0, 0.007, len(dates))
+        )
+        px = 100.0
+        rows = []
+        for j, day in enumerate(dates):
+            if j > 0:
+                px = max(5.0, px * (1.0 + float(rets[j])))
+            c = Decimal(f"{px:.2f}")
+            rows.append(
+                Bar(
+                    sym,
+                    day,
+                    c,
+                    c,
+                    c,
+                    c,
+                    1_000_000,
+                    available_at=calendar.available_time(day),
+                )
+            )
+        bars[sym] = tuple(rows)
+    import hashlib
+
+    sec_obs = store.observe(
+        dated_sectors.PROVIDER, "https://example.invalid/s4", archive
+    )
+    ds = Dataset(
+        id="fictional-s4",
+        name="Fictional S4",
+        kind="imported",
+        revision=0,
+        bars=bars,
+        sectors={s: labels[s][0] for s in names},
+        source="fictional",
+        digest="fictional-s4",
+        metadata={
+            "membership": {
+                "kind": "historical",
+                "coverage_start": str(dates[0]),
+                "coverage_end": str(END),
+                "rosters": [{"effective": str(dates[0]), "symbols": names}],
+                "additional_symbols": [],
+            },
+            dated_sectors.PROVIDER: {
+                "observation_id": sec_obs,
+                "sha256": hashlib.sha256(archive).hexdigest(),
+                "version": dated_sectors.VERSION,
+                "through": str(END),
+            },
+        },
+    )
+    store.save_dataset(ds, b"fictional-s4", [])
+    recipe = strategy(DOWNSIDE_SEMICOV)
+    assert recipe["research_only"] is True
+    assert recipe["category"] == "Technical"
+    assert not recipe.get("paper_enabled") and not recipe.get("live_enabled")
+
+    data = research_dataset(store, ds.id, recipe, end=END)
+    model = FilteredIndex(data, DOWNSIDE_SEMICOV)
+    policy = backtest_policy("higher")
+    ranks, excluded, weights, _, audit = model.decision(START, policy, {})
+    assert audit["dropped_count"] == 0
+    assert audit["screened_pool"] == audit["dedup_issuers"] == 36
+    assert len(excluded) == 0
+    assert len(weights) == 20 and max(weights.values()) <= policy.max_weight
+    assert all(
+        "downside_beta" in r.components and r.components["sector_dropped"] == 0
+        for r in ranks
+    )
+    assert audit["pred_te"] >= 0.0 and 0.0 <= audit["lw_delta"] <= 1.0
+
+    # Short history (<504 sessions) raises clean error
+    short = replace(
+        data,
+        bars={
+            s: tuple(r for r in rows if r.session >= date(2022, 6, 1))
+            for s, rows in data.bars.items()
+        },
+    )
+    with pytest.raises(ResearchError, match="504 earlier trading sessions"):
+        FilteredIndex(short, DOWNSIDE_SEMICOV).decision(START, policy, {})
+
+    # Zero negative SPY days raises clean error (no KeyError)
+    flat_spy = tuple(
+        replace(
+            b,
+            open=Decimal(100),
+            high=Decimal(100),
+            low=Decimal(100),
+            close=Decimal(100),
+        )
+        for b in data.bars["SPY"]
+    )
+    with pytest.raises(ResearchError, match="negative SPY sessions"):
+        FilteredIndex(
+            replace(data, bars={**data.bars, "SPY": flat_spy}), DOWNSIDE_SEMICOV
+        ).decision(START, policy, {})
+
+    day, proposal = model.weekly_review(END, policy)
+    assert day == END and len(proposal[2]) == 20
+
+
+def test_patient_holders_index_screen_and_missing_coverage(tmp_path):
+    store = Store(tmp_path / "w1.sqlite")
+    saved = _save_fictional_36(store)
+    names = sorted(s for s in saved.bars if s != "SPY")
+    churn_scores = {sym: -0.05 * (i % 4 + 1) for i, sym in enumerate(names)}
+    waves = {"2023-12-31": {"avail": "2024-02-17", "scores": churn_scores}}
+    # Provide an earlier wave for START=2024-01-05 (2023-09-30 -> avail 2023-11-17)
+    waves["2023-09-30"] = {"avail": "2023-11-17", "scores": churn_scores}
+    raw_ext = json.dumps(
+        {"version": "sec-13f-patient-churn-v1", "waves": waves},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    import hashlib
+
+    from aperture import patient_holders_data
+
+    obs = store.observe(patient_holders_data.PROVIDER, "snapshot:test", raw_ext)
+    with store.connect() as db:
+        from aperture.store import decode
+
+        sectors = decode(
+            db.execute("SELECT body FROM datasets WHERE id=?", (saved.id,)).fetchone()[
+                0
+            ]
+        )["sectors"]
+    meta = {
+        **saved.metadata,
+        patient_holders_data.PROVIDER: {
+            "version": patient_holders_data.VERSION,
+            "through": str(END),
+            "observation_id": obs,
+            "sha256": hashlib.sha256(raw_ext).hexdigest(),
+            "wave_count": len(waves),
+            "source": "synthetic",
+        },
+    }
+    snap = store.save_metadata_snapshot(
+        saved.id, "w1-snap", sectors, meta, b"w1-snap", "test"
+    )
+    recipe = strategy(PATIENT_HOLDERS)
+    assert recipe["research_only"] is True
+    assert recipe["category"] == "Technical + fundamental"
+    assert recipe["requires_patient_holders"] is True
+
+    data = research_dataset(store, snap["id"], recipe, end=END)
+    model = FilteredIndex(data, PATIENT_HOLDERS)
+    policy = backtest_policy("higher")
+    w1_start = date(2024, 2, 23)
+    ranks, excluded, weights, _, audit = model.decision(w1_start, policy, {})
+    assert len(weights) == 20
+    assert audit["dropped_count"] == 9 and audit["screened_pool"] == 27
+    assert audit["f13_period"] == "2023-12-31"
+    assert audit["f13_available"] == "2024-02-17"
+    assert all(
+        r.components["holder_churn"]
+        == pytest.approx(0.05 * (names.index(r.symbol) % 4 + 1))
+        for r in ranks
+    )
+    assert all(r.components["holder_churn"] < 0.20 for r in ranks)
+    assert len(excluded) == 9 and all("holder churn" in e["reason"] for e in excluded)
+
+    # Check weekly review uses latest available 13F wave (2023-12-31 on 2024-03-22)
+    review_data = replace(
+        data,
+        bars={
+            s: tuple(r for r in rows if r.session >= date(2023, 2, 21))
+            for s, rows in data.bars.items()
+        },
+    )
+    day, proposal = FilteredIndex(review_data, PATIENT_HOLDERS).weekly_review(
+        END, policy
+    )
+    assert day == END and proposal[4]["f13_period"] == "2023-12-31"
+
+    # Drop 13F scores for 2 stocks -> 34/36 < 95% -> ResearchError
+    sparse_scores = {
+        s: v for i, (s, v) in enumerate(sorted(churn_scores.items())) if i >= 2
+    }
+    sparse_model = FilteredIndex(
+        replace(
+            data,
+            patient_holders={
+                "version": patient_holders_data.VERSION,
+                "waves": {
+                    "2023-12-31": {"avail": "2024-02-17", "scores": sparse_scores}
+                },
+            },
+        ),
+        PATIENT_HOLDERS,
+    )
+    with pytest.raises(ResearchError, match="At least 95% is required"):
+        sparse_model.decision(w1_start, policy, {})

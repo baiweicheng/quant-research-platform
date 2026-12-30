@@ -369,3 +369,30 @@ it("offers the original filing refresh on a historical snapshot ending in 2023",
     ),
   );
 });
+
+it("offers patient-holder 13F inputs after 2023 and calls its refresh endpoint", async () => {
+  const fetcher = setup([sec, price], false, [
+    {
+      id: "patient_holders_index",
+      name: "Patient Institutional Holders Enhanced Index",
+      version: "1.0.0",
+      category: "Technical + fundamental",
+      description: "Fixture",
+      inputs: "Fixture",
+      risk: "Fixture",
+      implemented: true,
+      requires_dated_sectors: true,
+      requires_patient_holders: true,
+    },
+  ]);
+  await userEvent.click(screen.getByText("More refresh options"));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Add patient-holder 13F inputs" }),
+  );
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/datasets/sec/patient-holders",
+      expect.anything(),
+    ),
+  );
+});

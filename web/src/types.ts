@@ -30,6 +30,7 @@ export type Strategy = {
   requires_filed_shares?: boolean;
   requires_cashflow_facts?: boolean;
   requires_insider_research?: boolean;
+  requires_patient_holders?: boolean;
   price_warmup_sessions?: number;
   frequency?: "monthly" | "weekly" | "daily";
   variant_of?: string;
@@ -68,6 +69,7 @@ export type Signal = {
   components: {
     daily_volatility?: number;
     expected_shortfall?: number;
+    holder_churn?: number;
     downside_beta?: number;
     downside_sessions?: number;
     sector_rank?: number;
@@ -262,6 +264,10 @@ export type Dataset = {
       through: string;
       form4_count: number;
       share_count: number;
+    };
+    patient_holders?: {
+      through: string;
+      wave_count: number;
     };
     provider?: string;
     feed?: string;
