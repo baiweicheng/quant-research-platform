@@ -123,7 +123,9 @@ export function TaskDialog({
     dataset?.metadata?.fundamentals?.eps_policy !== "structured-eps-v2";
   const accrualIndex = datedStrategies.some((s) => s.requires_accruals);
   const enhancedIndex =
-    accrualIndex || selectedStrategies.includes("volatility_filtered_index");
+    accrualIndex ||
+    selectedStrategies.includes("volatility_filtered_index") ||
+    selectedStrategies.includes("expected_shortfall_filtered_index");
   const [chosenStart, setStart] = useState<string>();
   const warmStart = dataset ? afterWarmup(dataset.start, dataset.end) : "";
   const start =

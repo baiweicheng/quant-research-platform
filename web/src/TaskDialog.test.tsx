@@ -339,6 +339,10 @@ it("explains dated sectors and SEC financial data requirements for cash-flow str
 });
 
 it.each([
+  [
+    "expected_shortfall_filtered_index",
+    "Expected Shortfall Filtered Enhanced Index",
+  ],
   ["volatility_filtered_index", "Volatility-Filtered Enhanced Index"],
   ["low_accrual_enhanced_index", "Low-Accrual Enhanced Index"],
 ])(

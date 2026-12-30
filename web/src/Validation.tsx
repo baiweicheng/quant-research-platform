@@ -203,7 +203,9 @@ export default function Validation({ state }: { state: State }) {
     validationStrategies.find((s) => s.id === requestedStrategy) ??
     validationStrategies[0];
   const enhancedIndex =
-    strategy?.requires_accruals || strategy?.id === "volatility_filtered_index";
+    strategy?.requires_accruals ||
+    strategy?.id === "volatility_filtered_index" ||
+    strategy?.id === "expected_shortfall_filtered_index";
   const fixedInputs = strategy?.validation_inputs;
   const [stress, setStress] = useState(false);
   const canStress = !!fixedInputs && strategy?.robustness_available !== false;

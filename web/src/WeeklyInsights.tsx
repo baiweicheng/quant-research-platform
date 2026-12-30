@@ -141,15 +141,19 @@ function evidence(
         : "Trailing downside beta " + Number(beta).toFixed(2))
     );
   }
-  if (p.strategy.id === "volatility_filtered_index") {
-    const volatility = p.signals?.find((x) => x.symbol === symbol)?.components
-      .daily_volatility;
+  const shortfall = p.strategy.id === "expected_shortfall_filtered_index";
+  if (shortfall || p.strategy.id === "volatility_filtered_index") {
+    const components = p.signals?.find((x) => x.symbol === symbol)?.components;
+    const risk = shortfall
+      ? components?.expected_shortfall
+      : components?.daily_volatility;
     return (
       (sector ?? "Sector") +
       " · " +
-      (exit || volatility == null
+      (exit || risk == null
         ? "Outside the new tracking sample"
-        : "Daily volatility " + percent(volatility))
+        : (shortfall ? "Expected shortfall " : "Daily volatility ") +
+          percent(risk))
     );
   }
   if (

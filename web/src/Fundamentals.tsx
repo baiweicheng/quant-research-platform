@@ -442,11 +442,13 @@ export function SignalAudit({
   const capitalDiscipline = strategyId === "cash_backed_sector_leaders";
   const operatingEfficiency = strategyId === "operating_efficiency_volatility";
   const lowAccrual = strategyId === "low_accrual_sector_sampler";
+  const shortfall = strategyId === "expected_shortfall_filtered_index";
   const volatility = strategyId === "volatility_filtered_index";
   const accrualIndex = strategyId === "low_accrual_enhanced_index";
   const downsideBeta = strategyId === "downside_beta_filtered_index";
   const available =
     lowAccrual ||
+    shortfall ||
     volatility ||
     accrualIndex ||
     downsideBeta ||
@@ -478,12 +480,14 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
-  if (downsideBeta || volatility || accrualIndex) {
-    const metric = volatility
-      ? "Daily volatility"
-      : accrualIndex
-        ? "Accrual score"
-        : "Downside beta";
+  if (downsideBeta || shortfall || volatility || accrualIndex) {
+    const metric = shortfall
+      ? "Expected shortfall"
+      : volatility
+        ? "Daily volatility"
+        : accrualIndex
+          ? "Accrual score"
+          : "Downside beta";
     const coverage = decision.factor_coverage;
     const body = (
       <>
@@ -502,9 +506,11 @@ export function SignalAudit({
             </select>
           </label>
           <p className="field-hint">
-            {accrualIndex
-              ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
-              : "The highest values over the last 252 sessions are excluded."}{" "}
+            {shortfall
+              ? "Expected shortfall is the average loss on each stock’s 13 worst days in the last 252 sessions. The highest losses are excluded."
+              : accrualIndex
+                ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
+                : "The highest values over the last 252 sessions are excluded."}{" "}
             Each sector with four or more issuers loses 30%, rounded down. The
             optimizer weights the remaining stocks to track SPY while limiting
             turnover.

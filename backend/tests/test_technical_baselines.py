@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from aperture import calendar
 from aperture.api import create_app
-from aperture.domain import Bar, Dataset, Policy, TECHNICAL_BASELINE_WARMUPS
+from aperture.domain import TECHNICAL_BASELINE_WARMUPS, Bar, Dataset, Policy
 from aperture.technical_baselines import (
     TechnicalBaseline,
     _long_signals,
@@ -118,8 +118,10 @@ def test_baselines_have_standard_spy_metrics_and_next_open_fills(
     identifiers = list(TECHNICAL_BASELINE_WARMUPS)
     with TestClient(app, headers={"X-Aperture-Client": "1"}) as client:
         ordered = client.get("/api/state").json()["strategies"]
-        assert [recipe["id"] for recipe in ordered[:3]] == identifiers
-        for recipe in ordered[:3]:
+        # Restored archive fixtures are outside the active release order.
+        baselines = [recipe for recipe in ordered if recipe["id"] in identifiers]
+        assert [recipe["id"] for recipe in baselines] == identifiers
+        for recipe in baselines:
             response = client.post(
                 "/api/paper/config",
                 json={"strategy_id": recipe["id"], "data_start": str(days[0])},

@@ -11,6 +11,7 @@ from aperture import calendar, dated_sectors
 from aperture.api import create_app
 from aperture.domain import (
     DOWNSIDE_BETA_FILTERED,
+    EXPECTED_SHORTFALL,
     VOLATILITY_FILTERED,
     Bar,
     Dataset,
@@ -177,7 +178,9 @@ def test_qp_non_contiguous_sectors_respect_all_caps():
     assert max(by_sec.values()) <= 0.25 + 1e-9
 
 
-@pytest.mark.parametrize("identifier", [DOWNSIDE_BETA_FILTERED, VOLATILITY_FILTERED])
+@pytest.mark.parametrize(
+    "identifier", [DOWNSIDE_BETA_FILTERED, VOLATILITY_FILTERED, EXPECTED_SHORTFALL]
+)
 def test_fictional_backtest_weekly_review_and_guards(
     tmp_path, identifier, expose_archived
 ):
@@ -199,14 +202,19 @@ def test_fictional_backtest_weekly_review_and_guards(
     # 9 sectors x 4 stocks -> floor(0.30 * 4) = 1 dropped per sector = 9 excluded, 27 kept
     assert audit["dropped_count"] == 9 and audit["screened_pool"] == 27
     assert len(excluded) == 9
-    if identifier == VOLATILITY_FILTERED:
+    if identifier in (VOLATILITY_FILTERED, EXPECTED_SHORTFALL):
         for r in ranks:
             prices = [
                 float(b.close) for b in data.bars[r.symbol] if b.session <= START
             ][-253:]
-            expected = np.std(np.diff(prices) / prices[:-1])
-            assert r.score == pytest.approx(expected)
-            assert r.components["daily_volatility"] == r.score
+            daily = np.diff(prices) / prices[:-1]
+            if identifier == EXPECTED_SHORTFALL:
+                assert r.components["tail_sessions"] == 13
+                assert r.components["expected_shortfall"] == r.score
+                assert r.score == pytest.approx(-sum(sorted(daily)[:13]) / 13)
+            else:
+                assert r.score == pytest.approx(np.std(daily))
+                assert r.components["daily_volatility"] == r.score
             assert r.components["sector_rank"] <= 3
     else:
         assert all("downside_beta" in r.components for r in ranks)

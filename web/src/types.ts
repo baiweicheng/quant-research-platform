@@ -67,6 +67,7 @@ export type Signal = {
   score: number;
   components: {
     daily_volatility?: number;
+    expected_shortfall?: number;
     downside_beta?: number;
     downside_sessions?: number;
     sector_rank?: number;

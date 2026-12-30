@@ -93,13 +93,14 @@ def test_archived_strategy_is_unavailable_to_research_and_queued_jobs(
         assert [s["id"] for s in state["strategies"]] == [
             "recent_insider_investment",
             "sector_balanced_index_sampling",
-            "volatility_filtered_index",
-            "low_accrual_enhanced_index",
             "anchor_satellite_buffer",
             "coverage_capped_shareholder_yield",
+            "backward_elimination_ols",
             "drawdown_buffer_coverage_capped_yield",
             "buffered_yield_faster_rotation",
-            "backward_elimination_ols",
+            "volatility_filtered_index",
+            "low_accrual_enhanced_index",
+            "expected_shortfall_filtered_index",
         ]
         registry = client.get("/api/research/protocols").json()
         assert not registry["protocols"]

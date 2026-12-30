@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_DOWN, Decimal
 from itertools import pairwise
-from math import isfinite
+from math import ceil, isfinite
 
 import numpy as np
 
@@ -12,6 +12,7 @@ from . import calendar, dated_sectors, low_accrual, membership, research_data
 from .domain import (
     ACCRUAL_FILTERED,
     DOWNSIDE_BETA_FILTERED,
+    EXPECTED_SHORTFALL,
     ONE,
     VOLATILITY_FILTERED,
     ZERO,
@@ -669,6 +670,19 @@ class FilteredIndex:
                 )
             }
             return {s: r["score"] for s, r in reports.items()}, reports, {}
+        if self.identifier == EXPECTED_SHORTFALL:
+            # P1 ranks signed tail returns high first. Display loss as a positive risk.
+            count = ceil(0.05 * len(returns))
+            tail = np.sort(returns, axis=0)[:count].mean(axis=0)
+            scores = dict(zip(symbols, map(float, tail), strict=True))
+            return (
+                scores,
+                {
+                    s: {"expected_shortfall": -v, "tail_sessions": count}
+                    for s, v in scores.items()
+                },
+                {},
+            )
         if self.identifier == VOLATILITY_FILTERED:
             volatility = dict(zip(symbols, map(float, returns.std(axis=0))))
             return (
@@ -687,6 +701,8 @@ class FilteredIndex:
         )
 
     def _reason(self, preference):
+        if self.identifier == EXPECTED_SHORTFALL:
+            return f"High expected shortfall ({-preference:.2%})"
         if self.identifier == VOLATILITY_FILTERED:
             return f"High daily volatility ({-preference:.2%})"
         if self.identifier == ACCRUAL_FILTERED:

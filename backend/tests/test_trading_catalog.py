@@ -38,7 +38,7 @@ def test_catalog_and_direct_requests(tmp_path, monkeypatch):
         create_app(store.path, None), headers={"X-Aperture-Client": "1"}
     ) as client:
         recipes = client.get("/api/state").json()["strategies"]
-        assert len(recipes) == 9
+        assert tuple(r["id"] for r in recipes) == domain.STRATEGY_RELEASE_ORDER
         assert next(r for r in recipes if r["id"] == domain.ACCRUAL_FILTERED)[
             "research_only"
         ]
@@ -216,3 +216,10 @@ def test_weekly_tracker_restart_and_monthly_eligibility(paper, monkeypatch, iden
             for o in third["staged_orders"]
         )
     assert not broker.submissions and not approval(store)
+
+
+def test_new_strategy_appears_last_even_if_declared_first(monkeypatch):
+    current = domain.available_strategies(domain.ARCHIVED_STRATEGIES)
+    new = {**current[0], "id": "future_strategy"}
+    monkeypatch.setattr(domain, "STRATEGIES", [new, *domain.STRATEGIES])
+    assert domain.available_strategies(domain.ARCHIVED_STRATEGIES) == [*current, new]

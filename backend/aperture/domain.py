@@ -330,7 +330,8 @@ DOWNSIDE_BETA_FILTERED = "downside_beta_filtered_index"
 LOW_ACCRUAL = "low_accrual_sector_sampler"
 VOLATILITY_FILTERED = "volatility_filtered_index"
 ACCRUAL_FILTERED = "low_accrual_enhanced_index"
-ENHANCED_INDEX_IDS = frozenset({VOLATILITY_FILTERED, ACCRUAL_FILTERED})
+EXPECTED_SHORTFALL = "expected_shortfall_filtered_index"
+ENHANCED_INDEX_IDS = frozenset({VOLATILITY_FILTERED, ACCRUAL_FILTERED, EXPECTED_SHORTFALL})
 
 OLS_TRACKER = "backward_elimination_ols"
 COMBINED_YIELD = "drawdown_buffer_coverage_capped_yield"
@@ -908,6 +909,15 @@ STRATEGIES = [
                 "Original annual 10-K reports. From 2024 select a snapshot with SEC financial data.",
                 "Working capital changes can distort cash flow. Excluding the two biggest contributors in the 2019-2023 study raised relative drawdown to 12.62%.",
             ),
+            (
+                EXPECTED_SHORTFALL,
+                "Expected Shortfall Filtered Enhanced Index",
+                "Technical",
+                "Track SPY after excluding the 30% of issuers in each sector with the largest average losses on their worst days.",
+                "Average each stock's 13 worst daily total returns over 252 sessions. In sectors with at least four issuers, exclude the lowest 30%, rounded down.",
+                "No SEC statements required.",
+                "Severe losses can reverse quickly. Removing Apple and Microsoft reduced the 2019-2023 chained lead over SPY to 0.41 percentage points a year.",
+            ),
         )
     ],
     {
@@ -1165,6 +1175,30 @@ for _recipe in STRATEGIES:
             live_enabled=_live,
             paper_sp500_only=_paper or _live,
         )
+
+
+# Append new strategies in first-release order, even when their recipes are
+# grouped by family elsewhere. Version changes keep the original position.
+STRATEGY_RELEASE_ORDER = (
+    "recent_insider_investment",
+    "sector_balanced_index_sampling",
+    "anchor_satellite_buffer",
+    "coverage_capped_shareholder_yield",
+    OLS_TRACKER,
+    COMBINED_YIELD,
+    FASTER_ROTATION,
+    VOLATILITY_FILTERED,
+    ACCRUAL_FILTERED,
+    EXPECTED_SHORTFALL,
+)
+
+
+def available_strategies(archived: frozenset[str]) -> list[dict]:
+    positions = {key: i for i, key in enumerate(STRATEGY_RELEASE_ORDER)}
+    return sorted(
+        (s for s in STRATEGIES if s["id"] not in archived),
+        key=lambda s: positions.get(s["id"], len(positions)),
+    )
 
 
 def strategy(identifier: str) -> dict:
