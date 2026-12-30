@@ -224,3 +224,46 @@ it("renders both sleeve contributions with the held target", () => {
   expect(screen.getByRole("cell", { name: "2.50%" })).toBeVisible();
   expect(screen.getByRole("cell", { name: "3.90%" })).toBeVisible();
 });
+
+it.each([
+  ["volume_spike_index", "Spike avoidance score", "smaller predicted spikes"],
+  ["trading_depth_index", "Trading depth score", "greater predicted median"],
+])("shows the dated, unitless model score for %s", (id, label, meaning) => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SignalAudit
+        strategyId={id}
+        decisions={[
+          {
+            session: "2023-02-03",
+            execute_session: "2023-02-06",
+            eligible: 1,
+            factor_coverage: {
+              members: 10,
+              model_effective: "2022-04-29",
+              trained_through: "2022-03-31",
+              training_months: 60,
+              training_observations: 29848,
+            },
+            signals: [
+              {
+                symbol: "ABC",
+                score: -0.12345,
+                components: {
+                  sector_rank: 1,
+                  sector_count: 4,
+                  target_weight: 0.05,
+                },
+              },
+            ],
+          },
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.getByText(new RegExp(meaning))).toHaveTextContent(
+    "trained through 2022-03-31 on 60 months (29,848 listing-months)",
+  );
+  expect(screen.getByText("-0.123")).toBeVisible();
+});

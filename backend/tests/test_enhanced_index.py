@@ -7,18 +7,22 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
-from aperture import calendar, dated_sectors
+from aperture import calendar, dated_sectors, volume_forecasts
 from aperture.api import create_app
 from aperture.domain import (
     DOWNSIDE_BETA_FILTERED,
     DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
     PATIENT_HOLDERS,
+    TRADING_DEPTH,
     VOLATILITY_FILTERED,
+    VOLUME_FORECAST_IDS,
+    VOLUME_SPIKE,
     Bar,
     Dataset,
     ResearchError,
     backtest_policy,
+    paper_strategy,
     strategy,
 )
 from aperture.enhanced_index import (
@@ -181,7 +185,14 @@ def test_qp_non_contiguous_sectors_respect_all_caps():
 
 
 @pytest.mark.parametrize(
-    "identifier", [DOWNSIDE_BETA_FILTERED, VOLATILITY_FILTERED, EXPECTED_SHORTFALL]
+    "identifier",
+    [
+        DOWNSIDE_BETA_FILTERED,
+        VOLATILITY_FILTERED,
+        EXPECTED_SHORTFALL,
+        VOLUME_SPIKE,
+        TRADING_DEPTH,
+    ],
 )
 def test_fictional_backtest_weekly_review_and_guards(
     tmp_path, identifier, expose_archived
@@ -218,6 +229,36 @@ def test_fictional_backtest_weekly_review_and_guards(
                 assert r.score == pytest.approx(np.std(daily))
                 assert r.components["daily_volatility"] == r.score
             assert r.components["sector_rank"] <= 3
+    elif identifier in VOLUME_FORECAST_IDS:
+        assert audit["model_effective"] == "2022-04-29"
+        assert audit["trained_through"] == "2022-03-31"
+        assert audit["training_observations"] == 29848
+        assert all(r.components["volume_score"] == r.score for r in ranks)
+        assert all(r.components["sector_rank"] <= 3 for r in ranks)
+        for live in (False, True):
+            with pytest.raises(ResearchError, match="research only"):
+                paper_strategy(identifier, live=live)
+        # Changing all later data cannot change today's ranks or targets.
+        clipped = replace(
+            data,
+            bars={
+                s: tuple(b for b in rows if b.session <= START)
+                for s, rows in data.bars.items()
+            },
+        )
+        before = FilteredIndex(clipped, identifier).decision(START, policy, {})
+        assert before[2] == weights
+        assert [r.score for r in before[0]] == [r.score for r in ranks]
+        # A zero-volume session outside the 63-day liquidity window still invalidates the ML inputs.
+        patch = dict(data.bars)
+        for symbol in ("ZZ00", "ZZ01"):
+            rows = list(patch[symbol])
+            rows[40] = replace(rows[40], volume=0)
+            patch[symbol] = tuple(rows)
+        with pytest.raises(ResearchError, match="34 of 36"):
+            FilteredIndex(replace(data, bars=patch), identifier).decision(
+                START, policy, {}
+            )
     else:
         assert all("downside_beta" in r.components for r in ranks)
     assert model.decision(date(2024, 1, 12), policy, weights) is None
@@ -485,3 +526,41 @@ def test_patient_holders_index_screen_and_missing_coverage(tmp_path):
     )
     with pytest.raises(ResearchError, match="At least 95% is required"):
         sparse_model.decision(w1_start, policy, {})
+
+
+@pytest.mark.parametrize(
+    "day,cutoff,months",
+    [
+        (date(2019, 1, 2), "2018-12-31", 21),
+        (date(2020, 8, 28), "2018-12-31", 21),
+        (date(2020, 8, 31), "2020-07-31", 40),
+        (date(2022, 4, 28), "2020-07-31", 40),
+        (date(2022, 4, 29), "2022-03-31", 60),
+        (date(2026, 1, 2), "2022-03-31", 60),
+    ],
+)
+def test_volume_fit_schedule(day, cutoff, months):
+    fit = volume_forecasts.fit_at(day)
+    assert fit["trained_through"] == cutoff < str(day)
+    assert fit["months"] == months
+    assert len(fit["ac1"]) == len(fit["ac5"]) == 105
+
+
+def test_volume_fit_pre_history_and_ranks():
+    with pytest.raises(ResearchError, match="January 2, 2019"):
+        volume_forecasts.fit_at(date(2018, 12, 31))
+    np.testing.assert_allclose(
+        volume_forecasts._midrank(np.array([4.0, 1.0, 1.0])),
+        np.sqrt(3) * np.array([2, -1, -1]) / 3,
+    )
+    rng = np.random.default_rng(5)
+    x = rng.normal(0, 0.01, (252, 5))
+    spy = rng.normal(0, 0.01, 252)
+    v = np.broadcast_to(np.arange(1, 6) * 1e8, x.shape).copy()
+    v[-1, 4] *= 30
+    with pytest.raises(ResearchError, match="varying"):
+        volume_forecasts.scores(TRADING_DEPTH, START, list("ABCDE"), x, spy * 0, v)
+    ac1 = volume_forecasts.scores(TRADING_DEPTH, START, list("ABCDE"), x, spy, v)[0]
+    ac5 = volume_forecasts.scores(VOLUME_SPIKE, START, list("ABCDE"), x, spy, v)[0]
+    assert max(ac1, key=ac1.get) == "E"
+    assert ac5 != ac1

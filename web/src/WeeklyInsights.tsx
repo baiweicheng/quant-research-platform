@@ -1,3 +1,4 @@
+import { volumeForecast } from "./volumeForecasts";
 import { useQuery } from "@tanstack/react-query";
 import { api, percent, points, shortDate } from "./api";
 import { DisclosureCard } from "./components";
@@ -153,6 +154,17 @@ function evidence(
       (exit || churn == null
         ? "Outside the new tracking sample"
         : "Institutional holder churn " + percent(churn))
+    );
+  }
+  const forecast = volumeForecast(p.strategy.id);
+  if (forecast) {
+    const score = p.signals?.find((x) => x.symbol === symbol)?.score;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit || score == null
+        ? "Outside the new tracking sample"
+        : forecast.label + " " + Number(score).toFixed(3))
     );
   }
   const shortfall = p.strategy.id === "expected_shortfall_filtered_index";

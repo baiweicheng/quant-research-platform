@@ -681,12 +681,15 @@ def create_app(
                 price_volume_strategies,
                 reference_signals,
                 sector_balanced_index_sampling,
+                volume_forecasts,
             )
 
             end = date.fromisoformat(summary["end"])
             if kind == "backtest":
                 sessions = calendar.sessions(payload.start, payload.end)
                 if sessions:
+                    if payload.strategy_id in volume_forecasts.MODEL_KEYS:
+                        volume_forecasts.fit_at(sessions[0])
                     end = sessions[-1]
             source = dated_sectors
             if payload.strategy_id in REFERENCE_SIGNAL_IDS | ANCHOR_IDS:

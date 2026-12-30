@@ -141,7 +141,9 @@ def create(store: Store, data: dict) -> dict:
     )
     stress = data.get("robustness", False)
     if stress and not recipe.get("robustness_available", True):
-        raise ResearchError("Choose custom dates and standard trials for this strategy.")
+        raise ResearchError(
+            "Choose custom dates and standard trials for this strategy."
+        )
     if stress and (
         cost_profile != "higher"
         or data.get("coverage_mode") != "strict"
@@ -185,7 +187,7 @@ def create(store: Store, data: dict) -> dict:
     elif recipe["id"] in ENHANCED_INDEX_IDS:
         from .enhanced_index import require_inputs
 
-        require_inputs(ds, days[-1], recipe["id"])
+        require_inputs(ds, days[-1], recipe["id"], start=days[0])
     elif recipe["id"] == LOW_ACCRUAL:
         from .low_accrual import require_inputs
 

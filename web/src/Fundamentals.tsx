@@ -1,3 +1,4 @@
+import { volumeForecast } from "./volumeForecasts";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -447,6 +448,7 @@ export function SignalAudit({
   const accrualIndex = strategyId === "low_accrual_enhanced_index";
   const downsideBeta = strategyId === "downside_beta_filtered_index";
   const downsideSemicov = strategyId === "downside_semicov_index";
+  const forecast = volumeForecast(strategyId);
   const patientHolders = strategyId === "patient_holders_index";
   const available =
     lowAccrual ||
@@ -455,6 +457,7 @@ export function SignalAudit({
     accrualIndex ||
     downsideBeta ||
     downsideSemicov ||
+    forecast ||
     patientHolders ||
     fundamental ||
     marketCapture ||
@@ -487,21 +490,24 @@ export function SignalAudit({
   if (
     downsideBeta ||
     downsideSemicov ||
+    forecast ||
     patientHolders ||
     shortfall ||
     volatility ||
     accrualIndex
   ) {
     const showDownside = downsideBeta || downsideSemicov;
-    const metric = shortfall
-      ? "Expected shortfall"
-      : volatility
-        ? "Daily volatility"
-        : accrualIndex
-          ? "Accrual score"
-          : patientHolders
-            ? "Holder churn"
-            : "Downside beta";
+    const metric = forecast
+      ? forecast.label
+      : shortfall
+        ? "Expected shortfall"
+        : volatility
+          ? "Daily volatility"
+          : accrualIndex
+            ? "Accrual score"
+            : patientHolders
+              ? "Holder churn"
+              : "Downside beta";
     const coverage = decision.factor_coverage;
     const body = (
       <>
@@ -520,17 +526,28 @@ export function SignalAudit({
             </select>
           </label>
           <p className="field-hint">
-            {downsideSemicov
-              ? "Fits the zero-alpha Ledoit-Wolf (2004) enhanced-index tracker across all liquid CIK-deduplicated issuers using only negative-SPY sessions over the last 504 trading days. No sector exclusion screen is applied; downside beta is shown for context."
-              : patientHolders
-                ? "Holder churn is the share-weighted trailing Gaspar-Massa-Matos (2005) portfolio churn rate (up to four quarters) among active Form 13F managers holding 20–500 securities, available 48 days after quarter end. The highest-churn issuers are excluded. Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover."
-                : `${
-                    shortfall
-                      ? "Expected shortfall is the average loss on each stock’s 13 worst days in the last 252 sessions. The highest losses are excluded."
-                      : accrualIndex
-                        ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
-                        : "The highest values over the last 252 sessions are excluded."
-                  } Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover.`}
+            {forecast ? (
+              <>
+                {forecast.meaning} A quadratic ridge model ranks next month’s
+                activity. Scores are unitless. The lowest 30% in each sector
+                with at least four issuers are excluded, rounded down. The
+                optimizer assigns tracking weights separately.
+                {coverage?.trained_through &&
+                  ` Model effective ${coverage.model_effective}, trained through ${coverage.trained_through} on ${coverage.training_months} months (${coverage.training_observations?.toLocaleString("en-US")} listing-months).`}
+              </>
+            ) : downsideSemicov ? (
+              "Fits the zero-alpha Ledoit-Wolf (2004) enhanced-index tracker across all liquid CIK-deduplicated issuers using only negative-SPY sessions over the last 504 trading days. No sector exclusion screen is applied; downside beta is shown for context."
+            ) : patientHolders ? (
+              "Holder churn is the share-weighted trailing Gaspar-Massa-Matos (2005) portfolio churn rate (up to four quarters) among active Form 13F managers holding 20–500 securities, available 48 days after quarter end. The highest-churn issuers are excluded. Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover."
+            ) : (
+              `${
+                shortfall
+                  ? "Expected shortfall is the average loss on each stock’s 13 worst days in the last 252 sessions. The highest losses are excluded."
+                  : accrualIndex
+                    ? "The score is operating cash flow minus net income, divided by average assets. The lowest scores are excluded."
+                    : "The highest values over the last 252 sessions are excluded."
+              } Each sector with four or more issuers loses 30%, rounded down. The optimizer weights the remaining stocks to track SPY while limiting turnover.`
+            )}
             {coverage?.assessed != null &&
               (downsideSemicov
                 ? ` Complete inputs for ${coverage.assessed} of ${coverage.members} members (${coverage.screened_pool} deduplicated issuers, ${coverage.dropped_count} excluded).`
@@ -580,9 +597,11 @@ export function SignalAudit({
                     <td>{symbol}</td>
                     <td>{sector}</td>
                     <td>
-                      {showDownside
-                        ? Number(c.downside_beta).toFixed(3)
-                        : percent(score)}
+                      {forecast
+                        ? Number(score).toFixed(3)
+                        : showDownside
+                          ? Number(c.downside_beta).toFixed(3)
+                          : percent(score)}
                     </td>
                     <td>
                       {c.sector_rank} / {c.sector_count}

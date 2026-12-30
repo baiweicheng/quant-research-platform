@@ -1,3 +1,4 @@
+import { volumeForecast, volumeModelStart } from "./volumeForecasts";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { allocationPolicySummary, api, download, percent, points } from "./api";
@@ -202,7 +203,9 @@ export default function Validation({ state }: { state: State }) {
   const strategy =
     validationStrategies.find((s) => s.id === requestedStrategy) ??
     validationStrategies[0];
+  const usesVolumeModel = !!volumeForecast(strategy?.id);
   const enhancedIndex =
+    usesVolumeModel ||
     strategy?.requires_accruals ||
     strategy?.id === "volatility_filtered_index" ||
     strategy?.id === "expected_shortfall_filtered_index" ||
@@ -402,6 +405,7 @@ export default function Validation({ state }: { state: State }) {
                   Development start
                   <input
                     name="start"
+                    min={usesVolumeModel ? volumeModelStart : undefined}
                     type="date"
                     required
                     readOnly={preset}

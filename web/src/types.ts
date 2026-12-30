@@ -70,6 +70,7 @@ export type Signal = {
     daily_volatility?: number;
     expected_shortfall?: number;
     holder_churn?: number;
+    volume_score?: number;
     downside_beta?: number;
     downside_sessions?: number;
     sector_rank?: number;
@@ -184,6 +185,10 @@ export type Decision = {
     dedup_issuers?: number;
     screened_pool?: number;
     dropped_count?: number;
+    trained_through?: string;
+    model_effective?: string;
+    training_months?: number;
+    training_observations?: number;
     pred_te?: number;
     lw_delta?: number;
     roster?: number;

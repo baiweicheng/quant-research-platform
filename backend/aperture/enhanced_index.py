@@ -15,6 +15,7 @@ from . import (
     membership,
     patient_holders_data,
     research_data,
+    volume_forecasts,
 )
 from .domain import (
     ACCRUAL_FILTERED,
@@ -24,6 +25,8 @@ from .domain import (
     ONE,
     PATIENT_HOLDERS,
     VOLATILITY_FILTERED,
+    VOLUME_FORECAST_IDS,
+    VOLUME_SPIKE,
     ZERO,
     RankedStock,
     ResearchError,
@@ -550,7 +553,9 @@ def downside_beta_scores(
     return out, neg_count
 
 
-def require_inputs(dataset, end, identifier):
+def require_inputs(dataset, end, identifier, *, start=None):
+    if identifier in VOLUME_FORECAST_IDS:
+        volume_forecasts.fit_at(start or end)
     dated_sectors.require_inputs(dataset, end)
     if (
         identifier == ACCRUAL_FILTERED
@@ -676,6 +681,13 @@ class FilteredIndex:
 
     def _scores(self, day, labels, symbols, returns, spy):
         """Return preference (high wins), source evidence, and screen diagnostics."""
+        if self.identifier in VOLUME_FORECAST_IDS:
+            stop = self.panel.day_idx[day] + 1
+            cols = [self.panel.sym_idx[s] for s in symbols]
+            dollars = self.panel.dvol[stop - len(returns) : stop, cols]
+            return volume_forecasts.scores(
+                self.identifier, day, symbols, returns, spy, dollars
+            )
         if self.identifier == ACCRUAL_FILTERED:
             reports = {
                 s: r
@@ -742,6 +754,13 @@ class FilteredIndex:
         )
 
     def _reason(self, preference):
+        if self.identifier in VOLUME_FORECAST_IDS:
+            reason = (
+                "High predicted volume spike"
+                if self.identifier == VOLUME_SPIKE
+                else "Low predicted trading depth"
+            )
+            return f"{reason} (score {preference:.3f})"
         if self.identifier == EXPECTED_SHORTFALL:
             return f"High expected shortfall ({-preference:.2%})"
         if self.identifier == VOLATILITY_FILTERED:
@@ -880,6 +899,8 @@ class FilteredIndex:
                         if self.reports is not None
                         else "Missing or stale Form 13F churn score"
                         if self.patient_waves is not None
+                        else "Incomplete volume or return history"
+                        if self.identifier in VOLUME_FORECAST_IDS
                         else "Missing return signal"
                     )
                     excluded.append({"symbol": s, "reason": reason})
@@ -978,6 +999,7 @@ class FilteredIndex:
                 sector=sec_map[s],
                 score=raw_sig[s]
                 if self.identifier == ACCRUAL_FILTERED
+                or self.identifier in VOLUME_FORECAST_IDS
                 else -raw_sig[s],
                 components={
                     "cik": labels[s][1],

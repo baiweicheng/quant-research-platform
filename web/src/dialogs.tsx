@@ -1,3 +1,4 @@
+import { volumeForecast, volumeModelStart } from "./volumeForecasts";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, LoaderCircle } from "lucide-react";
@@ -125,7 +126,9 @@ export function TaskDialog({
     lightweightEps &&
     dataset?.metadata?.fundamentals?.eps_policy !== "structured-eps-v2";
   const accrualIndex = datedStrategies.some((s) => s.requires_accruals);
+  const usesVolumeModel = selectedStrategies.some((id) => volumeForecast(id));
   const enhancedIndex =
+    usesVolumeModel ||
     accrualIndex ||
     selectedStrategies.includes("volatility_filtered_index") ||
     selectedStrategies.includes("expected_shortfall_filtered_index") ||
@@ -440,7 +443,13 @@ export function TaskDialog({
                   name="start"
                   aria-label="Start date"
                   type="date"
-                  min={dataset?.start}
+                  min={
+                    usesVolumeModel &&
+                    dataset &&
+                    dataset.start < volumeModelStart
+                      ? volumeModelStart
+                      : dataset?.start
+                  }
                   max={dataset?.end}
                   value={start}
                   onChange={(e) => setStart(e.target.value)}

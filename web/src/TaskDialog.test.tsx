@@ -343,14 +343,10 @@ it.each([
     "expected_shortfall_filtered_index",
     "Expected Shortfall Filtered Enhanced Index",
   ],
-  [
-    "downside_semicov_index",
-    "Downside Semi-Covariance Enhanced Index",
-  ],
-  [
-    "patient_holders_index",
-    "Patient Institutional Holders Enhanced Index",
-  ],
+  ["downside_semicov_index", "Downside Semi-Covariance Enhanced Index"],
+  ["patient_holders_index", "Patient Institutional Holders Enhanced Index"],
+  ["volume_spike_index", "Volume Spike Enhanced Index"],
+  ["trading_depth_index", "Trading Depth Enhanced Index"],
   ["volatility_filtered_index", "Volatility-Filtered Enhanced Index"],
   ["low_accrual_enhanced_index", "Low-Accrual Enhanced Index"],
 ])(

@@ -222,7 +222,7 @@ def run(
             raise ResearchError(
                 f"Use weekly decisions, Strict coverage and ex-date accounting for {recipe['name']}."
             )
-        enhanced_index.require_inputs(dataset, days[-1], identifier)
+        enhanced_index.require_inputs(dataset, days[-1], identifier, start=days[0])
     elif identifier == LOW_ACCRUAL:
         if (
             frequency != "weekly"

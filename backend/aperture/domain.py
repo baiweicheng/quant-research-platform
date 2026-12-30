@@ -334,6 +334,9 @@ ACCRUAL_FILTERED = "low_accrual_enhanced_index"
 EXPECTED_SHORTFALL = "expected_shortfall_filtered_index"
 DOWNSIDE_SEMICOV = "downside_semicov_index"
 PATIENT_HOLDERS = "patient_holders_index"
+VOLUME_SPIKE = "volume_spike_index"
+TRADING_DEPTH = "trading_depth_index"
+VOLUME_FORECAST_IDS = frozenset({VOLUME_SPIKE, TRADING_DEPTH})
 ENHANCED_INDEX_IDS = frozenset(
     {
         VOLATILITY_FILTERED,
@@ -341,6 +344,7 @@ ENHANCED_INDEX_IDS = frozenset(
         EXPECTED_SHORTFALL,
         DOWNSIDE_SEMICOV,
         PATIENT_HOLDERS,
+        *VOLUME_FORECAST_IDS,
     }
 )
 
@@ -948,6 +952,24 @@ STRATEGIES = [
                 "SEC Form 13F institutional holdings and CUSIP bridge (bundled through 2023; Add patient-holder inputs or Update dataset in Data for 2024 onward).",
                 "48-day reporting lag can trail fast exits. Higher turnover (~192%/yr) raised 5-year Higher-cost drag and same-session proceeds reliance (43/60 rebalances). Removing Apple and Microsoft reduced the 2019-2023 chained lead to 0.64 points.",
             ),
+            (
+                VOLUME_SPIKE,
+                "Volume Spike Enhanced Index",
+                "Technical",
+                "Track SPY while avoiding stocks likely to see outsized spikes in dollar trading volume.",
+                "AC5 uses quadratic ridge regression to rank next month’s peak daily dollar volume relative to its median. Exclude the 30% with the largest predicted spikes in each sector.",
+                "Require positive dollar volume throughout the last 252 sessions. Dated models start January 2, 2019. The last fit uses data through March 2022.",
+                "The spike forecast was weak. The 2019-2023 continuous relative drawdown was 5.01%, while the portfolio itself lost 32.25% from its peak.",
+            ),
+            (
+                TRADING_DEPTH,
+                "Trading Depth Enhanced Index",
+                "Technical",
+                "Track SPY while favoring stocks expected to sustain high daily dollar trading volume.",
+                "AC1 uses quadratic ridge regression to rank next month’s median daily dollar volume. Exclude the lowest 30% in each sector.",
+                "Require positive dollar volume throughout the last 252 sessions. Dated models start January 2, 2019. The last fit uses data through March 2022.",
+                "Volume measures trading activity, not available order book depth. Recent median dollar volume predicted this outcome as well as the model in the study.",
+            ),
         )
     ],
     {
@@ -1222,6 +1244,8 @@ STRATEGY_RELEASE_ORDER = (
     EXPECTED_SHORTFALL,
     DOWNSIDE_SEMICOV,
     PATIENT_HOLDERS,
+    VOLUME_SPIKE,
+    TRADING_DEPTH,
 )
 
 
