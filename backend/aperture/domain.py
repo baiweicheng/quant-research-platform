@@ -145,6 +145,7 @@ class Dataset:
     dated_sector_history: tuple[dict, ...] | None = field(default=None, repr=False)
     insider_research: dict | None = field(default=None, repr=False)
     patient_holders: dict | None = field(default=None, repr=False)
+    macro_factors: dict | None = field(default=None, repr=False)
     accrual_history: dict | None = field(default=None, repr=False)
     filed_share_history: dict | None = field(default=None, repr=False)
     sec_cashflow_facts: dict | None = field(default=None, repr=False)
@@ -338,8 +339,11 @@ VOLUME_SPIKE = "volume_spike_index"
 TRADING_DEPTH = "trading_depth_index"
 QUARTERLY_SPIKE = "volume_spike_index_quarterly"
 QUARTERLY_DEPTH = "trading_depth_index_quarterly"
+EXTRATREES_VOLUME_SPIKE = "extra_trees_volume_spike_index"
+PINBALL_GBDT_TAIL = "pinball_gbdt_tail_index"
 QUARTERLY_VOLUME_IDS = frozenset({QUARTERLY_SPIKE, QUARTERLY_DEPTH})
 VOLUME_FORECAST_IDS = frozenset({VOLUME_SPIKE, TRADING_DEPTH, *QUARTERLY_VOLUME_IDS})
+ML_ENHANCED_IDS = frozenset({EXTRATREES_VOLUME_SPIKE, PINBALL_GBDT_TAIL})
 ENHANCED_INDEX_IDS = frozenset(
     {
         VOLATILITY_FILTERED,
@@ -348,6 +352,7 @@ ENHANCED_INDEX_IDS = frozenset(
         DOWNSIDE_SEMICOV,
         PATIENT_HOLDERS,
         *VOLUME_FORECAST_IDS,
+        *ML_ENHANCED_IDS,
     }
 )
 
@@ -902,6 +907,7 @@ STRATEGIES = [
             "requires_dated_sectors": True,
             "requires_accruals": identifier == ACCRUAL_FILTERED,
             "requires_patient_holders": identifier == PATIENT_HOLDERS,
+            "requires_macro_factors": identifier in ML_ENHANCED_IDS,
             "frequency": "weekly",
             "calendar_year_comparison": True,
             "fixed_construction": True,
@@ -990,6 +996,24 @@ STRATEGIES = [
                 "Refit quadratic ridge each quarter using completed monthly outcomes through the prior quarter. Exclude the 30% in each sector with the lowest predicted median daily dollar volume next month.",
                 "Start on or after January 2, 2019. Training needs dated membership from March 2017 and 253 price sessions by March 31, 2017. Require 252 sessions of positive dollar volume.",
                 "In 2019-2023 the continuous lead was 1.49 points with 9.53% relative drawdown. It trailed the unscreened tracker and original AC1.",
+            ),
+            (
+                EXTRATREES_VOLUME_SPIKE,
+                "Extra-Trees Volume Spike Enhanced Index",
+                "Technical + macro",
+                "Track SPY using quarterly-retrained Extra-Trees on 44 price, OHLC, liquidity, network, and macro features to avoid sudden volume spikes.",
+                "Each quarter (Jan, Apr, Jul, Oct), retrain an 80-tree Extra-Trees ensemble (depth 5, min leaf 80, 7 features per split) on completed monthly cohorts since March 2017 using 39 cross-sectional stock features and 5 causal macro regime features. At each monthly/event rebuild, exclude the 30% in each sector with the largest predicted volume spikes, then run the 252-session Ledoit-Wolf enhanced-index QP.",
+                "Start on or after January 2, 2019. Training needs dated membership from March 2017, 253 OHLCV sessions by March 31, 2017, free FRED daily series (VIXCLS, DAAA, DBAA, DFII10, T10Y2Y; 2-session lag), and Ken French daily FF5 (45-day lag). Bundled through 2023; Update dataset fetches 2024 onward.",
+                "Research only (reused 2019-2023 development data; not significant after 30-way search adjustment). Overlaps ~63% of target budget with AC5. In 2019-2023, lagged SPY in 2019 (-3.78 pp) and 2022 (-0.94 pp); two- and four-month refit variants softened to +1.96/+1.23 pp.",
+            ),
+            (
+                PINBALL_GBDT_TAIL,
+                "Quantile GBDT Tail-Risk Enhanced Index",
+                "Technical + macro",
+                "Track SPY using quarterly-retrained quantile gradient-boosted trees to avoid stocks with the worst 1-in-10 active downside.",
+                "Each quarter (Jan, Apr, Jul, Oct), retrain a 45-tree regularized 2nd-order histogram GBDT (depth 3, lr 0.05, lambda 25) optimizing smooth pinball loss (tau=0.10) on raw next-month active return vs. SPY using 39 cross-sectional stock features and 5 causal macro regime features. Exclude the 30% in each sector with the lowest predicted 10th-percentile active return, then run the 252-session Ledoit-Wolf tracker.",
+                "Start on or after January 2, 2019. Training needs dated membership from March 2017, 253 OHLCV sessions by March 31, 2017, free FRED daily series (VIXCLS, DAAA, DBAA, DFII10, T10Y2Y; 2-session lag), and Ken French daily FF5 (45-day lag). Bundled through 2023; Update dataset fetches 2024 onward.",
+                "Research only (reused 2019-2023 development data; not significant after 30-way search adjustment). Higher turnover (~126%/yr cont, 53/60 same-session sales) and strong correlation with low volatility (+0.816). Excluding Apple and Microsoft narrowed the 2019-2023 chained lead to +0.27 pp (10.23% relative drawdown).",
             ),
         )
     ],
@@ -1269,6 +1293,8 @@ STRATEGY_RELEASE_ORDER = (
     TRADING_DEPTH,
     QUARTERLY_SPIKE,
     QUARTERLY_DEPTH,
+    EXTRATREES_VOLUME_SPIKE,
+    PINBALL_GBDT_TAIL,
 )
 
 

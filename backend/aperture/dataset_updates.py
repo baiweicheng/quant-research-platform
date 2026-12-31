@@ -11,6 +11,7 @@ from . import (
     calendar,
     dated_sectors,
     insider_data,
+    macro_factors_data,
     membership,
     patient_holders_data,
 )
@@ -26,6 +27,7 @@ RESEARCH_INPUTS = (
     ("Annual filing signals", "requires_filing_signals", annual_signal_data),
     ("Insider research inputs", "requires_insider_research", insider_data),
     ("Patient-holder 13F inputs", "requires_patient_holders", patient_holders_data),
+    ("Macro and factor inputs", "requires_macro_factors", macro_factors_data),
 )
 
 
@@ -103,8 +105,12 @@ def update(store, identifier, progress, provider=None, *, complete=False):
                 )
             )
         ]
-        if stages and stages[0][1] is not dated_sectors:
-            # Annual filing and insider inputs both depend on the dated archive.
+        if (
+            stages
+            and stages[0][1] is not dated_sectors
+            and any(source is not macro_factors_data for _, source in stages)
+        ):
+            # Annual filing, insider, and 13F inputs depend on the dated archive.
             stages.insert(0, (RESEARCH_INPUTS[0][0], dated_sectors))
 
     market_share = 65 if stages else 100
@@ -142,6 +148,9 @@ def update(store, identifier, progress, provider=None, *, complete=False):
         except ResearchError as error:
             failures.append(f"{label}: {error}")
             if source is dated_sectors:
+                # Independent market-wide macro/factor feeds can still refresh if dated sectors fail.
+                if any(s is macro_factors_data for _, s in stages[index + 1 :]):
+                    continue
                 break
     if failures:
         raise ResearchError(

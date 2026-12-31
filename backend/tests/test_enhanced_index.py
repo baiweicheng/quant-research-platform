@@ -13,7 +13,9 @@ from aperture.domain import (
     DOWNSIDE_BETA_FILTERED,
     DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
+    EXTRATREES_VOLUME_SPIKE,
     PATIENT_HOLDERS,
+    PINBALL_GBDT_TAIL,
     QUARTERLY_DEPTH,
     QUARTERLY_SPIKE,
     TRADING_DEPTH,
@@ -642,4 +644,83 @@ def test_volume_training_outcomes_and_quarter_cutoff():
     ]:
         assert (
             volume_forecasts._month_ends(volume_forecasts.quarter_start(day))[-1] == end
+        )
+
+
+@pytest.mark.parametrize("identifier", [EXTRATREES_VOLUME_SPIKE, PINBALL_GBDT_TAIL])
+def test_quarterly_ml_strategies_expand_pit_and_block_trading(tmp_path, identifier):
+    from aperture import ml_enhanced
+
+    store = Store(tmp_path / "ml_enhanced.sqlite")
+    saved = _save_fictional_36(store, full_history=True)
+    recipe = strategy(identifier)
+    assert recipe["version"] == "1.0.0" and recipe["research_only"]
+    assert (
+        recipe["requires_macro_factors"] and recipe["category"] == "Technical + macro"
+    )
+    for live in (False, True):
+        with pytest.raises(ResearchError, match="research only"):
+            paper_strategy(identifier, live=live)
+    ds = research_dataset(store, saved.id, recipe, end=END)
+    model = FilteredIndex(ds, identifier)
+    policy = backtest_policy("higher")
+    day = date(2023, 4, 6)
+    first = model.decision(day, policy, {})
+    evidence = first[4]
+    assert evidence["model_effective"] == "2023-04-03"
+    assert evidence["trained_through"] == "2023-03-31"
+    assert evidence["training_months"] == 72
+    assert evidence["training_observations"] == 72 * 36
+    assert evidence["training_omitted"] == 0
+    assert evidence["refit_schedule"] == "quarterly"
+    assert evidence["feature_count"] == 44
+    assert evidence["fred_through"] == "2023-12-29"
+    assert evidence["ff5_through"] == "2023-12-29"
+    assert all("ml_score" in r.components for r in first[0])
+
+    # Cached inside the same quarter, refreshed at next quarter.
+    fits = model.ml_fits
+    april = fits.fit_at(day)
+    assert fits.fit_at(date(2023, 6, 30)) is april
+    july = fits.fit_at(date(2023, 7, 3))
+    assert july[1]["trained_through"] == "2023-06-30"
+    assert july[1]["training_months"] == 75
+
+    # Perturbing post-cutoff observations must NOT alter April's fitted model.
+    j = model.panel.day_idx[date(2023, 4, 10)]
+    fresh = FilteredIndex(ds, identifier)
+    fresh.panel.dvol[j, :] = np.nan
+    _, x_probe = ml_enhanced.compute_features(
+        model.panel,
+        model.ml_fits.macro,
+        day,
+        sorted(s for s in ds.bars if s != "SPY"),
+        {
+            s: ("Technology", f"{i:010d}")
+            for i, s in enumerate(sorted(s for s in ds.bars if s != "SPY"))
+        },
+    )
+    assert np.array_equal(fresh.ml_fits.fit_at(day)[0](x_probe), april[0](x_probe))
+    with pytest.raises(ResearchError, match="Insufficient completed ML outcomes"):
+        fresh.ml_fits.fit_at(date(2023, 7, 3))
+
+    # Prefix-truncation PIT check: removing all bars after `day` matches identically.
+    clipped = replace(
+        ds,
+        bars={
+            s: tuple(b for b in rows if b.session <= day) for s, rows in ds.bars.items()
+        },
+    )
+    before = FilteredIndex(clipped, identifier).decision(day, policy, {})
+    assert before[4] == evidence
+    assert before[2] == first[2]
+    assert [r.score for r in before[0]] == [r.score for r in first[0]]
+
+    # Guardrails: pre-2019 start & truncated training history.
+    with pytest.raises(ResearchError, match="January 2, 2019"):
+        fits.fit_at(date(2018, 12, 31))
+    with pytest.raises(ResearchError, match="253 price sessions"):
+        FilteredIndex(
+            replace(ds, bars={s: rows[-300:] for s, rows in ds.bars.items()}),
+            identifier,
         )

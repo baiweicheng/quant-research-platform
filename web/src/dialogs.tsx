@@ -87,6 +87,9 @@ export function TaskDialog({
   const needsPatientHolders = datedStrategies.some(
     (s) => s.requires_patient_holders,
   );
+  const needsMacroFactors = datedStrategies.some(
+    (s) => s.requires_macro_factors,
+  );
   const needsFiledShares = datedStrategies.some((s) => s.requires_filed_shares);
   const needsCashflowFacts = datedStrategies.some(
     (s) => s.requires_cashflow_facts,
@@ -425,6 +428,13 @@ export function TaskDialog({
             {dataset.metadata?.patient_holders?.through
               ? `Patient-holder 13F inputs cover through ${dataset.metadata.patient_holders.through}. Use an end date within that coverage.`
               : "For Patient Institutional Holders Enhanced Index from January 2024 onward, use Add patient-holder 13F inputs in Data, then select the resulting Research snapshot."}
+          </Notice>
+        )}
+        {dataset?.kind === "imported" && needsMacroFactors && (
+          <Notice>
+            {dataset.metadata?.macro_factors?.through
+              ? `Macro and factor inputs cover through ${dataset.metadata.macro_factors.through} (FRED ${dataset.metadata.macro_factors.fred_through ?? "?"}, FF5 ${dataset.metadata.macro_factors.ff5_through ?? "?"}). Use an end date within that coverage.`
+              : "For quarterly ML strategies from January 2024 onward, use Update dataset or Add macro and factor inputs in Data, then select the resulting Research snapshot."}
           </Notice>
         )}
         {dataset?.kind === "imported" && !datedOnly && (

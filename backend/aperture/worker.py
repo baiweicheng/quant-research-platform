@@ -159,6 +159,21 @@ def execute(store: Store, job: dict):
             },
         )
         return
+    if job["kind"] == "macro_factors_update":
+        from .macro_factors_data import PROVIDER, SEED_END, attach
+
+        saved = attach(store, payload["dataset_id"], update, refresh=True)
+        info = saved.get("metadata", {}).get(PROVIDER, {})
+        through = info.get("through", str(SEED_END))
+        store.finish(
+            job,
+            {
+                "dataset_id": saved["id"],
+                "dataset_name": saved["name"],
+                "completion_message": f"Macro and factor inputs ready through {min(through, saved['end'])} (FRED {info.get('fred_through', '?')}, FF5 {info.get('ff5_through', '?')}).",
+            },
+        )
+        return
     if job["kind"] == "fundamentals":
         from .fundamentals import attach
         from .sectors import attach as attach_sectors

@@ -21,6 +21,7 @@ from .domain import (
     DEFAULT_STOCK_WEIGHT_CAP,
     HIDDEN_STRATEGIES,
     MAX_PORTFOLIO_POSITIONS,
+    ML_ENHANCED_IDS,
     PRICE_VOLUME_STRATEGY_IDS,
     REFERENCE_SIGNAL_IDS,
     VOLUME_FORECAST_IDS,
@@ -387,6 +388,21 @@ def create_app(
             )
         return store.enqueue("patient_holders_update", {"dataset_id": identifier})
 
+    @app.post("/api/datasets/{identifier}/macro-factors", status_code=202)
+    def add_macro_factors(identifier: str):
+        from .dated_sectors import historical_market
+
+        summary = next((r for r in store.datasets() if r["id"] == identifier), None)
+        if (
+            not summary
+            or summary["kind"] != "imported"
+            or not historical_market(summary.get("metadata", {}))
+        ):
+            raise ResearchError(
+                "Choose an available historical S&P 500 Research snapshot."
+            )
+        return store.enqueue("macro_factors_update", {"dataset_id": identifier})
+
     @app.get("/api/research/protocols")
     def research_protocols():
         from .experiments import history, protocols
@@ -678,6 +694,8 @@ def create_app(
                 dated_sectors,
                 fundamental_momentum_quality,
                 insider_data,
+                macro_factors_data,
+                ml_enhanced,
                 patient_holders_data,
                 price_volume_strategies,
                 reference_signals,
@@ -691,6 +709,8 @@ def create_app(
                 if sessions:
                     if payload.strategy_id in VOLUME_FORECAST_IDS:
                         volume_forecasts.quarter_start(sessions[0])
+                    elif payload.strategy_id in ML_ENHANCED_IDS:
+                        ml_enhanced.quarter_start(sessions[0])
                     end = sessions[-1]
             source = dated_sectors
             if payload.strategy_id in REFERENCE_SIGNAL_IDS | ANCHOR_IDS:
@@ -707,6 +727,11 @@ def create_app(
                 source = insider_data
             elif recipe.get("requires_patient_holders"):
                 source = patient_holders_data
+            elif recipe.get("requires_macro_factors"):
+                dated_sectors.require_coverage(
+                    summary["kind"], summary.get("metadata", {}), end
+                )
+                source = macro_factors_data
             elif recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
                 source = sector_balanced_index_sampling
             elif recipe.get("requires_cashflow_facts"):

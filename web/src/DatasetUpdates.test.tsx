@@ -396,3 +396,30 @@ it("offers patient-holder 13F inputs after 2023 and calls its refresh endpoint",
     ),
   );
 });
+
+it("offers macro and factor inputs after 2023 and calls its refresh endpoint", async () => {
+  const fetcher = setup([sec, price], false, [
+    {
+      id: "extra_trees_volume_spike_index",
+      name: "Extra-Trees Volume Spike Enhanced Index",
+      version: "1.0.0",
+      category: "Technical + macro",
+      description: "Fixture",
+      inputs: "Fixture",
+      risk: "Fixture",
+      implemented: true,
+      requires_dated_sectors: true,
+      requires_macro_factors: true,
+    },
+  ]);
+  await userEvent.click(screen.getByText("More refresh options"));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Add macro and factor inputs" }),
+  );
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/datasets/sec/macro-factors",
+      expect.anything(),
+    ),
+  );
+});

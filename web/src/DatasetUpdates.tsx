@@ -152,6 +152,20 @@ export default function DatasetUpdates({
         ),
       );
     }
+    if (
+      afterArchive &&
+      (hadInput("macro_factors") ||
+        recipes.some((s) => s.requires_macro_factors))
+    ) {
+      options.push(
+        inputOption(
+          "macro-factors",
+          "macro and factor inputs",
+          metadata?.macro_factors?.through,
+          "Add free FRED daily macro series and Ken French FF5 daily returns for quarterly ML strategies.",
+        ),
+      );
+    }
   }
   options.push({
     action: "fundamentals",

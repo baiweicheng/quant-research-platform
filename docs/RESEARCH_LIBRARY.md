@@ -38,7 +38,7 @@ New downloads and ordinary updates verify EPS share units against the source fil
 
 ## Run several strategies together
 
-The Research library lists sixteen choices in the order they first appeared in Aperture. New strategies go at the end. Version updates keep the original position. The strategy pickers preserve this order for eligible choices. The strategy category identifies technical, fundamental, or combined inputs.
+The Research library lists eighteen choices in the order they first appeared in Aperture. New strategies go at the end. Version updates keep the original position. The strategy pickers preserve this order for eligible choices. The strategy category identifies technical, fundamental, macro, or combined inputs.
 
 - [Recent Insider Investment](RECENT_INSIDER_INVESTMENT.md)
 - [Sector-Balanced Index Sampling](SECTOR_BALANCED_INDEX_SAMPLING.md)
@@ -56,6 +56,8 @@ The Research library lists sixteen choices in the order they first appeared in A
 - [Trading Depth Enhanced Index](ENHANCED_INDEXES.md#volume-forecasts)
 - [Volume Spike Enhanced Index - Quarterly refit](ENHANCED_INDEXES.md#quarterly-refits)
 - [Trading Depth Enhanced Index - Quarterly refit](ENHANCED_INDEXES.md#quarterly-refits)
+- [Extra-Trees Volume Spike Enhanced Index](ENHANCED_INDEXES.md#quarterly-ml-screens)
+- [Quantile GBDT Tail-Risk Enhanced Index](ENHANCED_INDEXES.md#quarterly-ml-screens)
 
 The two quarterly refits are experimental Research comparisons. Both missed three continuous performance checks. Select an original and its quarterly refit together in **New backtest** to compare them on identical dates. The original versions remain available with their original training schedules.
 

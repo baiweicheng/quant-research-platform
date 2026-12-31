@@ -528,10 +528,10 @@ export function SignalAudit({
           <p className="field-hint">
             {forecast ? (
               <>
-                {forecast.meaning} A quadratic ridge model ranks next month’s
-                activity. Scores are unitless. The lowest 30% in each sector
-                with at least four issuers are excluded, rounded down. The
-                optimizer assigns tracking weights separately.
+                {forecast.meaning} {forecast.modelNote} Scores are unitless. The
+                lowest 30% in each sector with at least four issuers are
+                excluded, rounded down. The optimizer assigns tracking weights
+                separately.
                 {coverage?.refit_schedule === "quarterly" &&
                   " The model retrains each quarter using completed months since March 2017."}
                 {coverage?.trained_through &&

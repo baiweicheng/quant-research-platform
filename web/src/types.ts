@@ -31,6 +31,7 @@ export type Strategy = {
   requires_cashflow_facts?: boolean;
   requires_insider_research?: boolean;
   requires_patient_holders?: boolean;
+  requires_macro_factors?: boolean;
   price_warmup_sessions?: number;
   frequency?: "monthly" | "weekly" | "daily";
   variant_of?: string;
@@ -276,6 +277,11 @@ export type Dataset = {
     patient_holders?: {
       through: string;
       wave_count: number;
+    };
+    macro_factors?: {
+      through: string;
+      fred_through?: string;
+      ff5_through?: string;
     };
     provider?: string;
     feed?: string;

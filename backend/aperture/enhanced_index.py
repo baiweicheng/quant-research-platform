@@ -13,7 +13,9 @@ from . import (
     calendar,
     dated_sectors,
     low_accrual,
+    macro_factors_data,
     membership,
+    ml_enhanced,
     patient_holders_data,
     research_data,
     volume_forecasts,
@@ -23,6 +25,8 @@ from .domain import (
     DOWNSIDE_BETA_FILTERED,
     DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
+    EXTRATREES_VOLUME_SPIKE,
+    ML_ENHANCED_IDS,
     ONE,
     PATIENT_HOLDERS,
     QUARTERLY_SPIKE,
@@ -559,6 +563,9 @@ def downside_beta_scores(
 def require_inputs(dataset, end, identifier, *, start=None):
     if identifier in VOLUME_FORECAST_IDS:
         volume_forecasts.quarter_start(start or end)
+    if identifier in ML_ENHANCED_IDS:
+        ml_enhanced.quarter_start(start or end)
+        macro_factors_data.require_inputs(dataset, end)
     dated_sectors.require_inputs(dataset, end)
     if (
         identifier == ACCRUAL_FILTERED
@@ -585,6 +592,14 @@ class _Panel:
         self.dvol = np.full((n_days, n_syms), np.nan, dtype=np.float64)
         self.vol = np.full((n_days, n_syms), np.nan, dtype=np.float64)
         self.spy_ret = np.full(n_days, np.nan, dtype=np.float64)
+        need_ohlc = identifier in ML_ENHANCED_IDS
+        if need_ohlc:
+            self.adj_h = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            self.adj_l = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            self.adj_c = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            self.ov_lret = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            self.in_lret = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            self.ohlc_ok = np.zeros((n_days, n_syms), dtype=bool)
 
         # H2 and J1 use ratios of consecutive SPY wealth levels. Replacing
         # these with direct returns can move a target across a rounding boundary.
@@ -615,6 +630,7 @@ class _Panel:
 
         for j, sym in enumerate(self.syms):
             prev_b = None
+            csp = 1.0
             for b in dataset.bars[sym]:
                 i = self.day_idx.get(b.session)
                 if i is None or (
@@ -626,6 +642,35 @@ class _Panel:
                 v = float(b.volume)
                 self.vol[i, j] = v
                 self.dvol[i, j] = c * v if v > 0 else np.nan
+                if need_ohlc:
+                    sp = float(b.split)
+                    if sp > 0 and isfinite(sp):
+                        csp *= sp
+                    o_f, h_f, l_f = float(b.open), float(b.high), float(b.low)
+                    if (
+                        o_f > 0
+                        and h_f >= l_f > 0
+                        and c > 0
+                        and csp > 0
+                        and isfinite(o_f * h_f * l_f * c)
+                    ):
+                        self.adj_h[i, j] = h_f / csp
+                        self.adj_l[i, j] = l_f / csp
+                        self.adj_c[i, j] = c / csp
+                        self.in_lret[i, j] = float(np.log(c / o_f))
+                        if (
+                            prev_b is not None
+                            and self.day_idx.get(prev_b.session) == i - 1
+                            and prev_b.close > 0
+                        ):
+                            div_f = float(
+                                (b.research_dividend or b.dividend)
+                                + b.research_distribution
+                            )
+                            gov = sp * (o_f + div_f) / float(prev_b.close)
+                            if gov > 0 and isfinite(gov):
+                                self.ov_lret[i, j] = float(np.log(gov))
+                                self.ohlc_ok[i, j] = True
                 if prev_b is not None:
                     pi = self.day_idx.get(prev_b.session)
                     if pi == i - 1 and prev_b.close > 0:
@@ -687,12 +732,25 @@ class FilteredIndex:
                 self.issues,
                 partial(_resolve_labels, self.timeline),
             )
+        self.ml_fits = None
+        if identifier in ML_ENHANCED_IDS:
+            self.ml_fits = ml_enhanced.QuarterlyMLFits(
+                dataset,
+                self.panel,
+                self.issues,
+                partial(_resolve_labels, self.timeline),
+                identifier,
+            )
         self._seen_months: set[tuple[int, int]] = set()
         self.omit: tuple[str, ...] = ()
         self.variation: dict = {}
 
     def _scores(self, day, labels, symbols, returns, spy):
         """Return preference (high wins), source evidence, and screen diagnostics."""
+        if self.identifier in ML_ENHANCED_IDS:
+            return ml_enhanced.scores(
+                self.identifier, day, symbols, labels, self.ml_fits
+            )
         if self.identifier in VOLUME_FORECAST_IDS:
             stop = self.panel.day_idx[day] + 1
             cols = [self.panel.sym_idx[s] for s in symbols]
@@ -772,6 +830,13 @@ class FilteredIndex:
         )
 
     def _reason(self, preference):
+        if self.identifier in ML_ENHANCED_IDS:
+            reason = (
+                "High predicted volume spike"
+                if self.identifier == EXTRATREES_VOLUME_SPIKE
+                else "Severe predicted 10% active downside"
+            )
+            return f"{reason} (score {preference:.3f})"
         if self.identifier in VOLUME_FORECAST_IDS:
             reason = (
                 "High predicted volume spike"
@@ -917,6 +982,8 @@ class FilteredIndex:
                         if self.reports is not None
                         else "Missing or stale Form 13F churn score"
                         if self.patient_waves is not None
+                        else "Incomplete OHLC, volume, or macro history"
+                        if self.identifier in ML_ENHANCED_IDS
                         else "Incomplete volume or return history"
                         if self.identifier in VOLUME_FORECAST_IDS
                         else "Missing return signal"
@@ -1018,6 +1085,7 @@ class FilteredIndex:
                 score=raw_sig[s]
                 if self.identifier == ACCRUAL_FILTERED
                 or self.identifier in VOLUME_FORECAST_IDS
+                or self.identifier in ML_ENHANCED_IDS
                 else -raw_sig[s],
                 components={
                     "cik": labels[s][1],

@@ -452,6 +452,12 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
         dataset = replace(
             dataset, patient_holders=load_extension(store, dataset.metadata)
         )
+    if recipe.get("requires_macro_factors"):
+        from .macro_factors_data import load_extension
+
+        dataset = replace(
+            dataset, macro_factors=load_extension(store, dataset.metadata)
+        )
     if recipe.get("requires_filing_signals"):
         from . import annual_signal_data, calendar
 

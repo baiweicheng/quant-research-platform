@@ -353,6 +353,11 @@ it.each([
     "trading_depth_index_quarterly",
     "Trading Depth Enhanced Index - Quarterly refit",
   ],
+  [
+    "extra_trees_volume_spike_index",
+    "Extra-Trees Volume Spike Enhanced Index",
+  ],
+  ["pinball_gbdt_tail_index", "Quantile GBDT Tail-Risk Enhanced Index"],
   ["volume_spike_index", "Volume Spike Enhanced Index"],
   ["trading_depth_index", "Trading Depth Enhanced Index"],
   ["volatility_filtered_index", "Volatility-Filtered Enhanced Index"],
@@ -385,7 +390,11 @@ it.each([
     expect(
       screen.getByText(/Enhanced indexing needs complete inputs/),
     ).toBeVisible();
-    if (id.endsWith("_quarterly")) {
+    if (
+      id.endsWith("_quarterly") ||
+      id === "extra_trees_volume_spike_index" ||
+      id === "pinball_gbdt_tail_index"
+    ) {
       expect(
         screen.getByText(/Quarterly refits need dated membership/),
       ).toBeVisible();
