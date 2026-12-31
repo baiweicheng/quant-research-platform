@@ -243,11 +243,7 @@ it.each([
     "Extra-Trees spike score",
     "smaller predicted spikes",
   ],
-  [
-    "pinball_gbdt_tail_index",
-    "Quantile downside score",
-    "10th-percentile",
-  ],
+  ["pinball_gbdt_tail_index", "Quantile downside score", "10th-percentile"],
 ])("shows the dated, unitless model score for %s", (id, label, meaning) => {
   const isQuarterly =
     id.endsWith("_quarterly") ||
@@ -302,37 +298,44 @@ it.each([
   expect(screen.getByText("-0.123")).toBeVisible();
 });
 
-it("distinguishes missing share counts from an observed zero change", () => {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <SignalAudit
-        strategyId="share_discipline_index"
-        decisions={[
-          {
-            session: "2023-02-03",
-            execute_session: "2023-02-06",
-            eligible: 2,
-            factor_coverage: {
-              members: 100,
-              assessed: 97,
-              selection_refresh: false,
-            },
-            signals: [null, 0].map((share_reduction, i) => ({
-              symbol: "ZZ" + i,
-              score: 0.7,
-              components: {
-                mean_roe: 0.15,
-                share_reduction,
-                discipline_rank: i ? 0.5 : 0.35,
+it.each([true, false])(
+  "keeps saved share counts and issuer targets distinct (issuer cap %s)",
+  (capped) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SignalAudit
+          strategyId="share_discipline_index"
+          decisions={[
+            {
+              session: "2023-02-03",
+              execute_session: "2023-02-06",
+              eligible: 2,
+              factor_coverage: {
+                members: 100,
+                assessed: 97,
+                selection_refresh: false,
               },
-            })),
-          },
-        ]}
-      />
-    </QueryClientProvider>,
-  );
-  expect(screen.getByText("Resizing week")).toBeVisible();
-  expect(screen.getByText(/97 of 100 members/)).toBeVisible();
-  expect(screen.getByText("0.350")).toBeVisible();
-  expect(screen.getAllByText("Missing")).toHaveLength(3);
-});
+              signals: [null, 0].map((share_reduction, i) => ({
+                symbol: "ZZ" + i,
+                score: 0.7,
+                components: {
+                  mean_roe: 0.15,
+                  share_reduction,
+                  discipline_rank: i ? 0.5 : 0.35,
+                  target_weight: i ? 0.035 : 0.025,
+                  issuer_target: capped ? 0.06 : undefined,
+                },
+              })),
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Resizing week")).toBeVisible();
+    expect(screen.queryAllByText("6.00%")).toHaveLength(capped ? 2 : 0);
+    expect(screen.queryAllByText("Issuer target")).toHaveLength(capped ? 1 : 0);
+    expect(screen.getByText(/97 of 100 members/)).toBeVisible();
+    expect(screen.getByText("0.350")).toBeVisible();
+    expect(screen.getAllByText("Missing")).toHaveLength(3);
+  },
+);

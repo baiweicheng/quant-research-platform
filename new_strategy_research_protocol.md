@@ -1,6 +1,8 @@
 # New strategy research protocol
 
-**December 28, 2026 · Research only**
+**December 31, 2026 · Research only**
+
+New registrations, including extensions, must cap combined target exposure at **6% per issuer**. Earlier registrations and verdicts retain their frozen rules.
 
 Find weekly US stock strategies that outperform buy-and-hold SPY after costs while keeping relative drawdowns small and brief. **Keep every qualifying strategy.** Zero qualifiers is a valid result.
 
@@ -18,7 +20,7 @@ At **every planned rebalance in 2019-2023**, at least **95%** of stocks eligible
 
 If coverage falls short, **make a reasonable effort to close the gaps**. Identify missing inputs, try promising free sources and recheck every date after any changes. Apply the same data-quality rules to all sources. If reaching 95% on every date proves impractical or impossible, you may drop the idea and pursue another. Ideas below the threshold cannot be registered or counted.
 
-**Preregister the candidate and control together.** Record the thesis, sources, prior exposure, formulas, tie breaks, eligibility, missing-data treatment, sizing, trade rules, costs, dates, stresses, parameter variants and pass criteria. Pin data hashes and code versions. For learned models, predeclare expanding fits using only labels fully observed before each window.
+**Preregister the candidate and control together.** Record the thesis, sources, prior exposure, formulas, tie breaks, eligibility, missing-data treatment, sizing, trade rules, costs, dates, stresses, parameter variants and pass criteria. Specify the dated issuer mapping, share-class treatment and how excess weight is redistributed or retained in cash. Pin data hashes and code versions. For learned models, predeclare expanding fits using only labels fully observed before each window.
 
 **Plan all campaigns before viewing returns.** Freeze the full slate with **five candidates per campaign**. Plan four campaigns for 20 candidates and six campaigns for 30. Run each candidate's suite once and record all outcomes.
 
@@ -79,7 +81,8 @@ Exclude data and outcomes after December 29, 2023 from discovery, coverage check
 
 ## Simulation rules
 
-- **Portfolio.** Use free data and long-only US-listed stocks. Default to dated S&P 500 membership, including departures. No borrowing, leverage or intraday strategies. Hold **at most 20 stocks** across all sleeves combined. At rebalance, target **at most 6% per stock, at most 25% per sector and at least 3% cash**. Apply these limits to controls, stresses and validation. SPY is solely the benchmark and is exempt.
+- **Portfolio.** Use free data and long-only US-listed stocks. Default to dated S&P 500 membership, including departures. No borrowing, leverage or intraday strategies. Hold **at most 20 stocks** across all sleeves combined. Each distinct listing counts toward the 20-stock limit. At each rebalance, target **at most 6% per issuer, at most 25% per sector and at least 3% cash**. Apply these limits to the candidate, simplified control, all stresses, parameter variants and validation. SPY is solely the benchmark and is exempt.
+- **Issuer check.** Group all selected share classes and sleeves by issuer using information available at the decision date. Sum their final target weights after sizing and rounding. For example, 4% GOOG plus 3% GOOGL breaches the 6% limit. Retain the listing-to-issuer mapping and combined weights for every rebalance. A combined target above 6% fails qualification. If an issuer cannot be resolved, withhold qualification until verified. Report market drift separately from target weights.
 - **Data.** Require Strict price and corporate-action coverage. Check publication dates, amendments, identities, sectors and delistings. Never invent prices or recoveries. Retain eligible and usable counts for each rebalance. Verify at least one decision per window and a relevant event boundary with all later data removed. Inputs, ranks and targets must match.
 - **Trading.** Default to $100,000 per portfolio at each cash start. Decide after the week's final exchange close, including the first week. Trade at the next regular open. Skip fills beyond the simulation end or a cash reset. Buy SPY at the open of session two of each simulation and hold.
 - **Accounting.** Adjust shares for splits. Use fractional shares, zero cash interest and no taxes. Reinvest dividends at the ex-date close if still held, otherwise retain cash. Disclose reliance on same-session sale proceeds.

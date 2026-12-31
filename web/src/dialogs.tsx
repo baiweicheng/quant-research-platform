@@ -128,6 +128,7 @@ export function TaskDialog({
   const olderEps =
     lightweightEps &&
     dataset?.metadata?.fundamentals?.eps_policy !== "structured-eps-v2";
+  const issuerCap = datedStrategies.some((s) => s.issuer_cap);
   const discipline = datedStrategies.some((s) => s.requires_share_discipline);
   const accrualIndex = datedStrategies.some((s) => s.requires_accruals);
   const usesVolumeModel = selectedStrategies.some((id) => volumeForecast(id));
@@ -562,11 +563,21 @@ export function TaskDialog({
         )}
         <details className="details">
           <summary>How this calculation works</summary>
+          {issuerCap && (
+            <p>
+              Share-Count Discipline applies one 6% target limit across all
+              selected share classes of each issuer. Weights can drift between
+              rebalances.
+            </p>
+          )}
           <p>
             Backtests use each strategy's decision schedule and model execution
             at the following session open.{" "}
-            {allocationPolicySummary(state.allocation_policy)} When limits
-            prevent investment, the remainder stays in cash.
+            {allocationPolicySummary(
+              state.allocation_policy,
+              selectedStrategies.length === 1 && issuerCap,
+            )}{" "}
+            When limits prevent investment, the remainder stays in cash.
           </p>
           <p>
             Backtests estimate the liquidity adjustment from order size and

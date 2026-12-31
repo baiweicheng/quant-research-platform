@@ -4,7 +4,7 @@ import json
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import lru_cache
 from itertools import groupby
 from math import isfinite
@@ -207,6 +207,57 @@ def select(order, scores, sectors, previous, refresh):
     return selected
 
 
+# Frozen successor pairs used only for exposure and issuer exclusions.
+# Keep dated CIKs for filing lookups, including before each succession.
+SUCCESSORS = {
+    "6769": "1841666",
+    "1649338": "1730168",
+    "1144519": "1996862",
+    "701221": "1739940",
+    "1001039": "1744489",
+    "108772": "1770450",
+}
+
+
+def issuer_key(cik):
+    key = cik.lstrip("0")
+    if not key.isdigit():
+        raise ResearchError(
+            "Share-Count Discipline needs a dated issuer for each target."
+        )
+    return SUCCESSORS.get(key, key)
+
+
+def issuer_weights(selected, labels, scales, policy):
+    """Size one budget per issuer and preserve each selected listing."""
+    groups = defaultdict(list)
+    for symbol in selected:
+        _, cik = labels[symbol]
+        groups[issuer_key(cik)].append(symbol)
+    totals = {}
+    issuers = []
+    for key, symbols in groups.items():
+        sectors = {labels[s][0] for s in symbols}
+        if len(sectors) != 1:
+            raise ResearchError(
+                f"Conflicting sectors for share classes of issuer {key}."
+            )
+        issuers.append(RankedStock(key, 0, sectors.pop()))
+        totals[key] = sum(scales[s] for s in symbols)
+    budgets, notes = target_weights(issuers, policy, weight_scales=totals)
+    weights = {}
+    combined = {}
+    for key, symbols in groups.items():
+        for symbol in symbols:
+            weights[symbol] = (budgets[key] * scales[symbol] / totals[key]).quantize(
+                Decimal("0.000000001"), rounding=ROUND_DOWN
+            )
+        combined[key] = sum(weights[s] for s in symbols)
+        if combined[key] > policy.max_weight:
+            raise ResearchError(f"Issuer {key} exceeds the target weight limit.")
+    return dict(sorted(weights.items())), combined, notes
+
+
 class ShareDiscipline:
     def __init__(self, dataset):
         self.dataset = dataset
@@ -276,7 +327,7 @@ class ShareDiscipline:
         for s in sorted(universe):
             if s in labels:
                 cik = labels[s][1]
-                if cik in self.omit:
+                if issuer_key(cik) in self.omit:
                     eligible_count -= 1
                     excluded.append({"symbol": s, "reason": "Excluded issuer"})
                     continue
@@ -319,11 +370,7 @@ class ShareDiscipline:
         scales = {
             s: Decimal(".55") + Decimal(".90") * Decimal(str(q[s])) for s in selected
         }
-        weights, notes = target_weights(
-            [RankedStock(s, scores[s], sectors[s]) for s in selected],
-            policy,
-            weight_scales=scales,
-        )
+        weights, combined, notes = issuer_weights(selected, labels, scales, policy)
         ranks = {s: i for i, s in enumerate(order, 1)}
         ranked = [
             RankedStock(
@@ -340,6 +387,7 @@ class ShareDiscipline:
                     "roe_rank": roe.get(s, 0.35),
                     "discipline_rank": shares.get(s, 0.35),
                     "target_weight": float(weights.get(s, 0)),
+                    "issuer_target": float(combined.get(issuer_key(labels[s][1]), 0)),
                 },
             )
             for s in sorted(

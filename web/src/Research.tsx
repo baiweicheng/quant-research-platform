@@ -165,7 +165,10 @@ export default function Research({
                           : "Research only"}
                   </Badge>
                 </div>
-                <span className="eyebrow">{s.category}</span>
+                <span className="eyebrow">
+                  {s.category}
+                  {s.requires_share_discipline && ` · v${s.version}`}
+                </span>
                 <h3>{s.name}</h3>
                 <p>
                   {s.description}
@@ -408,6 +411,14 @@ export default function Research({
                             <tr key={r.id}>
                               <td>
                                 <strong>{r.strategy.name}</strong>
+                                {r.strategy.requires_share_discipline && (
+                                  <small>
+                                    v{r.strategy.version} ·{" "}
+                                    {r.strategy.issuer_cap
+                                      ? "Per issuer"
+                                      : "Per stock"}
+                                  </small>
+                                )}
                                 {r.coverage?.mode === "coverage_limited" && (
                                   <small>
                                     Coverage-limited ·{" "}
@@ -537,7 +548,11 @@ export function RunDetail({
       <section className="card result-card">
         <div className="card-header">
           <div>
-            <span className="eyebrow">BACKTEST · {run.dataset_name}</span>
+            <span className="eyebrow">
+              BACKTEST · {run.dataset_name}
+              {run.strategy.requires_share_discipline &&
+                ` · v${run.strategy.version}`}
+            </span>
             <h2>{run.strategy.name}</h2>
             <p>
               {shortDate(window.start)} – {shortDate(window.end)} ·{" "}
@@ -725,9 +740,12 @@ export function RunDetail({
         <div className="card-body">
           <dl className="facts">
             <div>
-              <dt>Stock limit</dt>
+              <dt>
+                {run.strategy.issuer_cap ? "Issuer limit" : "Stock limit"}
+              </dt>
               <dd>
-                {percent(Number(run.policy.max_weight ?? 0.05))} per position
+                {percent(Number(run.policy.max_weight ?? 0.05))} per{" "}
+                {run.strategy.issuer_cap ? "issuer" : "position"}
               </dd>
             </div>
             <div>

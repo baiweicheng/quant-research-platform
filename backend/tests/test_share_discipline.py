@@ -78,6 +78,7 @@ def test_cover_date_and_versions():
 
 def test_discipline_pinned_snapshot(tmp_path, monkeypatch):
     recipe = strategy(SHARE_DISCIPLINE)
+    assert recipe["version"] == "1.1.0" and recipe["issuer_cap"]
     assert STRATEGY_RELEASE_ORDER[-1] == SHARE_DISCIPLINE
     assert (
         recipe["research_only"]
@@ -171,3 +172,45 @@ def test_discipline_pinned_snapshot(tmp_path, monkeypatch):
         assert process_one(store)
         job = next(j for j in store.jobs() if j["id"] == response.json()["id"])
         assert job["state"] == "complete", job["message"]
+
+
+def test_issuer_budget_and_class_split():
+    policy = backtest_policy("higher")
+    selected = list("ABCDEFGHIJKLMNOPQRST")
+    labels = {s: (str(i // 5), str(i + 1)) for i, s in enumerate(selected)}
+    scales = dict.fromkeys(selected, Decimal(1))
+    single, totals, _ = sd.issuer_weights(selected, labels, scales, policy)
+    assert set(single.values()) == {Decimal(".0485")} and len(totals) == 20
+    labels["B"] = ("0", "00001")
+    scales["A"] = Decimal("1.25")
+    weights, totals, _ = sd.issuer_weights(selected, labels, scales, policy)
+    assert len(weights) == 20 and len(totals) == 19
+    assert weights["A"] == Decimal(".033333333")
+    assert weights["B"] == Decimal(".026666666")
+    assert totals["1"] == weights["A"] + weights["B"]
+    assert max(totals.values()) <= policy.max_weight
+    assert Decimal(".96999997") <= sum(weights.values()) <= Decimal(".97")
+    for sector in range(4):
+        assert sum(
+            v for s, v in weights.items() if labels[s][0] == str(sector)
+        ) <= Decimal(".25")
+    labels["B"] = ("1", "1")
+    with pytest.raises(ResearchError, match="Conflicting sectors"):
+        sd.issuer_weights(selected, labels, scales, policy)
+
+
+def test_issuer_capacity_leaves_cash():
+    policy = backtest_policy("higher")
+    selected = list("ABCDEFGHIJKLMNOPQRST")
+    labels = {s: (str(i // 4), str(i // 2 + 1)) for i, s in enumerate(selected)}
+    labels["A"] = ("0", "0001001039")
+    labels["B"] = ("0", "1744489")
+    weights, totals, notes = sd.issuer_weights(
+        selected, labels, dict.fromkeys(selected, Decimal(1)), policy
+    )
+    assert totals["1744489"] == Decimal(".06")
+    assert len(totals) == 10 and len(weights) == 20
+    assert sum(weights.values()) == Decimal(".60") and notes
+    labels["A"] = ("0", "")
+    with pytest.raises(ResearchError, match="dated issuer"):
+        sd.issuer_weights(selected, labels, dict.fromkeys(selected, Decimal(1)), policy)

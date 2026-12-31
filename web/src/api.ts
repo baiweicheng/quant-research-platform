@@ -1,11 +1,14 @@
 import type { AllocationPolicy, Dataset } from "./types";
 
-export function allocationPolicySummary(policy: AllocationPolicy) {
+export function allocationPolicySummary(
+  policy: AllocationPolicy,
+  issuerCap = false,
+) {
   const format = new Intl.NumberFormat("en-US", {
     style: "percent",
     maximumFractionDigits: 2,
   });
-  return `Up to ${policy.positions} stocks, a ${format.format(Number(policy.max_weight))} stock cap, a ${format.format(Number(policy.sector_cap))} sector cap and a ${format.format(Number(policy.cash_reserve))} cash floor.`;
+  return `Up to ${policy.positions} stocks, a ${format.format(Number(policy.max_weight))} ${issuerCap ? "issuer" : "stock"} cap, a ${format.format(Number(policy.sector_cap))} sector cap and a ${format.format(Number(policy.cash_reserve))} cash floor.`;
 }
 
 export function datasetLabel(dataset: Dataset, all: Dataset[]) {

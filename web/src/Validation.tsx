@@ -453,7 +453,10 @@ export default function Validation({ state }: { state: State }) {
               <p className="field-hint">
                 At least 252 development sessions and 63 final-test sessions,
                 plus earlier warm-up history.{" "}
-                {allocationPolicySummary(state.allocation_policy)}
+                {allocationPolicySummary(
+                  state.allocation_policy,
+                  strategy?.issuer_cap,
+                )}
               </p>
               <button
                 className="button"

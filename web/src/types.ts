@@ -27,6 +27,7 @@ export type Strategy = {
   requires_periodic_income?: boolean;
   requires_dated_sectors?: boolean;
   requires_share_discipline?: boolean;
+  issuer_cap?: boolean;
   requires_accruals?: boolean;
   requires_filed_shares?: boolean;
   requires_cashflow_facts?: boolean;
@@ -86,6 +87,7 @@ export type Signal = {
     sector_dropped?: number;
     kept?: boolean;
     target_weight?: number;
+    issuer_target?: number;
     operating_cash_flow?: number;
     net_income?: number;
     opening_assets?: number;

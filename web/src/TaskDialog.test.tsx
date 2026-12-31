@@ -378,6 +378,7 @@ it.each([
           name,
           requires_dated_sectors: true,
           requires_share_discipline: id === "share_discipline_index",
+          issuer_cap: id === "share_discipline_index",
           requires_accruals: id === "low_accrual_enhanced_index",
           research_only: true,
           backtest_inputs: {
@@ -392,6 +393,11 @@ it.each([
     expect(
       screen.getByText(/Enhanced indexing needs complete inputs/),
     ).toBeVisible();
+    if (id === "share_discipline_index") {
+      await userEvent.click(screen.getByText("How this calculation works"));
+      expect(screen.getByText(/6% issuer cap/)).toBeVisible();
+      expect(screen.getByText(/all selected share classes/)).toBeVisible();
+    }
     if (
       id.endsWith("_quarterly") ||
       id === "extra_trees_volume_spike_index" ||

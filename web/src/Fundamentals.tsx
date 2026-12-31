@@ -490,6 +490,9 @@ export function SignalAudit({
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
   if (discipline) {
+    const issuerCap = decision.signals?.some(
+      (s) => s.components.issuer_target != null,
+    );
     const coverage = decision.factor_coverage;
     const body = (
       <>
@@ -523,6 +526,8 @@ export function SignalAudit({
             challengers in the top 48 need a score advantage above 0.08 to
             replace a retained stock. Holdings appear first. A blank pool rank
             marks a holding retained outside the top 80.
+            {issuerCap &&
+              " Issuer target combines all selected share classes under one 6% limit. It repeats for each class."}
           </p>
           {details.error && <Notice error>{details.error.message}</Notice>}
           {details.isFetching && <p>Loading saved decision inputs…</p>}
@@ -533,6 +538,7 @@ export function SignalAudit({
               <tr>
                 <th>Stock</th>
                 <th>Target weight</th>
+                {issuerCap && <th>Issuer target</th>}
                 <th>Pool rank</th>
                 <th>Score</th>
                 <th>Mean ROE</th>
@@ -550,6 +556,13 @@ export function SignalAudit({
                   <tr key={symbol}>
                     <td>{symbol}</td>
                     <td>{percent(c.target_weight ?? 0)}</td>
+                    {issuerCap && (
+                      <td>
+                        {c.issuer_target == null
+                          ? ""
+                          : percent(c.issuer_target)}
+                      </td>
+                    )}
                     <td>{c.pool_rank ?? ""}</td>
                     <td>{Number(score).toFixed(3)}</td>
                     <td>

@@ -418,3 +418,25 @@ it("compares six period metrics and distinguishes unavailable values from zero",
   fireEvent.click(card.getByText("1W"));
   expect(values(1)).toEqual(missing);
 });
+
+it.each([true, false])(
+  "uses the saved Share-Count Discipline limit (issuer cap %s)",
+  (capped) => {
+    const saved = {
+      ...run,
+      policy: { ...run.policy, max_weight: "0.06" },
+      strategy: {
+        ...run.strategy,
+        id: "share_discipline_index",
+        version: capped ? "1.1.0" : "1.0.0",
+        requires_share_discipline: true,
+        issuer_cap: capped || undefined,
+      },
+    };
+    render(<RunDetail run={saved} period="All" setPeriod={() => {}} />);
+    fireEvent.click(screen.getByText("Assumptions, costs & exposures"));
+    expect(
+      screen.getByText(capped ? "6.00% per issuer" : "6.00% per position"),
+    ).toBeVisible();
+  },
+);
