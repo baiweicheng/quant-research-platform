@@ -128,9 +128,11 @@ export function TaskDialog({
   const olderEps =
     lightweightEps &&
     dataset?.metadata?.fundamentals?.eps_policy !== "structured-eps-v2";
+  const discipline = datedStrategies.some((s) => s.requires_share_discipline);
   const accrualIndex = datedStrategies.some((s) => s.requires_accruals);
   const usesVolumeModel = selectedStrategies.some((id) => volumeForecast(id));
   const enhancedIndex =
+    discipline ||
     usesVolumeModel ||
     accrualIndex ||
     selectedStrategies.includes("volatility_filtered_index") ||
@@ -408,6 +410,8 @@ export function TaskDialog({
             <Notice>
               For tests in 2024 or later, add dated sectors in Data and select
               the resulting Research snapshot.
+              {discipline &&
+                " Share-Count Discipline also needs SEC financial data on the selected snapshot."}
               {accrualIndex &&
                 " Low-Accrual Enhanced Index also needs SEC financial data for annual statements."}
               {needsFiledShares &&
@@ -483,18 +487,20 @@ export function TaskDialog({
             <p className="field-hint">
               {dataset &&
                 `Dataset coverage: ${dataset.start} to ${dataset.end}. `}
-              {needsFiledShares || needsInsider || fixedBacktestInputs
-                ? "Allow 252 prior trading sessions."
-                : datedOnly
-                  ? "Sector Peer Catch-up uses 63 sessions for liquidity and 21 session returns for the signal."
-                  : baselineWarmup
-                    ? `Allow ${baselineWarmup} consecutive closing prices for the selected signal${selectedStrategies.length > 1 ? "s" : ""}.`
-                    : selectedStrategies.length > 0 &&
-                        selectedStrategies.every((id) =>
-                          ["quality", "quality_value"].includes(id),
-                        )
-                      ? "Signals need 20 earlier price sessions and an available annual filing."
-                      : "Signals need 253 earlier price sessions."}{" "}
+              {discipline && selectedStrategies.length === 1
+                ? "Allow 63 sessions through the first decision."
+                : needsFiledShares || needsInsider || fixedBacktestInputs
+                  ? "Allow 252 prior trading sessions."
+                  : datedOnly
+                    ? "Sector Peer Catch-up uses 63 sessions for liquidity and 21 session returns for the signal."
+                    : baselineWarmup
+                      ? `Allow ${baselineWarmup} consecutive closing prices for the selected signal${selectedStrategies.length > 1 ? "s" : ""}.`
+                      : selectedStrategies.length > 0 &&
+                          selectedStrategies.every((id) =>
+                            ["quality", "quality_value"].includes(id),
+                          )
+                        ? "Signals need 20 earlier price sessions and an available annual filing."
+                        : "Signals need 253 earlier price sessions."}{" "}
               {enhancedIndex
                 ? "Enhanced indexing needs complete inputs for 95% of members at every review. The study starts January 2, 2019."
                 : "Dates default to leave warm-up history when available. Earlier periods can remain in cash."}

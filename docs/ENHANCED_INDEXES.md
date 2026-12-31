@@ -4,9 +4,11 @@
 
 Two additional [quarterly refits](#quarterly-refits) are available for comparison in Research. They missed the continuous qualification checks. Two additional [quarterly ML screens](#quarterly-ml-screens) (**Extra-Trees Volume Spike Enhanced Index** and **Quantile GBDT Tail-Risk Enhanced Index**, version 1.0.0) are also available in Research only. All versions remain unavailable for Paper and Live.
 
+See the separate [Share-Count Discipline guide](SHARE_DISCIPLINE.md) for the weekly liquidity-weighted portfolio. It uses its own selection and sizing rules.
+
 ## Run and inspect a backtest
 
-1. In **Research**, choose **Backtest** on any of these strategies. Use a historical S&P 500 dataset with SPY and dated sectors. H2, P1, J1, W1, AC5 and AC1 require at least 253 sessions of price history by the first weekly decision; S4 requires at least 505 sessions (504 prior daily returns). To reproduce the continuous development run, use January 2, 2019 through December 29, 2023 and $100,000. All nine use weekly decisions, Higher costs, Strict coverage and ex-date accounting.
+1. In **Research**, choose **Backtest** on any of these strategies. Use a historical S&P 500 dataset with SPY and dated sectors. H2, P1, J1, W1, AC5 and AC1 require at least 253 sessions of price history by the first weekly decision; S4 requires at least 505 sessions (504 prior daily returns). To reproduce the continuous development run, use January 2, 2019 through December 29, 2023 and $100,000. These strategies use weekly decisions, Higher costs, Strict coverage and ex-date accounting.
 2. Open **Why these stocks?** in the result and select a decision. Inspect each survivor's sector rank and target weight. Zero weight means the issuer passed eligibility but received no allocation. J1 also shows the original annual filing, availability date and calculation inputs; S4 shows trailing downside beta, SPY down days and Ledoit-Wolf shrinkage; W1 shows share-weighted institutional holder churn, Form 13F period and 48-day availability date.
 3. Allocation reviews reconstruct target history. Actual holdings and missed fills in a backtest can produce different decisions. Validation supports custom dates. The fixed 2017 stress preset is unavailable.
 

@@ -376,7 +376,11 @@ def load_reports(store, dataset):
 
 def research_dataset(store, dataset_id, recipe, *, end=None):
     dataset = store.dataset(dataset_id)
-    if recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
+    if (
+        recipe.get("requires_filed_shares")
+        or recipe.get("requires_accruals")
+        or recipe.get("requires_share_discipline")
+    ):
         from . import (
             accrual_filings,
             calendar,
@@ -399,6 +403,21 @@ def research_dataset(store, dataset_id, recipe, *, end=None):
                     store, dataset.metadata
                 ),
             )
+        if recipe.get("requires_share_discipline"):
+            from . import share_discipline
+
+            history = {}
+
+            def collect_discipline(issuer, facts):
+                rows = share_discipline.extension(facts, end)
+                if rows:
+                    history[issuer] = rows
+
+            sector_balanced_index_sampling.load_filings(
+                store, dataset, end, include_shares=False, collect=collect_discipline
+            )
+            return replace(dataset, discipline_history=history or None)
+
         reports = {}
 
         def collect(issuer, facts):

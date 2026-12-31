@@ -206,6 +206,7 @@ export default function Validation({ state }: { state: State }) {
   const usesVolumeModel = !!volumeForecast(strategy?.id);
   const enhancedIndex =
     usesVolumeModel ||
+    strategy?.requires_share_discipline ||
     strategy?.requires_accruals ||
     strategy?.id === "volatility_filtered_index" ||
     strategy?.id === "expected_shortfall_filtered_index" ||

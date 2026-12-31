@@ -131,6 +131,19 @@ function evidence(
   const sector =
     p.targets.find((x) => x.symbol === symbol)?.sector ??
     prior?.targets.find((x) => x.symbol === symbol)?.sector;
+  if (p.strategy.id === "share_discipline_index") {
+    const rank = p.signals?.find((x) => x.symbol === symbol)?.components
+      .pool_rank;
+    return (
+      (sector ?? "Sector") +
+      " · " +
+      (exit
+        ? "Outside the selected 20"
+        : rank == null
+          ? "Retained between reviews"
+          : "Pool rank " + rank)
+    );
+  }
   const downsideSemicov = p.strategy.id === "downside_semicov_index";
   if (p.strategy.id === "downside_beta_filtered_index" || downsideSemicov) {
     const beta = p.signals?.find((x) => x.symbol === symbol)?.components

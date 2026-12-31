@@ -151,7 +151,7 @@ def test_double_wedges_and_chaining():
     for r in domain.STRATEGIES:
         if r["id"] in domain.ARCHIVED_STRATEGIES:
             continue
-        if r["id"] in domain.ENHANCED_INDEX_IDS:
+        if r["id"] in domain.ENHANCED_INDEX_IDS or r["id"] == domain.SHARE_DISCIPLINE:
             # The legacy 2017 robustness preset is disabled for these fixed recipes.
             assert r["robustness_available"] is False
             with pytest.raises(domain.ResearchError, match="registered stress suite"):

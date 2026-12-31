@@ -188,6 +188,10 @@ def create(store: Store, data: dict) -> dict:
         from .enhanced_index import require_inputs
 
         require_inputs(ds, days[-1], recipe["id"], start=days[0])
+    elif recipe.get("requires_share_discipline"):
+        from .share_discipline import require_inputs
+
+        require_inputs(ds, days[-1])
     elif recipe["id"] == LOW_ACCRUAL:
         from .low_accrual import require_inputs
 

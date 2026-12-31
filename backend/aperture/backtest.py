@@ -18,6 +18,7 @@ from . import (
     price_volume_strategies,
     reference_signals,
     sector_balanced_index_sampling,
+    share_discipline,
 )
 from .balance_sheet_stable_liquidity import (
     STRATEGY_ID as BALANCE_SHEET_STABLE_LIQUIDITY,
@@ -33,6 +34,7 @@ from .domain import (
     ONE,
     PRICE_VOLUME_STRATEGY_IDS,
     REFERENCE_SIGNAL_IDS,
+    SHARE_DISCIPLINE,
     TECHNICAL_BASELINE_WARMUPS,
     ZERO,
     Dataset,
@@ -103,6 +105,8 @@ def weekly_model(dataset, recipe):
         return fundamental_momentum_quality.FundamentalMomentumQuality(dataset)
     if recipe["id"] in ENHANCED_INDEX_IDS or recipe["id"] == DOWNSIDE_BETA_FILTERED:
         return enhanced_index.FilteredIndex(dataset, recipe["id"])
+    if recipe["id"] == SHARE_DISCIPLINE:
+        return share_discipline.ShareDiscipline(dataset)
     if recipe["id"] == LOW_ACCRUAL:
         return low_accrual.LowAccrualSampler(dataset)
     if recipe["id"] == SECTOR_BALANCED_INDEX_SAMPLING:
@@ -224,6 +228,16 @@ def run(
                 f"Use weekly decisions, Strict coverage and ex-date accounting for {recipe['name']}."
             )
         enhanced_index.require_inputs(dataset, days[-1], identifier, start=days[0])
+    elif identifier == SHARE_DISCIPLINE:
+        if (
+            frequency != "weekly"
+            or coverage_mode != "strict"
+            or dividend_model != "ex_date"
+        ):
+            raise ResearchError(
+                "Use weekly decisions, Strict coverage and ex-date accounting for Share-Count Discipline."
+            )
+        share_discipline.require_inputs(dataset, days[-1])
     elif identifier == LOW_ACCRUAL:
         if (
             frequency != "weekly"
@@ -326,7 +340,8 @@ def run(
     decisions = calendar.decision_sessions(days, frequency)
     if (
         identifier in ANCHOR_IDS
-        or identifier in (LOW_ACCRUAL, DOWNSIDE_BETA_FILTERED, *ENHANCED_INDEX_IDS)
+        or identifier
+        in (LOW_ACCRUAL, SHARE_DISCIPLINE, DOWNSIDE_BETA_FILTERED, *ENHANCED_INDEX_IDS)
         or (identifier == EARNINGS_WEIGHTED_DIVERSIFICATION and frequency == "weekly")
     ):
         # A partial first week must not create an extra rebalance or refit.

@@ -732,7 +732,11 @@ def create_app(
                     summary["kind"], summary.get("metadata", {}), end
                 )
                 source = macro_factors_data
-            elif recipe.get("requires_filed_shares") or recipe.get("requires_accruals"):
+            elif (
+                recipe.get("requires_filed_shares")
+                or recipe.get("requires_accruals")
+                or recipe.get("requires_share_discipline")
+            ):
                 source = sector_balanced_index_sampling
             elif recipe.get("requires_cashflow_facts"):
                 source = fundamental_momentum_quality

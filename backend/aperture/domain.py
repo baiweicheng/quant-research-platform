@@ -146,6 +146,7 @@ class Dataset:
     insider_research: dict | None = field(default=None, repr=False)
     patient_holders: dict | None = field(default=None, repr=False)
     macro_factors: dict | None = field(default=None, repr=False)
+    discipline_history: dict | None = field(default=None, repr=False)
     accrual_history: dict | None = field(default=None, repr=False)
     filed_share_history: dict | None = field(default=None, repr=False)
     sec_cashflow_facts: dict | None = field(default=None, repr=False)
@@ -340,6 +341,7 @@ TRADING_DEPTH = "trading_depth_index"
 QUARTERLY_SPIKE = "volume_spike_index_quarterly"
 QUARTERLY_DEPTH = "trading_depth_index_quarterly"
 EXTRATREES_VOLUME_SPIKE = "extra_trees_volume_spike_index"
+SHARE_DISCIPLINE = "share_discipline_index"
 PINBALL_GBDT_TAIL = "pinball_gbdt_tail_index"
 QUARTERLY_VOLUME_IDS = frozenset({QUARTERLY_SPIKE, QUARTERLY_DEPTH})
 VOLUME_FORECAST_IDS = frozenset({VOLUME_SPIKE, TRADING_DEPTH, *QUARTERLY_VOLUME_IDS})
@@ -1018,6 +1020,25 @@ STRATEGIES = [
         )
     ],
     {
+        "id": SHARE_DISCIPLINE,
+        "version": "1.0.0",
+        "name": "Share-Count Discipline Enhanced Index",
+        "category": "Technical + fundamental",
+        "description": "Favor liquid companies with sustained returns on equity and a declining share count.",
+        "definition": "Rank the 80 most liquid listings by 55% liquidity and 45% fundamentals, split evenly between mean annual ROE and share-count reduction. Every two weeks retain holdings in the top 48 unless a challenger scores more than 0.08 higher. Resize 20 stocks weekly by liquidity at the next open. Target at most 6% per stock and 25% per sector with at least 3% cash.",
+        "inputs": "Dated S&P 500 members and sectors, 63 sessions of dollar volume and annual SEC 10-Ks filed before each decision. Require 95% complete inputs. Missing fundamentals receive a 0.35 percentile rank. From 2024 choose a snapshot with dated sectors and SEC financial data.",
+        "risk": "Research only. Buybacks can inflate ROE, and share counts can change through acquisitions or compensation. The 2019-2023 results use repeatedly examined data and depend on starting holdings.",
+        "implemented": True,
+        "requires_dated_sectors": True,
+        "requires_share_discipline": True,
+        "frequency": "weekly",
+        "calendar_year_comparison": True,
+        "fixed_construction": True,
+        "backtest_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "validation_inputs": PRICE_VOLUME_REPLAY_INPUTS,
+        "robustness_available": False,
+    },
+    {
         "id": LOW_ACCRUAL,
         "version": "1.0.0",
         "name": "Low Accrual Sector Sampler",
@@ -1295,6 +1316,7 @@ STRATEGY_RELEASE_ORDER = (
     QUARTERLY_DEPTH,
     EXTRATREES_VOLUME_SPIKE,
     PINBALL_GBDT_TAIL,
+    SHARE_DISCIPLINE,
 )
 
 

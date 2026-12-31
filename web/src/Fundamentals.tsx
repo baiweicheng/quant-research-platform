@@ -442,6 +442,7 @@ export function SignalAudit({
           : undefined;
   const capitalDiscipline = strategyId === "cash_backed_sector_leaders";
   const operatingEfficiency = strategyId === "operating_efficiency_volatility";
+  const discipline = strategyId === "share_discipline_index";
   const lowAccrual = strategyId === "low_accrual_sector_sampler";
   const shortfall = strategyId === "expected_shortfall_filtered_index";
   const volatility = strategyId === "volatility_filtered_index";
@@ -451,6 +452,7 @@ export function SignalAudit({
   const forecast = volumeForecast(strategyId);
   const patientHolders = strategyId === "patient_holders_index";
   const available =
+    discipline ||
     lowAccrual ||
     shortfall ||
     volatility ||
@@ -487,6 +489,106 @@ export function SignalAudit({
   });
   const decision = auditPath ? (details.data ?? brief) : brief;
   if (!decision) return null;
+  if (discipline) {
+    const coverage = decision.factor_coverage;
+    const body = (
+      <>
+        <div className="card-body form">
+          <label>
+            Signal decision
+            <select
+              value={brief?.session}
+              onChange={(e) => setChosen(e.target.value)}
+            >
+              {available.map((d) => (
+                <option key={d.session}>{d.session}</option>
+              ))}
+            </select>
+          </label>
+          {coverage?.assessed != null && (
+            <p>
+              <strong>
+                {coverage.selection_refresh
+                  ? "Selection week"
+                  : "Resizing week"}
+              </strong>
+              {" · "}Complete inputs for {coverage.assessed} of{" "}
+              {coverage.members} members.
+            </p>
+          )}
+          <p className="field-hint">
+            The score weights liquidity rank at 55%, mean ROE rank at 22.5% and
+            share reduction rank at 22.5%. A positive reduction means fewer
+            shares. Missing inputs receive a rank of 0.35. Every other week,
+            challengers in the top 48 need a score advantage above 0.08 to
+            replace a retained stock. Holdings appear first. A blank pool rank
+            marks a holding retained outside the top 80.
+          </p>
+          {details.error && <Notice error>{details.error.message}</Notice>}
+          {details.isFetching && <p>Loading saved decision inputs…</p>}
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Stock</th>
+                <th>Target weight</th>
+                <th>Pool rank</th>
+                <th>Score</th>
+                <th>Mean ROE</th>
+                <th>Share reduction</th>
+                <th>Liquidity rank</th>
+                <th>ROE rank</th>
+                <th>Reduction rank</th>
+                <th>Fiscal year end</th>
+                <th>Sector</th>
+              </tr>
+            </thead>
+            <tbody>
+              {decision.signals?.map(
+                ({ symbol, sector, score, components: c }) => (
+                  <tr key={symbol}>
+                    <td>{symbol}</td>
+                    <td>{percent(c.target_weight ?? 0)}</td>
+                    <td>{c.pool_rank ?? ""}</td>
+                    <td>{Number(score).toFixed(3)}</td>
+                    <td>
+                      {c.mean_roe == null ? "Missing" : percent(c.mean_roe)}
+                    </td>
+                    <td>
+                      {c.share_reduction == null
+                        ? "Missing"
+                        : percent(c.share_reduction)}
+                    </td>
+                    <td>{c.liquidity_rank?.toFixed(3)}</td>
+                    <td>{c.roe_rank?.toFixed(3)}</td>
+                    <td>{c.discipline_rank?.toFixed(3)}</td>
+                    <td>{c.period ?? "Missing"}</td>
+                    <td>{sector}</td>
+                  </tr>
+                ),
+              )}
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+    return collapsed ? (
+      <DisclosureCard
+        title="Why these stocks?"
+        summary="Share counts, ROE and liquidity by decision"
+      >
+        {body}
+      </DisclosureCard>
+    ) : (
+      <section className="card">
+        <div className="card-header">
+          <h2>Why these stocks?</h2>
+        </div>
+        {body}
+      </section>
+    );
+  }
   if (
     downsideBeta ||
     downsideSemicov ||

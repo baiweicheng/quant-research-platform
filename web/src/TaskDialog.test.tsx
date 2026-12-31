@@ -357,6 +357,7 @@ it.each([
     "extra_trees_volume_spike_index",
     "Extra-Trees Volume Spike Enhanced Index",
   ],
+  ["share_discipline_index", "Share-Count Discipline Enhanced Index"],
   ["pinball_gbdt_tail_index", "Quantile GBDT Tail-Risk Enhanced Index"],
   ["volume_spike_index", "Volume Spike Enhanced Index"],
   ["trading_depth_index", "Trading Depth Enhanced Index"],
@@ -376,6 +377,7 @@ it.each([
           id,
           name,
           requires_dated_sectors: true,
+          requires_share_discipline: id === "share_discipline_index",
           requires_accruals: id === "low_accrual_enhanced_index",
           research_only: true,
           backtest_inputs: {

@@ -26,6 +26,7 @@ export type Strategy = {
   requires_filing_signals?: boolean;
   requires_periodic_income?: boolean;
   requires_dated_sectors?: boolean;
+  requires_share_discipline?: boolean;
   requires_accruals?: boolean;
   requires_filed_shares?: boolean;
   requires_cashflow_facts?: boolean;
@@ -70,6 +71,12 @@ export type Signal = {
   components: {
     daily_volatility?: number;
     expected_shortfall?: number;
+    pool_rank?: number | null;
+    mean_roe?: number | null;
+    share_reduction?: number | null;
+    roe_rank?: number;
+    discipline_rank?: number;
+    liquidity_rank?: number;
     holder_churn?: number;
     volume_score?: number;
     downside_beta?: number;
@@ -181,6 +188,7 @@ export type Decision = {
   eligible: number;
   factor_coverage?: {
     members: number;
+    selection_refresh?: boolean;
     assessed?: number;
     usable_market?: number;
     dedup_issuers?: number;
