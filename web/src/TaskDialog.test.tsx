@@ -345,6 +345,14 @@ it.each([
   ],
   ["downside_semicov_index", "Downside Semi-Covariance Enhanced Index"],
   ["patient_holders_index", "Patient Institutional Holders Enhanced Index"],
+  [
+    "volume_spike_index_quarterly",
+    "Volume Spike Enhanced Index - Quarterly refit",
+  ],
+  [
+    "trading_depth_index_quarterly",
+    "Trading Depth Enhanced Index - Quarterly refit",
+  ],
   ["volume_spike_index", "Volume Spike Enhanced Index"],
   ["trading_depth_index", "Trading Depth Enhanced Index"],
   ["volatility_filtered_index", "Volatility-Filtered Enhanced Index"],
@@ -377,6 +385,11 @@ it.each([
     expect(
       screen.getByText(/Enhanced indexing needs complete inputs/),
     ).toBeVisible();
+    if (id.endsWith("_quarterly")) {
+      expect(
+        screen.getByText(/Quarterly refits need dated membership/),
+      ).toBeVisible();
+    }
     expect(screen.queryByLabelText("Trading costs")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Run backtest" }));
     await waitFor(() => expect(queued).toHaveBeenCalled());

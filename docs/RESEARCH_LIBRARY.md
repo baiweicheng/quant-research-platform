@@ -38,7 +38,7 @@ New downloads and ordinary updates verify EPS share units against the source fil
 
 ## Run several strategies together
 
-The Research library lists fourteen strategies in the order they first appeared in Aperture. New strategies go at the end. Version updates keep the original position. The strategy pickers preserve this order for eligible choices. The strategy category identifies technical, fundamental, or combined inputs.
+The Research library lists sixteen choices in the order they first appeared in Aperture. New strategies go at the end. Version updates keep the original position. The strategy pickers preserve this order for eligible choices. The strategy category identifies technical, fundamental, or combined inputs.
 
 - [Recent Insider Investment](RECENT_INSIDER_INVESTMENT.md)
 - [Sector-Balanced Index Sampling](SECTOR_BALANCED_INDEX_SAMPLING.md)
@@ -54,6 +54,10 @@ The Research library lists fourteen strategies in the order they first appeared 
 - [Patient Institutional Holders Enhanced Index](ENHANCED_INDEXES.md)
 - [Volume Spike Enhanced Index](ENHANCED_INDEXES.md#volume-forecasts)
 - [Trading Depth Enhanced Index](ENHANCED_INDEXES.md#volume-forecasts)
+- [Volume Spike Enhanced Index - Quarterly refit](ENHANCED_INDEXES.md#quarterly-refits)
+- [Trading Depth Enhanced Index - Quarterly refit](ENHANCED_INDEXES.md#quarterly-refits)
+
+The two quarterly refits are experimental Research comparisons. Both missed three continuous performance checks. Select an original and its quarterly refit together in **New backtest** to compare them on identical dates. The original versions remain available with their original training schedules.
 
 [Paper Settings](PAPER_TRADING.md) offers Faster Rotation, Backward-Elimination OLS Index Tracker, Sector-Balanced Index Sampling and Recent Insider Investment. Only Faster Rotation is available in [Live](LIVE_TRADING.md). Archived strategies stay out of the catalog and cannot start new runs. Aperture retains their implementations. A locked validation period can still be retired from **Research → Validation**.
 

@@ -488,6 +488,8 @@ export function TaskDialog({
               {enhancedIndex
                 ? "Enhanced indexing needs complete inputs for 95% of members at every review. The study starts January 2, 2019."
                 : "Dates default to leave warm-up history when available. Earlier periods can remain in cash."}
+              {selectedStrategies.some((id) => volumeForecast(id)?.quarterly) &&
+                " Quarterly refits need dated membership from March 2017 and 253 price sessions by March 31, 2017."}
             </p>
             {fixedBacktestInputs ? (
               <Notice>

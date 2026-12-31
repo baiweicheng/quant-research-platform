@@ -336,7 +336,10 @@ DOWNSIDE_SEMICOV = "downside_semicov_index"
 PATIENT_HOLDERS = "patient_holders_index"
 VOLUME_SPIKE = "volume_spike_index"
 TRADING_DEPTH = "trading_depth_index"
-VOLUME_FORECAST_IDS = frozenset({VOLUME_SPIKE, TRADING_DEPTH})
+QUARTERLY_SPIKE = "volume_spike_index_quarterly"
+QUARTERLY_DEPTH = "trading_depth_index_quarterly"
+QUARTERLY_VOLUME_IDS = frozenset({QUARTERLY_SPIKE, QUARTERLY_DEPTH})
+VOLUME_FORECAST_IDS = frozenset({VOLUME_SPIKE, TRADING_DEPTH, *QUARTERLY_VOLUME_IDS})
 ENHANCED_INDEX_IDS = frozenset(
     {
         VOLATILITY_FILTERED,
@@ -878,7 +881,7 @@ STRATEGIES = [
     *[
         {
             "id": identifier,
-            "version": "1.0.0",
+            "version": "2.0.0" if identifier in QUARTERLY_VOLUME_IDS else "1.0.0",
             "name": name,
             "category": category,
             "description": description,
@@ -969,6 +972,24 @@ STRATEGIES = [
                 "AC1 uses quadratic ridge regression to rank next month’s median daily dollar volume. Exclude the lowest 30% in each sector.",
                 "Require positive dollar volume throughout the last 252 sessions. Dated models start January 2, 2019. The last fit uses data through March 2022.",
                 "Volume measures trading activity, not available order book depth. Recent median dollar volume predicted this outcome as well as the model in the study.",
+            ),
+            (
+                QUARTERLY_SPIKE,
+                "Volume Spike Enhanced Index - Quarterly refit",
+                "Technical",
+                "Experimental AC5 with quarterly retraining. Failed the continuous research checks.",
+                "Refit quadratic ridge each quarter using completed monthly outcomes through the prior quarter. Exclude the 30% in each sector with the largest predicted spikes in dollar volume relative to the monthly median.",
+                "Start on or after January 2, 2019. Training needs dated membership from March 2017 and 253 price sessions by March 31, 2017. Require 252 sessions of positive dollar volume.",
+                "In 2019-2023 the continuous lead was 0.85 points with 8.81% relative drawdown. It trailed the unscreened tracker and original AC5.",
+            ),
+            (
+                QUARTERLY_DEPTH,
+                "Trading Depth Enhanced Index - Quarterly refit",
+                "Technical",
+                "Experimental AC1 with quarterly retraining. Failed the continuous research checks.",
+                "Refit quadratic ridge each quarter using completed monthly outcomes through the prior quarter. Exclude the 30% in each sector with the lowest predicted median daily dollar volume next month.",
+                "Start on or after January 2, 2019. Training needs dated membership from March 2017 and 253 price sessions by March 31, 2017. Require 252 sessions of positive dollar volume.",
+                "In 2019-2023 the continuous lead was 1.49 points with 9.53% relative drawdown. It trailed the unscreened tracker and original AC1.",
             ),
         )
     ],
@@ -1246,6 +1267,8 @@ STRATEGY_RELEASE_ORDER = (
     PATIENT_HOLDERS,
     VOLUME_SPIKE,
     TRADING_DEPTH,
+    QUARTERLY_SPIKE,
+    QUARTERLY_DEPTH,
 )
 
 

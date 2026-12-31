@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_DOWN, Decimal
+from functools import partial
 from itertools import pairwise
 from math import ceil, isfinite
 
@@ -24,6 +25,8 @@ from .domain import (
     EXPECTED_SHORTFALL,
     ONE,
     PATIENT_HOLDERS,
+    QUARTERLY_SPIKE,
+    QUARTERLY_VOLUME_IDS,
     VOLATILITY_FILTERED,
     VOLUME_FORECAST_IDS,
     VOLUME_SPIKE,
@@ -555,7 +558,7 @@ def downside_beta_scores(
 
 def require_inputs(dataset, end, identifier, *, start=None):
     if identifier in VOLUME_FORECAST_IDS:
-        volume_forecasts.fit_at(start or end)
+        volume_forecasts.quarter_start(start or end)
     dated_sectors.require_inputs(dataset, end)
     if (
         identifier == ACCRUAL_FILTERED
@@ -640,6 +643,19 @@ class _Panel:
                 prev_b = b
 
 
+def _resolve_labels(
+    timeline, day: date, universe: set[str]
+) -> dict[str, tuple[str, str]]:
+    raw = timeline.at(calendar.close_time(day))
+    out: dict[str, tuple[str, str]] = {}
+    for s in sorted(universe):
+        res = low_accrual.resolve(s, raw, day)
+        if res is not None:
+            sec, cik = res
+            out[s] = (sec, cik.zfill(10))
+    return out
+
+
 class FilteredIndex:
     def __init__(self, dataset, identifier):
         self.identifier = identifier
@@ -663,21 +679,17 @@ class FilteredIndex:
                 *(dataset.dated_sector_history or ()),
             )
         )
+        self.volume_fits = None
+        if identifier in QUARTERLY_VOLUME_IDS:
+            self.volume_fits = volume_forecasts.QuarterlyFits(
+                dataset,
+                self.panel,
+                self.issues,
+                partial(_resolve_labels, self.timeline),
+            )
         self._seen_months: set[tuple[int, int]] = set()
         self.omit: tuple[str, ...] = ()
         self.variation: dict = {}
-
-    def _resolve_labels(
-        self, day: date, universe: set[str]
-    ) -> dict[str, tuple[str, str]]:
-        raw = self.timeline.at(calendar.close_time(day))
-        out: dict[str, tuple[str, str]] = {}
-        for s in sorted(universe):
-            res = low_accrual.resolve(s, raw, day)
-            if res is not None:
-                sec, cik = res
-                out[s] = (sec, cik.zfill(10))
-        return out
 
     def _scores(self, day, labels, symbols, returns, spy):
         """Return preference (high wins), source evidence, and screen diagnostics."""
@@ -686,7 +698,13 @@ class FilteredIndex:
             cols = [self.panel.sym_idx[s] for s in symbols]
             dollars = self.panel.dvol[stop - len(returns) : stop, cols]
             return volume_forecasts.scores(
-                self.identifier, day, symbols, returns, spy, dollars
+                self.identifier,
+                day,
+                symbols,
+                returns,
+                spy,
+                dollars,
+                quarterly=self.volume_fits,
             )
         if self.identifier == ACCRUAL_FILTERED:
             reports = {
@@ -757,7 +775,7 @@ class FilteredIndex:
         if self.identifier in VOLUME_FORECAST_IDS:
             reason = (
                 "High predicted volume spike"
-                if self.identifier == VOLUME_SPIKE
+                if self.identifier in {VOLUME_SPIKE, QUARTERLY_SPIKE}
                 else "Low predicted trading depth"
             )
             return f"{reason} (score {preference:.3f})"
@@ -795,7 +813,7 @@ class FilteredIndex:
         self._seen_months.add(ym)
 
         universe = membership.eligible(self.dataset, day)
-        labels = self._resolve_labels(day, universe)
+        labels = _resolve_labels(self.timeline, day, universe)
         bad = research_data.blocked_inputs(
             self.dataset,
             universe | {"SPY"},

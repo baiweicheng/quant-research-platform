@@ -189,6 +189,9 @@ export type Decision = {
     model_effective?: string;
     training_months?: number;
     training_observations?: number;
+    training_omitted?: number;
+    refit_schedule?: string;
+    model_coefficients?: number[];
     pred_te?: number;
     lw_delta?: number;
     roster?: number;

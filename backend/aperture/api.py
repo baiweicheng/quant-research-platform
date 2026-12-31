@@ -23,6 +23,7 @@ from .domain import (
     MAX_PORTFOLIO_POSITIONS,
     PRICE_VOLUME_STRATEGY_IDS,
     REFERENCE_SIGNAL_IDS,
+    VOLUME_FORECAST_IDS,
     ResearchError,
     allocation_limits,
     available_strategies,
@@ -688,8 +689,8 @@ def create_app(
             if kind == "backtest":
                 sessions = calendar.sessions(payload.start, payload.end)
                 if sessions:
-                    if payload.strategy_id in volume_forecasts.MODEL_KEYS:
-                        volume_forecasts.fit_at(sessions[0])
+                    if payload.strategy_id in VOLUME_FORECAST_IDS:
+                        volume_forecasts.quarter_start(sessions[0])
                     end = sessions[-1]
             source = dated_sectors
             if payload.strategy_id in REFERENCE_SIGNAL_IDS | ANCHOR_IDS:

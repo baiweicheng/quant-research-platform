@@ -226,6 +226,16 @@ it("renders both sleeve contributions with the held target", () => {
 });
 
 it.each([
+  [
+    "volume_spike_index_quarterly",
+    "Spike avoidance score",
+    "smaller predicted spikes",
+  ],
+  [
+    "trading_depth_index_quarterly",
+    "Trading depth score",
+    "greater predicted median",
+  ],
   ["volume_spike_index", "Spike avoidance score", "smaller predicted spikes"],
   ["trading_depth_index", "Trading depth score", "greater predicted median"],
 ])("shows the dated, unitless model score for %s", (id, label, meaning) => {
@@ -235,12 +245,17 @@ it.each([
         strategyId={id}
         decisions={[
           {
-            session: "2023-02-03",
-            execute_session: "2023-02-06",
+            session: "2022-05-06",
+            execute_session: "2022-05-09",
             eligible: 1,
             factor_coverage: {
               members: 10,
-              model_effective: "2022-04-29",
+              model_effective: id.endsWith("_quarterly")
+                ? "2022-04-01"
+                : "2022-04-29",
+              ...(id.endsWith("_quarterly")
+                ? { refit_schedule: "quarterly", training_omitted: 45 }
+                : {}),
               trained_through: "2022-03-31",
               training_months: 60,
               training_observations: 29848,
@@ -265,5 +280,12 @@ it.each([
   expect(screen.getByText(new RegExp(meaning))).toHaveTextContent(
     "trained through 2022-03-31 on 60 months (29,848 listing-months)",
   );
+  if (id.endsWith("_quarterly")) {
+    expect(screen.getByText(/retrains each quarter/)).toHaveTextContent(
+      "Omitted 45 incomplete training outcomes.",
+    );
+  } else {
+    expect(screen.queryByText(/retrains each quarter/)).toBeNull();
+  }
   expect(screen.getByText("-0.123")).toBeVisible();
 });

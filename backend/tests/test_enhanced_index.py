@@ -14,6 +14,8 @@ from aperture.domain import (
     DOWNSIDE_SEMICOV,
     EXPECTED_SHORTFALL,
     PATIENT_HOLDERS,
+    QUARTERLY_DEPTH,
+    QUARTERLY_SPIKE,
     TRADING_DEPTH,
     VOLATILITY_FILTERED,
     VOLUME_FORECAST_IDS,
@@ -41,9 +43,11 @@ START = date(2024, 1, 5)
 END = date(2024, 3, 22)
 
 
-def _save_fictional_36(store):
+def _save_fictional_36(store, *, full_history=False):
     rng = np.random.default_rng(123)
-    dates = calendar.sessions(date(2022, 12, 1), END)
+    dates = calendar.sessions(
+        date(2016, 1, 1) if full_history else date(2022, 12, 1), END
+    )
     sectors_list = sorted(dated_sectors.WIKI_SECTORS)[:9]
     names = [
         f"ZZ{s_i}{k}" for s_i in range(9) for k in range(4)
@@ -52,7 +56,7 @@ def _save_fictional_36(store):
     for i, sym in enumerate(names):
         labels[sym] = [sectors_list[i // 4], f"{9000000 + i:010d}"]
     archive = json.dumps(
-        [{"revid": 1, "timestamp": "2021-10-01T18:00:00+00:00", "rows": labels}]
+        [{"revid": 1, "timestamp": "2016-01-01T18:00:00+00:00", "rows": labels}]
     ).encode()
     spy_r = rng.normal(0.0004, 0.011, len(dates))
     bars = {}
@@ -78,7 +82,7 @@ def _save_fictional_36(store):
                     c,
                     c,
                     c,
-                    1_000_000,
+                    20_000_000 if full_history else 1_000_000,
                     available_at=calendar.available_time(day),
                 )
             )
@@ -564,3 +568,78 @@ def test_volume_fit_pre_history_and_ranks():
     ac5 = volume_forecasts.scores(VOLUME_SPIKE, START, list("ABCDE"), x, spy, v)[0]
     assert max(ac1, key=ac1.get) == "E"
     assert ac5 != ac1
+
+
+@pytest.mark.parametrize("identifier", [QUARTERLY_SPIKE, QUARTERLY_DEPTH])
+def test_quarterly_volume_expands_without_future_observations(tmp_path, identifier):
+    store = Store(tmp_path / "quarterly.sqlite")
+    saved = _save_fictional_36(store, full_history=True)
+    recipe = strategy(identifier)
+    assert recipe["version"] == "2.0.0" and recipe["research_only"]
+    for live in (False, True):
+        with pytest.raises(ResearchError, match="research only"):
+            paper_strategy(identifier, live=live)
+    ds = research_dataset(store, saved.id, recipe, end=END)
+    model = FilteredIndex(ds, identifier)
+    policy = backtest_policy("higher")
+    day = date(2023, 4, 6)
+    first = model.decision(day, policy, {})
+    evidence = first[4]
+    assert evidence["model_effective"] == "2023-04-03"
+    assert evidence["trained_through"] == "2023-03-31"
+    assert evidence["training_months"] == 72
+    assert evidence["training_observations"] == 72 * 36
+    assert evidence["training_omitted"] == 0
+    assert len(evidence["model_coefficients"]) == 105
+    fits = model.volume_fits
+    april = fits.fit_at(day)
+    assert fits.fit_at(date(2023, 6, 30)) is april
+    july = fits.fit_at(date(2023, 7, 3))
+    assert july[1]["trained_through"] == "2023-06-30"
+    assert july[1]["training_months"] == 75
+    assert not np.array_equal(april[0], july[0])
+    # A cold start and a backward lookup must never include a later cohort.
+    # Perturb the first month after the cutoff. Only the next fit may change.
+    j = model.panel.day_idx[date(2023, 4, 10)]
+    fresh = FilteredIndex(ds, identifier)
+    fresh.panel.dvol[j, :] = np.nan
+    assert np.array_equal(fresh.volume_fits.fit_at(day)[0], april[0])
+    with pytest.raises(ResearchError, match="Insufficient completed volume outcomes"):
+        fresh.volume_fits.fit_at(date(2023, 7, 3))
+    early = fits.fit_at(date(2019, 1, 2))
+    assert early[1]["trained_through"] == "2018-12-31"
+    assert early[1]["training_observations"] == 21 * 36
+    clipped = replace(
+        ds,
+        bars={
+            s: tuple(b for b in rows if b.session <= day) for s, rows in ds.bars.items()
+        },
+    )
+    before = FilteredIndex(clipped, identifier).decision(day, policy, {})
+    assert before[4] == evidence
+    assert before[2] == first[2]
+    assert [r.score for r in before[0]] == [r.score for r in first[0]]
+    assert model.decision(START, policy, {})[4]["trained_through"] == "2023-12-29"
+    with pytest.raises(ResearchError, match="January 2, 2019"):
+        fits.fit_at(date(2018, 12, 31))
+    with pytest.raises(ResearchError, match="253 price sessions"):
+        FilteredIndex(
+            replace(ds, bars={s: rows[-300:] for s, rows in ds.bars.items()}),
+            identifier,
+        )
+
+
+def test_volume_training_outcomes_and_quarter_cutoff():
+    dollars = np.array([[5, 7, 1], [5, 7, 2], [30, 7, 3]], float)
+    y = volume_forecasts._outcomes(dollars)
+    assert list(y[:, 0].argsort()) == [0, 2, 1]
+    assert list(y[:, 1].argsort()) == [2, 0, 1]
+    for day, end in [
+        (date(2023, 1, 3), date(2022, 12, 30)),
+        (date(2023, 3, 31), date(2022, 12, 30)),
+        (date(2023, 4, 3), date(2023, 3, 31)),
+        (date(2023, 10, 2), date(2023, 9, 29)),
+    ]:
+        assert (
+            volume_forecasts._month_ends(volume_forecasts.quarter_start(day))[-1] == end
+        )

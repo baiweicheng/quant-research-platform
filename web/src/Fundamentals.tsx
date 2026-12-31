@@ -532,8 +532,12 @@ export function SignalAudit({
                 activity. Scores are unitless. The lowest 30% in each sector
                 with at least four issuers are excluded, rounded down. The
                 optimizer assigns tracking weights separately.
+                {coverage?.refit_schedule === "quarterly" &&
+                  " The model retrains each quarter using completed months since March 2017."}
                 {coverage?.trained_through &&
                   ` Model effective ${coverage.model_effective}, trained through ${coverage.trained_through} on ${coverage.training_months} months (${coverage.training_observations?.toLocaleString("en-US")} listing-months).`}
+                {coverage?.training_omitted != null &&
+                  ` Omitted ${coverage.training_omitted.toLocaleString("en-US")} incomplete training outcomes.`}
               </>
             ) : downsideSemicov ? (
               "Fits the zero-alpha Ledoit-Wolf (2004) enhanced-index tracker across all liquid CIK-deduplicated issuers using only negative-SPY sessions over the last 504 trading days. No sector exclusion screen is applied; downside beta is shown for context."

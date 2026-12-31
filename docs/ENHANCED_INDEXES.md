@@ -2,9 +2,11 @@
 
 **Volatility-Filtered Enhanced Index (H2)**, **Expected Shortfall Filtered Enhanced Index (P1)**, **Low-Accrual Enhanced Index (J1)**, **Downside Semi-Covariance Enhanced Index (S4)**, **Patient Institutional Holders Enhanced Index (W1)**, **Volume Spike Enhanced Index (AC5)** and **Trading Depth Enhanced Index (AC1)** are available in Research only, version 1.0.0. H2, P1, J1, W1, AC5 and AC1 remove issuers from consideration before building a portfolio that aims to track SPY; the screen determines eligibility, and a better score does not increase a stock's target weight. S4 applies no sector exclusion screen and instead fits the covariance tracker exclusively on negative-SPY trading days.
 
+Two additional [quarterly refits](#quarterly-refits) are available for comparison in Research. They missed the continuous qualification checks. All versions remain unavailable for Paper and Live.
+
 ## Run and inspect a backtest
 
-1. In **Research**, choose **Backtest** on any of these strategies. Use a historical S&P 500 dataset with SPY and dated sectors. H2, P1, J1, W1, AC5 and AC1 require at least 253 sessions of price history by the first weekly decision; S4 requires at least 505 sessions (504 prior daily returns). To reproduce the continuous development run, use January 2, 2019 through December 29, 2023 and $100,000. All seven use weekly decisions, Higher costs, Strict coverage and ex-date accounting.
+1. In **Research**, choose **Backtest** on any of these strategies. Use a historical S&P 500 dataset with SPY and dated sectors. H2, P1, J1, W1, AC5 and AC1 require at least 253 sessions of price history by the first weekly decision; S4 requires at least 505 sessions (504 prior daily returns). To reproduce the continuous development run, use January 2, 2019 through December 29, 2023 and $100,000. All nine use weekly decisions, Higher costs, Strict coverage and ex-date accounting.
 2. Open **Why these stocks?** in the result and select a decision. Inspect each survivor's sector rank and target weight. Zero weight means the issuer passed eligibility but received no allocation. J1 also shows the original annual filing, availability date and calculation inputs; S4 shows trailing downside beta, SPY down days and Ledoit-Wolf shrinkage; W1 shows share-weighted institutional holder churn, Form 13F period and 48-day availability date.
 3. Allocation reviews reconstruct target history. Actual holdings and missed fills in a backtest can produce different decisions. Validation supports custom dates. The fixed 2017 stress preset is unavailable.
 
@@ -19,7 +21,7 @@ Both strategies use an existing historical S&P 500 snapshot. They need no new da
 
 In **Why these stocks?**, select a signal decision to see the model date, training cutoff, sample size, unitless forecast score, sector rank and target weight. The score ranks stocks within the sector. It is neither a percentage nor a dollar forecast. When comparing runs, use the same snapshot and starting date. Existing targets affect turnover and subsequent holdings.
 
-### Dated model fits
+### Original dated model fits
 
 Aperture uses the [bundled coefficients](../backend/aperture/volume_forecasts_v1.json) for the latest effective date on or before the decision. Version 1.0.0 carries the last fit forward unchanged, including into later custom validation. It never trains on the selected backtest or validation data. The model can become stale as trading patterns change.
 
@@ -30,6 +32,16 @@ Aperture uses the [bundled coefficients](../backend/aperture/volume_forecasts_v1
 | April 29, 2022 | March 31, 2022 | 60 | 29,848 |
 
 Training started with March 2017 month-end features and the following full month's outcome. The stock universe was determined on each feature date. Incomplete future training labels were omitted, which can underrepresent terminal events. Predictors are centered cross-sectional midranks before consolidation of multiple share classes. The 13 [features](../backend/aperture/volume_forecasts.py) cover volatility, extremes, market exposure, trend, trading activity and price movement per dollar traded. The short window spans 21 sessions. Quadratic ridge regression uses all 13 terms and their 91 squares and pairwise products. Each fit minimizes mean squared error on ranked outcomes with a unit penalty on squared slopes and an unpenalized intercept. The AC5 outcome is negated before ranking.
+
+### Quarterly refits
+
+In **Research → New backtest**, pair the original AC5 or AC1 with the matching **Quarterly refit** (v2.0.0). The extra entries preserve the original v1.0.0 recipes, protocols and saved results. Choose a historical snapshot with dated membership from March 2017, 253 sessions of price history by March 31, 2017 and history through the end of the run. The quarterly models need this training history even if the backtest starts much later. A truncated history can block the run.
+
+The [quarterly fitter](../backend/aperture/volume_forecasts.py) learns from the selected snapshot. Each January, April, July and October, it expands the sample from March 2017 features through the prior quarter's final completed outcome month. For example, the first trading day of April 2023 was April 3. Its last training pair uses February 28 features and the March outcome ending March 31. A May start uses that same April fit. A fresh cash start never resets training history. Each forecast still uses current inputs, with weekly decisions and the original trading rules.
+
+Each fit uses only fully realized outcomes available before its quarter. Earlier outcomes inside a custom validation period become training data for subsequent quarters. This evaluates a fixed learning rule over time. The original model remains available for a fixed-coefficient comparison. Neither model has been evaluated here on real data from 2024 onward.
+
+**Why these stocks?** shows the effective date, training cutoff, number of completed months, listing-months and omitted training outcomes. The saved decision's `factor_coverage.model_coefficients` contains the intercept, 13 slopes and 91 interaction terms in the order used by `_design`. Coefficients are calculated locally on demand and cached within the run. No scheduled worker or new feed is needed.
 
 ## Selection and sizing
 
@@ -49,7 +61,7 @@ At the first weekly close of each month, or when a target leaves the portfolio o
 
 ## Development evidence
 
-All seven passed all 13 checks of the [research protocol](../new_strategy_research_protocol.md). H2 and J1 came from a 20-candidate search. P1 was the sole qualifier in a separate search that stopped after 10 evaluations. S4 and W1 were the two qualifiers in a separate 30-candidate novel search (Campaigns S–X). AC5 and AC1 were two of five qualifiers in a separate 30-candidate machine learning search. Each cell shows annualized lead over SPY in percentage points and maximum relative drawdown. Stresses use the chained windows.
+All seven original strategies passed all 13 checks of the [research protocol](../new_strategy_research_protocol.md). H2 and J1 came from a 20-candidate search. P1 was the sole qualifier in a separate search that stopped after 10 evaluations. S4 and W1 were the two qualifiers in a separate 30-candidate novel search (Campaigns S–X). AC5 and AC1 were two of five qualifiers in a separate 30-candidate machine learning search. Each cell shows annualized lead over SPY in percentage points and maximum relative drawdown. Stresses use the chained windows.
 
 | 2019-2023 | H2 | J1 | P1 | S4 | W1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -59,7 +71,7 @@ All seven passed all 13 checks of the [research protocol](../new_strategy_resear
 | One-session delay | +2.533 / 8.200% | +4.307 / 8.137% | +2.791 / 7.175% | +1.914 / 7.313% | +2.516 / 5.787% |
 | Exclude Apple and Microsoft (diagnostic) | +2.294 / 8.131% | +1.125 / 12.622% | +0.413 / 9.352% | +2.187 / 11.825% | +0.637 / 7.033% |
 
-| 2019-2023 | AC5 | AC1 |
+| 2019-2023 | Original AC5 | Original AC1 |
 | --- | ---: | ---: |
 | Continuous | +2.699 / 5.006% | +2.244 / 5.970% |
 | Three reset windows | +4.567 / 4.241% | +4.883 / 5.970% |
@@ -68,6 +80,18 @@ All seven passed all 13 checks of the [research protocol](../new_strategy_resear
 | Exclude top two issuers | +3.033 / 5.796% (NVDA, MSFT) | +1.968 / 7.380% (AAPL, NVDA) |
 
 AC5 and AC1 beat the same unscreened tracker by 1.04 and 0.58 annualized points continuously. All 24 variants of each beat SPY. Omitting 2019 from the saved continuous returns put both behind the tracker. Neither showed a statistically clear return advantage after accounting for the 30-candidate search. The AC5 spike forecast was weak. Recent historical volume predicted AC1's outcome as accurately as the model. Both use previously studied history and rely on same-session sale proceeds.
+
+**Quarterly refit comparison.** Both scored 10/13 on the same development data. Each passed the chained, stress and sensitivity checks. Both fell short of the continuous +2 point lead, exceeded 8% relative drawdown and trailed the unscreened control (17.43% net CAGR). Each cell below gives annualized lead over SPY in percentage points and maximum relative drawdown.
+
+| 2019-2023 | Quarterly AC5 | Quarterly AC1 |
+| --- | ---: | ---: |
+| Continuous | +0.845 / 8.806% | +1.494 / 9.527% |
+| Three reset windows | +2.593 / 5.455% | +4.694 / 5.971% |
+| Doubled costs | +2.229 / 5.611% | +4.362 / 6.253% |
+| One-session delay | +1.941 / 5.258% | +4.438 / 7.193% |
+| Exclude top two issuers | +2.440 / 7.374% (AAPL, MSFT) | +1.756 / 7.289% (AAPL, NVDA) |
+
+Quarterly refits used 20 training dates versus three. Both had 26/26 positive chained sensitivities, including the two added cadence stresses. Across 57 matched months, average within-sector rank correlation rose slightly for AC5 (0.135 to 0.140) and AC1 (0.9558 to 0.9562). The portfolios held different names on 57 and 35 of 60 continuous decisions, respectively. Both quarterly portfolios incurred lower modeled dollar costs and deeper relative drawdowns. The results depend on earlier holdings and repeated use of the same history.
 
 P1 beat the unscreened tracker by 2.30 annualized points chained and 1.49 continuous. All 22 sensitivity variants beat SPY, including nine with unchanged lead. The continuous portfolio lost 32.29% peak to trough and spent up to 439 days below a prior relative peak. Purchases relied on same-session sale proceeds at 52 of 60 rebalances. Removing Apple and Microsoft left only a small lead.
 
